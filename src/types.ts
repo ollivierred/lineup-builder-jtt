@@ -1,0 +1,148 @@
+import type { CSSProperties } from 'react';
+
+export type PlayerStatus = 'in' | 'out' | 'pending';
+export type CourtType = 'Doubles' | 'Singles' | 'Mixed';
+export type TimeSlot = '1st Hr' | '2nd Hr';
+export type HomeAway = 'Home' | 'Away';
+export type StepId = 0 | 1 | 2 | 3;
+export type CheckInSubTab = 'details' | 'messages' | 'players';
+export type ExportSubTab = 'scorecard' | 'history' | 'messages';
+export type ExportMessageMode = 'lineup' | 'coach';
+export type CheckInTextMode = 'initial' | 'followup';
+export type RosterFilter = 'all' | PlayerStatus;
+export type SettingsTab = 'roster' | 'templates' | 'teams' | 'sync';
+export type TemplateKey = 'availability' | 'followup' | 'lineup';
+
+export interface Player {
+  id: string;
+  name: string;
+  gender: string;
+  status: PlayerStatus;
+  available: boolean;
+}
+
+export interface Court {
+  id: string;
+  type: CourtType;
+  label: string;
+  timeSlot: TimeSlot;
+  slots: string[];
+  oppNames: string[];
+  ourScore: string;
+  oppScore: string;
+  ourTb: string;
+  oppTb: string;
+  showTb: boolean;
+}
+
+export interface MatchInfo {
+  date: string;
+  opponent: string;
+  location: string;
+  homeAway: HomeAway;
+  checkInTime: string;
+  doublesTime: string;
+  singlesTime: string;
+}
+
+export interface MatchHistoryPlayerEntry {
+  playerId: string;
+  format: string;
+  court?: string;
+}
+
+export interface MatchHistoryEntry {
+  id: string;
+  date: string;
+  opponent: string;
+  homeAway: HomeAway;
+  result: '' | 'W' | 'L' | 'T';
+  scoreSummary: string;
+  entries: MatchHistoryPlayerEntry[];
+  availablePlayerIds?: string[];
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  matchInfo: MatchInfo;
+  players: Player[];
+  courts: Court[];
+  history: MatchHistoryEntry[];
+}
+
+export interface Templates {
+  availability: string;
+  followup: string;
+  lineup: string;
+}
+
+export interface AppState {
+  teams: Team[];
+  activeTeamId: string;
+  templates: Templates;
+  syncCode: string;
+}
+
+export interface LocalSnapshot {
+  id: string;
+  label: string;
+  createdAt: number;
+  state: AppState;
+}
+
+export interface PlayerStats {
+  totalPlayed: number;
+  singles: number;
+  doubles: number;
+  mixed: number;
+  timesOut: number;
+}
+
+export interface SeasonRecord {
+  wins: number;
+  losses: number;
+  ties: number;
+  total: number;
+}
+
+export interface SlotRef {
+  courtId: string;
+  slotIdx: number;
+}
+
+export interface HomeNudge {
+  text: string;
+  action: string;
+  step: StepId;
+  checkInTab?: CheckInSubTab;
+  logNow?: boolean;
+}
+
+export interface AppTheme {
+  name: string;
+  subtitle: string;
+  dark950: string;
+  dark900: string;
+  accent400: string;
+  accentText: string;
+  bg: string;
+}
+
+export type BtnVariant = 'primary' | 'secondary' | 'destructive';
+export type BtnSize = 'sm' | 'md' | 'lg' | 'icon';
+
+export interface BtnStyleProps {
+  className: string;
+  style: CSSProperties | undefined;
+}
+
+export type BtnPropsFn = (variant?: BtnVariant, size?: BtnSize, extraClass?: string) => BtnStyleProps;
+
+export interface UiStyles {
+  cardSurface: string;
+  mutedSurface: string;
+  inputSurface: string;
+  subtleText: string;
+  btnProps: BtnPropsFn;
+}

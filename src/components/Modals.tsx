@@ -1,0 +1,506 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AppTheme, Court, PlayerStats, SettingsTab, SlotRef, Team, UiStyles } from '../types';
+import { getPlayerName } from '../utils/teamHelpers';
+import { useDialogFocus } from '../utils/uiHelpers';
+import { X } from './Icons';
+
+interface SquadSheetModalProps {
+  teams: Team[];
+  activeTeam: Team;
+  selectTeam: (teamId: string) => void;
+  onClose: () => void;
+  openSettingsModal: (tab?: SettingsTab) => void;
+  isDarkMode: boolean;
+  theme: AppTheme;
+  ui: UiStyles;
+}
+
+export function SquadSheetModal({
+  teams,
+  activeTeam,
+  selectTeam,
+  onClose,
+  openSettingsModal,
+  isDarkMode,
+  theme,
+  ui
+}: SquadSheetModalProps) {
+  const { cardSurface, btnProps } = ui;
+  const dialogRef = useDialogFocus();
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/55 flex items-end justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="squad-sheet-title"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`w-full max-w-lg rounded-3xl border shadow-2xl p-4 space-y-2.5 outline-none ${cardSurface}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2 pb-1">
+          <h2 id="squad-sheet-title" className="text-base font-extrabold">Switch Squad</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close squad picker"
+            {...btnProps('secondary', 'icon')}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="space-y-1.5">
+          {teams.map((t) => {
+            const isCurrent = t.id === activeTeam.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => selectTeam(t.id)}
+                className={`w-full px-4 py-3.5 rounded-2xl text-left text-sm flex items-center justify-between gap-2 transition ${
+                  isCurrent
+                    ? 'font-extrabold shadow-sm'
+                    : isDarkMode
+                      ? 'bg-slate-800/70 hover:bg-slate-800 font-semibold text-slate-200'
+                      : 'bg-slate-100/80 hover:bg-slate-200/70 font-semibold text-slate-700'
+                }`}
+                style={
+                  isCurrent
+                    ? isDarkMode
+                      ? { backgroundColor: theme.accent400, color: theme.accentText }
+                      : { backgroundColor: theme.dark900, color: theme.accent400 }
+                    : undefined
+                }
+              >
+                <span className="truncate">{t.name}</span>
+                {isCurrent && <span className="text-xs font-extrabold uppercase tracking-wide shrink-0">Active</span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="pt-1 border-t border-slate-200/30">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              openSettingsModal('teams');
+            }}
+            {...btnProps('secondary', 'md', 'w-full')}
+          >
+            + Manage / Add Teams
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ResetWeekModalProps {
+  teams: Team[];
+  selectedResetTeamIds: Set<string>;
+  setSelectedResetTeamIds: (ids: Set<string>) => void;
+  toggleResetTeamSelection: (teamId: string) => void;
+  confirmFullReset: () => void;
+  onClose: () => void;
+  ui: UiStyles;
+}
+
+export function ResetWeekModal({
+  teams,
+  selectedResetTeamIds,
+  setSelectedResetTeamIds,
+  toggleResetTeamSelection,
+  confirmFullReset,
+  onClose,
+  ui
+}: ResetWeekModalProps) {
+  const { cardSurface, mutedSurface, subtleText, btnProps } = ui;
+  const dialogRef = useDialogFocus();
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reset-modal-title"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`w-full max-w-md rounded-3xl border shadow-2xl p-5 space-y-4 outline-none ${cardSurface}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 id="reset-modal-title" className="text-lg font-black">
+              Reset Match Week?
+            </h2>
+            <p className={`text-sm mt-0.5 leading-snug ${subtleText}`}>
+              Select which team(s) to clear for the upcoming match.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" {...btnProps('secondary', 'icon')}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
+              Teams to Reset
+            </span>
+            {teams.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setSelectedResetTeamIds(new Set(teams.map((t) => t.id)))}
+                {...btnProps('secondary', 'sm')}
+              >
+                Select All
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {teams.map((t) => {
+              const sel = selectedResetTeamIds.has(t.id);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  aria-pressed={sel}
+                  onClick={() => toggleResetTeamSelection(t.id)}
+                  {...btnProps(sel ? 'primary' : 'secondary', 'sm')}
+                >
+                  {t.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className={`rounded-2xl border p-3.5 text-sm space-y-1.5 ${mutedSurface}`}>
+          <div className="font-extrabold">This will clear:</div>
+          <ul className="list-disc pl-4 space-y-1 text-xs opacity-90 leading-relaxed">
+            <li>All court assignments (restored to 2 Doubles + 2 Singles)</li>
+            <li>Scorecard opponents, games won, and tiebreak scores</li>
+            <li>Player availability (all marked Pending)</li>
+            <li>Opponent, Location, Match Date, and Check-In / Court Times</li>
+          </ul>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={onClose} {...btnProps('secondary', 'lg', 'w-full')}>
+            Cancel
+          </button>
+          <button type="button" onClick={confirmFullReset} {...btnProps('destructive', 'lg', 'w-full')}>
+            Confirm Reset
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface SlotPickerModalProps {
+  activeTeam: Team;
+  activeSlotPicker: SlotRef;
+  activeSlotCourt: Court;
+  playerStats: Record<string, PlayerStats>;
+  assignPlayerToSlot: (courtId: string, slotIdx: number, playerId: string) => void;
+  onClose: () => void;
+  theme: AppTheme;
+  ui: UiStyles;
+}
+
+export function SlotPickerModal({
+  activeTeam,
+  activeSlotPicker,
+  activeSlotCourt,
+  playerStats,
+  assignPlayerToSlot,
+  onClose,
+  theme,
+  ui
+}: SlotPickerModalProps) {
+  const { cardSurface, mutedSurface, subtleText, btnProps } = ui;
+  const dialogRef = useDialogFocus();
+  const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
+  const waveLabel = activeSlotCourt.timeSlot === '1st Hr' ? 'Doubles' : 'Singles';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="slot-picker-title"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`w-full max-w-md rounded-3xl border shadow-2xl p-4 space-y-3 max-h-[82vh] flex flex-col outline-none ${cardSurface}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 id="slot-picker-title" className="text-base font-black">Assign {activeSlotCourt.label}</h2>
+            <p className={`text-xs mt-0.5 ${subtleText}`}>{waveLabel} • Available (IN) Players</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close picker" {...btnProps('secondary', 'icon')}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto divide-y divide-slate-200/30 flex-1">
+          {activeSlotCourt.slots[activeSlotPicker.slotIdx] && (
+            <div className="pb-2">
+              <button
+                type="button"
+                onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, '')}
+                {...btnProps('destructive', 'md', 'w-full')}
+              >
+                Clear Slot
+              </button>
+            </div>
+          )}
+          {inPlayers.length === 0 ? (
+            <p className={`py-6 text-center text-sm ${subtleText}`}>No players marked IN on Check-In.</p>
+          ) : (
+            inPlayers.map((p) => {
+              const currentPid = activeSlotCourt.slots[activeSlotPicker.slotIdx];
+              const busy =
+                p.id !== currentPid &&
+                activeTeam.courts.some(
+                  (c) => c.timeSlot === activeSlotCourt.timeSlot && c.slots.includes(p.id)
+                );
+              const st = playerStats[p.id] || { totalPlayed: 0, timesOut: 0 };
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, p.id)}
+                  className="w-full py-3 px-2 flex items-center justify-between gap-2 text-left hover:bg-slate-500/10 rounded-xl"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+                      {p.gender && (
+                        <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
+                          {p.gender}
+                        </span>
+                      )}
+                    </div>
+                    <div className={`text-xs mt-0.5 ${subtleText}`}>
+                      Played {st.totalPlayed} • Out {st.timesOut}
+                    </div>
+                  </div>
+                  {p.id === currentPid ? (
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-xs font-black shrink-0"
+                      style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+                    >
+                      Current
+                    </span>
+                  ) : busy ? (
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-300 text-xs font-bold shrink-0">
+                      In {waveLabel}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface ScorecardCourtDrawerProps {
+  activeTeam: Team;
+  activeCourtDrawer: Court;
+  updateCourtById: (courtId: string, updater: (c: Court) => Court) => void;
+  onClose: () => void;
+  ui: UiStyles;
+}
+
+export function ScorecardCourtDrawer({
+  activeTeam,
+  activeCourtDrawer,
+  updateCourtById,
+  onClose,
+  ui
+}: ScorecardCourtDrawerProps) {
+  const { cardSurface, inputSurface, subtleText, btnProps } = ui;
+  const dialogRef = useDialogFocus();
+  const [justSaved, setJustSaved] = useState(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const updateAndAutoSave = (updater: (c: Court) => Court) => {
+    updateCourtById(activeCourtDrawer.id, updater);
+    setJustSaved(true);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => setJustSaved(false), 1800);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="scorecard-drawer-title"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`w-full max-w-md rounded-3xl border shadow-2xl p-5 space-y-4 outline-none ${cardSurface}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 id="scorecard-drawer-title" className="text-lg font-black">{activeCourtDrawer.label}</h2>
+            <p className={`text-sm leading-snug ${subtleText}`}>
+              {activeCourtDrawer.slots.map((pid) => getPlayerName(activeTeam, pid) || 'Open').join(' / ')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close score drawer"
+            {...btnProps('secondary', 'icon')}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
+            Opponent Player(s)
+          </div>
+          {activeCourtDrawer.slots.map((_, idx) => (
+            <input
+              key={idx}
+              type="text"
+              aria-label={`Opponent Player ${idx + 1} name`}
+              value={(activeCourtDrawer.oppNames || [])[idx] || ''}
+              placeholder={`Opponent Player ${idx + 1}`}
+              onChange={(e) => {
+                const val = e.target.value;
+                updateAndAutoSave((c) => {
+                  const nextOpp = c.slots.map((_, i) => (c.oppNames || [])[i] || '');
+                  nextOpp[idx] = val;
+                  return { ...c, oppNames: nextOpp };
+                });
+              }}
+              className={`w-full rounded-xl border px-3 py-2.5 text-sm font-semibold ${inputSurface}`}
+            />
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 items-end">
+          <label className="block min-w-0">
+            <span className={`block text-xs font-extrabold uppercase leading-tight break-words ${subtleText}`}>
+              {activeTeam.name}
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={2}
+              value={activeCourtDrawer.ourScore}
+              onChange={(e) =>
+                updateAndAutoSave((c) => ({
+                  ...c,
+                  ourScore: e.target.value.replace(/[^0-9]/g, '').slice(0, 2)
+                }))
+              }
+              className={`mt-1.5 w-full rounded-xl border px-3 py-2.5 text-center text-xl font-black tabular-nums ${inputSurface}`}
+            />
+          </label>
+          <label className="block min-w-0">
+            <span className={`block text-xs font-extrabold uppercase leading-tight ${subtleText}`}>
+              Opponent
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={2}
+              value={activeCourtDrawer.oppScore}
+              onChange={(e) =>
+                updateAndAutoSave((c) => ({
+                  ...c,
+                  oppScore: e.target.value.replace(/[^0-9]/g, '').slice(0, 2)
+                }))
+              }
+              className={`mt-1.5 w-full rounded-xl border px-3 py-2.5 text-center text-xl font-black tabular-nums ${inputSurface}`}
+            />
+          </label>
+        </div>
+
+        {activeCourtDrawer.showTb && (
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Our tiebreak score"
+              placeholder="Our TB"
+              value={activeCourtDrawer.ourTb}
+              onChange={(e) =>
+                updateAndAutoSave((c) => ({
+                  ...c,
+                  ourTb: e.target.value.replace(/[^0-9]/g, '').slice(0, 2)
+                }))
+              }
+              className={`rounded-xl border px-3 py-2.5 text-center text-sm font-bold tabular-nums ${inputSurface}`}
+            />
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Opponent tiebreak score"
+              placeholder="Opp TB"
+              value={activeCourtDrawer.oppTb}
+              onChange={(e) =>
+                updateAndAutoSave((c) => ({
+                  ...c,
+                  oppTb: e.target.value.replace(/[^0-9]/g, '').slice(0, 2)
+                }))
+              }
+              className={`rounded-xl border px-3 py-2.5 text-center text-sm font-bold tabular-nums ${inputSurface}`}
+            />
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => updateAndAutoSave((c) => ({ ...c, showTb: !c.showTb }))}
+            {...btnProps('secondary', 'md')}
+          >
+            {activeCourtDrawer.showTb ? 'Hide Tiebreak' : '+ Add Tiebreak'}
+          </button>
+          <div className="flex items-center gap-2.5">
+            <span
+              aria-live="polite"
+              className={`text-xs font-semibold transition-opacity ${
+                justSaved ? 'text-emerald-600 dark:text-emerald-400 opacity-100' : `${subtleText} opacity-75`
+              }`}
+            >
+              {justSaved ? 'Saved' : 'Auto-saves'}
+            </span>
+            <button type="button" onClick={onClose} {...btnProps('primary', 'md')}>
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

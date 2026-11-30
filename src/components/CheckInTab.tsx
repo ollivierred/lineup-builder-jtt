@@ -1,0 +1,432 @@
+import type {
+  AppTheme,
+  CheckInSubTab,
+  CheckInTextMode,
+  MatchInfo,
+  PlayerStatus,
+  RosterFilter,
+  SettingsTab,
+  StepId,
+  Team,
+  TemplateKey,
+  UiStyles
+} from '../types';
+import { ArrowRight, Copy } from './Icons';
+import { MatchDatePicker } from './MatchDatePicker';
+
+interface CheckInTabProps {
+  activeTeam: Team;
+  teamCount: number;
+  checkInSubTab: CheckInSubTab;
+  setCheckInSubTab: (tab: CheckInSubTab) => void;
+  checkInTextMode: CheckInTextMode;
+  setCheckInTextMode: (mode: CheckInTextMode) => void;
+  rosterFilter: RosterFilter;
+  setRosterFilter: (filter: RosterFilter) => void;
+  inCount: number;
+  pendingCount: number;
+  outCount: number;
+  activeCheckInMessage: string;
+  updateMatchInfo: <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => void;
+  updateMatchDate: (nextDate: string, applyAll: boolean) => void;
+  setPlayerStatus: (playerId: string, status: PlayerStatus) => void;
+  markAllStatus: (status: PlayerStatus) => void;
+  copyPlainText: (text: string, label?: string) => void;
+  setSettingsTemplateTab: (tab: TemplateKey) => void;
+  openSettingsModal: (tab?: SettingsTab) => void;
+  navigateStep: (step: StepId) => void;
+  isDarkMode: boolean;
+  theme: AppTheme;
+  ui: UiStyles;
+}
+
+export function CheckInTab({
+  activeTeam,
+  teamCount,
+  checkInSubTab,
+  setCheckInSubTab,
+  checkInTextMode,
+  setCheckInTextMode,
+  rosterFilter,
+  setRosterFilter,
+  inCount,
+  pendingCount,
+  outCount,
+  activeCheckInMessage,
+  updateMatchInfo,
+  updateMatchDate,
+  setPlayerStatus,
+  markAllStatus,
+  copyPlainText,
+  setSettingsTemplateTab,
+  openSettingsModal,
+  navigateStep,
+  isDarkMode,
+  theme,
+  ui
+}: CheckInTabProps) {
+  const m = activeTeam.matchInfo;
+  const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
+
+  const subTabs: Array<[CheckInSubTab, string]> = [
+    ['details', 'Details'],
+    ['messages', 'Messages'],
+    ['players', 'Players']
+  ];
+
+  const filterTabs: Array<[RosterFilter, string]> = [
+    ['all', `All (${activeTeam.players.length})`],
+    ['in', `IN (${inCount})`],
+    ['pending', `? (${pendingCount})`],
+    ['out', `OUT (${outCount})`]
+  ];
+
+  return (
+    <div className="space-y-3.5">
+      <div
+        role="tablist"
+        aria-label="Check-in sections"
+        className={`grid grid-cols-3 p-1 rounded-2xl border shadow-sm gap-1 ${cardSurface}`}
+      >
+        {subTabs.map(([id, lbl]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={checkInSubTab === id}
+            onClick={() => setCheckInSubTab(id)}
+            className="min-h-[38px] py-2 px-1.5 rounded-xl text-sm transition truncate font-bold"
+            style={
+              checkInSubTab === id
+                ? { backgroundColor: theme.dark900, color: theme.accent400 }
+                : { color: isDarkMode ? '#94A3B8' : '#475569' }
+            }
+          >
+            {lbl}
+          </button>
+        ))}
+      </div>
+
+      {/* SUB-TAB 1: DETAILS */}
+      {checkInSubTab === 'details' && (
+        <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+          <div className="min-w-0">
+            <h2 className="text-base font-extrabold truncate">{activeTeam.name}</h2>
+            <p className={`text-xs font-semibold mt-0.5 leading-snug ${subtleText}`}>
+              Match Details
+            </p>
+          </div>
+
+          <div className="space-y-3 pt-1">
+            <div className="grid grid-cols-2 gap-2.5 items-start">
+              <div className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Match Date</span>
+                <MatchDatePicker
+                  value={m.date}
+                  onChange={updateMatchDate}
+                  teamCount={teamCount}
+                  inputSurface={inputSurface}
+                  cardSurface={cardSurface}
+                  isDarkMode={isDarkMode}
+                  theme={theme}
+                  btnProps={btnProps}
+                />
+              </div>
+              <div className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
+                <div
+                  role="group"
+                  aria-label="Home or Away"
+                  className={`mt-1.5 h-[42px] grid grid-cols-2 p-1 rounded-xl border ${
+                    isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
+                  }`}
+                >
+                  {(['Home', 'Away'] as const).map((opt) => {
+                    const active = (m.homeAway || 'Home') === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updateMatchInfo('homeAway', opt)}
+                        className={`h-full rounded-lg text-sm flex items-center justify-center transition ${
+                          active
+                            ? 'font-extrabold shadow-sm'
+                            : isDarkMode
+                              ? 'font-semibold text-slate-400 hover:text-slate-200'
+                              : 'font-semibold text-slate-500 hover:text-slate-700'
+                        }`}
+                        style={
+                          active
+                            ? isDarkMode
+                              ? { backgroundColor: theme.accent400, color: theme.accentText }
+                              : { backgroundColor: theme.dark900, color: theme.accent400 }
+                            : undefined
+                        }
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 items-start">
+              <label className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Opponent</span>
+                <input
+                  type="text"
+                  value={m.opponent}
+                  placeholder="Opponent Team"
+                  onChange={(e) => updateMatchInfo('opponent', e.target.value)}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-sm font-semibold ${inputSurface}`}
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Location</span>
+                <input
+                  type="text"
+                  value={m.location}
+                  placeholder="Club / Courts"
+                  onChange={(e) => updateMatchInfo('location', e.target.value)}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-sm font-semibold ${inputSurface}`}
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 items-start">
+              <label className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Check-In</span>
+                <input
+                  type="text"
+                  value={m.checkInTime}
+                  placeholder="3:45 PM"
+                  onChange={(e) => updateMatchInfo('checkInTime', e.target.value)}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-2.5 text-sm font-semibold ${inputSurface}`}
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Doubles</span>
+                <input
+                  type="text"
+                  value={m.doublesTime}
+                  placeholder="4:00 PM"
+                  onChange={(e) => updateMatchInfo('doublesTime', e.target.value)}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-2.5 text-sm font-semibold ${inputSurface}`}
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Singles</span>
+                <input
+                  type="text"
+                  value={m.singlesTime}
+                  placeholder="5:00 PM"
+                  onChange={(e) => updateMatchInfo('singlesTime', e.target.value)}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-2.5 text-sm font-semibold ${inputSurface}`}
+                />
+              </label>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* SUB-TAB 2: MESSAGES */}
+      {checkInSubTab === 'messages' && (
+        <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+          <div className="min-w-0">
+            <h2 className="text-base font-extrabold">Check-In Messages</h2>
+            <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
+              {checkInTextMode === 'initial'
+                ? 'Initial availability SMS for players & parents'
+                : `Follow-up reminder for ${pendingCount} pending player${pendingCount === 1 ? '' : 's'}`}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsTemplateTab(checkInTextMode === 'followup' ? 'followup' : 'availability');
+                openSettingsModal('templates');
+              }}
+              {...btnProps('secondary', 'sm')}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
+              aria-label="Copy message"
+              {...btnProps('primary', 'sm')}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy</span>
+            </button>
+          </div>
+          <div
+            role="tablist"
+            aria-label="Check-in message type"
+            className={`grid grid-cols-2 p-1 rounded-xl ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={checkInTextMode === 'initial'}
+              onClick={() => setCheckInTextMode('initial')}
+              className={`py-2 rounded-lg text-sm transition ${
+                checkInTextMode === 'initial'
+                  ? 'bg-white text-slate-900 font-bold shadow-sm'
+                  : isDarkMode
+                    ? 'font-semibold text-slate-300 hover:text-white'
+                    : 'font-semibold text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Initial SMS
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={checkInTextMode === 'followup'}
+              onClick={() => setCheckInTextMode('followup')}
+              className={`py-2 rounded-lg text-sm transition ${
+                checkInTextMode === 'followup'
+                  ? 'bg-white text-slate-900 font-bold shadow-sm'
+                  : isDarkMode
+                    ? 'font-semibold text-slate-300 hover:text-white'
+                    : 'font-semibold text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Follow-Up ({pendingCount})
+            </button>
+          </div>
+          <pre className={`p-3.5 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
+            {activeCheckInMessage}
+          </pre>
+        </section>
+      )}
+
+      {/* SUB-TAB 3: PLAYERS */}
+      {checkInSubTab === 'players' && (
+        <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-extrabold">Player Availability</h2>
+              <p className={`text-xs mt-0.5 ${subtleText}`}>
+                {inCount} IN • {pendingCount} Pending • {outCount} OUT
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button type="button" onClick={() => markAllStatus('in')} {...btnProps('secondary', 'sm')}>
+                All In
+              </button>
+              <button type="button" onClick={() => markAllStatus('pending')} {...btnProps('secondary', 'sm')}>
+                Reset ?
+              </button>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Filter players by availability"
+            className={`grid grid-cols-4 p-1 rounded-xl gap-1 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+          >
+            {filterTabs.map(([id, lbl]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={rosterFilter === id}
+                onClick={() => setRosterFilter(id)}
+                className={`py-2 px-1 rounded-lg text-xs truncate transition ${
+                  rosterFilter === id
+                    ? 'bg-white text-slate-900 font-extrabold shadow-sm'
+                    : isDarkMode
+                      ? 'font-semibold text-slate-300 hover:text-white'
+                      : 'font-semibold text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          <div className="divide-y divide-slate-200/30">
+            {(() => {
+              const filteredPlayers = activeTeam.players.filter(
+                (p) => rosterFilter === 'all' || p.status === rosterFilter
+              );
+              if (filteredPlayers.length === 0) {
+                return (
+                  <p className={`py-6 text-center text-sm ${subtleText}`}>
+                    {activeTeam.players.length === 0
+                      ? 'No players on roster yet. Add players in Settings.'
+                      : 'No players match this filter.'}
+                  </p>
+                );
+              }
+              return filteredPlayers.map((p) => (
+                <div key={p.id} className="py-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+                    {p.gender && (
+                      <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
+                        {p.gender}
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    role="group"
+                    aria-label={`Availability for ${p.name}`}
+                    className={`inline-flex rounded-full p-0.5 shrink-0 border border-slate-200/40 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+                  >
+                    <button
+                      type="button"
+                      aria-label={`Mark ${p.name} IN`}
+                      aria-pressed={p.status === 'in'}
+                      onClick={() => setPlayerStatus(p.id, 'in')}
+                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                        p.status === 'in' ? 'bg-emerald-500 text-white shadow-sm' : subtleText
+                      }`}
+                    >
+                      IN
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Mark ${p.name} pending`}
+                      aria-pressed={p.status === 'pending'}
+                      onClick={() => setPlayerStatus(p.id, 'pending')}
+                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                        p.status === 'pending' ? 'bg-amber-400 text-slate-900 shadow-sm' : subtleText
+                      }`}
+                    >
+                      ?
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Mark ${p.name} OUT`}
+                      aria-pressed={p.status === 'out'}
+                      onClick={() => setPlayerStatus(p.id, 'out')}
+                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                        p.status === 'out' ? 'bg-rose-500 text-white shadow-sm' : subtleText
+                      }`}
+                    >
+                      OUT
+                    </button>
+                  </div>
+                </div>
+              ));
+            })()}
+          </div>
+        </section>
+      )}
+
+      {checkInSubTab === 'players' && (
+        <button
+          type="button"
+          onClick={() => navigateStep(2)}
+          {...btnProps('primary', 'lg', 'w-full shadow-md')}
+        >
+          <span>Build Lineup ({inCount} Available)</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      )}
+    </div>
+  );
+}

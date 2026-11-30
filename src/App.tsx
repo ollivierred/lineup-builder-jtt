@@ -1,0 +1,1297 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent, MouseEvent as ReactMouseEvent, TouchEvent } from 'react';
+import { BottomDock } from './components/BottomDock';
+import { CheckInTab } from './components/CheckInTab';
+import { ExportTab } from './components/ExportTab';
+import { HomeTab } from './components/HomeTab';
+import { ChevronDown, Moon, Settings, Sun } from './components/Icons';
+import { LineupTab } from './components/LineupTab';
+import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal } from './components/Modals';
+import { SettingsModal } from './components/SettingsModal';
+import {
+  DARK_MODE_KEY,
+  DEFAULT_AVAILABILITY_TEMPLATE,
+  DEFAULT_FOLLOWUP_TEMPLATE,
+  DEFAULT_LINEUP_TEMPLATE,
+  DEFAULT_SYNC_CODE,
+  SNAPSHOTS_KEY,
+  STORAGE_KEY,
+  THEME,
+  VIEW_ONLY_KEY
+} from './constants';
+import type {
+  AppState,
+  CheckInSubTab,
+  CheckInTextMode,
+  Court,
+  CourtType,
+  ExportMessageMode,
+  ExportSubTab,
+  HomeNudge,
+  LocalSnapshot,
+  MatchInfo,
+  PlayerStatus,
+  RosterFilter,
+  SettingsTab,
+  SlotRef,
+  StepId,
+  Team,
+  TemplateKey
+} from './types';
+import {
+  applyCourtScoreDrafts,
+  clearAllScoreDrafts,
+  clearTeamScoreDrafts,
+  createCourt,
+  createDefaultCourts,
+  normalizeState,
+  readStorage,
+  saveCourtScoreDraft,
+  uid,
+  writeStorage
+} from './utils/storage';
+import {
+  applyTemplateTags,
+  buildCoachTextMessage,
+  buildMatchHistoryEntry,
+  computePlayerStats,
+  computeScorecardTotals,
+  computeSeasonRecord,
+  getAvailabilityCounts,
+  getUnassignedAvailablePlayers
+} from './utils/teamHelpers';
+import { getUiStyles } from './utils/uiHelpers';
+
+interface HeaderSwipeState {
+  x: number;
+  y: number;
+  lastDx: number;
+  locked: 'x' | 'y' | null;
+}
+
+interface ArrowBarSwipeState extends HeaderSwipeState {
+  width: number;
+}
+
+export default function App() {
+  const [appState, setAppState] = useState<AppState>(() =>
+    applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)))
+  );
+  const [isViewOnlyMode, setIsViewOnlyMode] = useState<boolean>(() => readStorage<string>(VIEW_ONLY_KEY, '0') === '1');
+  const [currentStep, setCurrentStep] = useState<StepId>(0);
+  const [checkInSubTab, setCheckInSubTab] = useState<CheckInSubTab>('details');
+  const [exportSubTab, setExportSubTab] = useState<ExportSubTab>('messages');
+  const [exportMessageMode, setExportMessageMode] = useState<ExportMessageMode>('lineup');
+  const [checkInTextMode, setCheckInTextMode] = useState<CheckInTextMode>('initial');
+  const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => readStorage<string>(DARK_MODE_KEY, '0') === '1');
+  const [isHomeCourtPeekOpen, setIsHomeCourtPeekOpen] = useState(false);
+  const [isTeamDropdownOpen, setIsTeamDropdownOpen] = useState(false);
+  const [openCourtMenuId, setOpenCourtMenuId] = useState<string | null>(null);
+  const [swapSource, setSwapSource] = useState<SlotRef | null>(null);
+  const [activeSlotPicker, setActiveSlotPicker] = useState<SlotRef | null>(null);
+  const [activeScorecardCourtId, setActiveScorecardCourtId] = useState<string | null>(null);
+  const [isQuickScoreMode, setIsQuickScoreMode] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('roster');
+  const [settingsTemplateTab, setSettingsTemplateTab] = useState<TemplateKey>('availability');
+  const [syncCodeDraft, setSyncCodeDraft] = useState(() => appState.syncCode || DEFAULT_SYNC_CODE);
+  const [localSnapshots, setLocalSnapshots] = useState<LocalSnapshot[]>(() => readStorage(SNAPSHOTS_KEY, [], true));
+  const [pendingDeletePlayerId, setPendingDeletePlayerId] = useState<string | null>(null);
+  const [pendingDeleteTeamId, setPendingDeleteTeamId] = useState<string | null>(null);
+  const [pendingDeleteSnapshotId, setPendingDeleteSnapshotId] = useState<string | null>(null);
+  const [settingsFileError, setSettingsFileError] = useState('');
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [selectedResetTeamIds, setSelectedResetTeamIds] = useState<Set<string>>(() => new Set([appState.activeTeamId]));
+  const [isLogTeamPickerOpen, setIsLogTeamPickerOpen] = useState(false);
+  const [selectedLogTeamIds, setSelectedLogTeamIds] = useState<Set<string>>(() => new Set([appState.activeTeamId]));
+  const [sessionLoggedTeamIds, setSessionLoggedTeamIds] = useState<Set<string>>(() => new Set());
+  const [newTeamName, setNewTeamName] = useState('');
+  const [newPlayerName, setNewPlayerName] = useState('');
+  const [newPlayerGender, setNewPlayerGender] = useState('M');
+  const [toastMessage, setToastMessage] = useState('');
+  const [isSquadSheetOpen, setIsSquadSheetOpen] = useState(false);
+  const [arrowBarOffsetX, setArrowBarOffsetX] = useState(0);
+  const [arrowBarAnim, setArrowBarAnim] = useState(false);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quickScoreRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const teamDropdownRef = useRef<HTMLDivElement | null>(null);
+  const headerSwipeStartRef = useRef<HeaderSwipeState | null>(null);
+  const headerDidSwipeRef = useRef(false);
+  const arrowBarSwipeStartRef = useRef<ArrowBarSwipeState | null>(null);
+  const arrowBarDidSwipeRef = useRef(false);
+  const arrowBarTrackRef = useRef<HTMLButtonElement | null>(null);
+  const arrowBarSnapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const theme = THEME;
+  const ui = getUiStyles(isDarkMode, theme);
+
+  const activeTeamIdx = Math.max(
+    0,
+    appState.teams.findIndex((t) => t.id === appState.activeTeamId)
+  );
+  const activeTeam = appState.teams[activeTeamIdx] || appState.teams[0];
+  const prevTeamIdx = (activeTeamIdx - 1 + appState.teams.length) % appState.teams.length;
+  const nextTeamIdx = (activeTeamIdx + 1) % appState.teams.length;
+  const prevTeam = appState.teams[prevTeamIdx] || activeTeam;
+  const nextTeam = appState.teams[nextTeamIdx] || activeTeam;
+
+  const appStateRef = useRef<AppState>(appState);
+  appStateRef.current = appState;
+
+  useEffect(() => writeStorage(STORAGE_KEY, JSON.stringify(appState)), [appState]);
+  useEffect(() => {
+    const flushState = () => {
+      writeStorage(STORAGE_KEY, JSON.stringify(appStateRef.current));
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushState();
+    };
+    window.addEventListener('pagehide', flushState);
+    window.addEventListener('beforeunload', flushState);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushState);
+      window.removeEventListener('beforeunload', flushState);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+  useEffect(() => {
+    writeStorage(DARK_MODE_KEY, isDarkMode ? '1' : '0');
+    document.documentElement.classList.toggle('dark', isDarkMode);
+  }, [isDarkMode]);
+  useEffect(() => {
+    writeStorage(VIEW_ONLY_KEY, isViewOnlyMode ? '1' : '0');
+    if (isViewOnlyMode) {
+      setIsQuickScoreMode(false);
+      setSwapSource(null);
+      setActiveSlotPicker(null);
+      setActiveScorecardCourtId(null);
+    }
+  }, [isViewOnlyMode]);
+  useEffect(() => writeStorage(SNAPSHOTS_KEY, JSON.stringify(localSnapshots)), [localSnapshots]);
+
+  useEffect(() => {
+    if (!isTeamDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (teamDropdownRef.current && !teamDropdownRef.current.contains(e.target as Node)) {
+        setIsTeamDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isTeamDropdownOpen]);
+
+  useEffect(() => {
+    const anyModalOpen =
+      isSettingsOpen ||
+      isResetModalOpen ||
+      isSquadSheetOpen ||
+      Boolean(activeSlotPicker) ||
+      Boolean(activeScorecardCourtId);
+    document.body.style.overflow = anyModalOpen ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [isSettingsOpen, isResetModalOpen, isSquadSheetOpen, activeSlotPicker, activeScorecardCourtId]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (isSquadSheetOpen) setIsSquadSheetOpen(false);
+      else if (activeSlotPicker) setActiveSlotPicker(null);
+      else if (activeScorecardCourtId) setActiveScorecardCourtId(null);
+      else if (isResetModalOpen) setIsResetModalOpen(false);
+      else if (isSettingsOpen) setIsSettingsOpen(false);
+      else if (isTeamDropdownOpen) setIsTeamDropdownOpen(false);
+      else if (openCourtMenuId) setOpenCourtMenuId(null);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isSquadSheetOpen,
+    activeSlotPicker,
+    activeScorecardCourtId,
+    isResetModalOpen,
+    isSettingsOpen,
+    isTeamDropdownOpen,
+    openCourtMenuId
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (arrowBarSnapTimerRef.current) clearTimeout(arrowBarSnapTimerRef.current);
+    };
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage('');
+    }, 2600);
+  };
+
+  const updateActiveTeam = (updater: (t: Team) => Team) => {
+    setAppState((prev) => ({
+      ...prev,
+      teams: prev.teams.map((t) => (t.id === prev.activeTeamId ? updater(t) : t))
+    }));
+  };
+
+  const updateCourtById = (courtId: string, updater: (c: Court) => Court) => {
+    setAppState((prev) => {
+      let updatedCourt: Court | null = null;
+      const next: AppState = {
+        ...prev,
+        teams: prev.teams.map((t) => {
+          if (t.id !== prev.activeTeamId) return t;
+          return {
+            ...t,
+            courts: t.courts.map((c) => {
+              if (c.id !== courtId) return c;
+              updatedCourt = updater(c);
+              return updatedCourt;
+            })
+          };
+        })
+      };
+      if (updatedCourt) {
+        saveCourtScoreDraft(prev.activeTeamId, updatedCourt);
+      }
+      writeStorage(STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const navigateStep = (step: StepId) => {
+    setCurrentStep(step);
+    setIsTeamDropdownOpen(false);
+    setIsSquadSheetOpen(false);
+    setOpenCourtMenuId(null);
+    setSwapSource(null);
+  };
+
+  const selectTeam = (teamId: string) => {
+    if (!appState.teams.some((t) => t.id === teamId)) return;
+    setAppState((prev) => ({ ...prev, activeTeamId: teamId }));
+    if (!sessionLoggedTeamIds.has(teamId)) {
+      setSelectedLogTeamIds(new Set([teamId]));
+    }
+    setIsTeamDropdownOpen(false);
+    setIsSquadSheetOpen(false);
+    setOpenCourtMenuId(null);
+    setSwapSource(null);
+    setIsQuickScoreMode(false);
+    setIsLogTeamPickerOpen(false);
+    setActiveSlotPicker(null);
+    setActiveScorecardCourtId(null);
+    setPendingDeletePlayerId(null);
+  };
+
+  const deleteTeam = (teamId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (appState.teams.length <= 1) return;
+    setAppState((prev) => {
+      const remaining = prev.teams.filter((tm) => tm.id !== teamId);
+      if (remaining.length === 0) return prev;
+      return {
+        ...prev,
+        teams: remaining,
+        activeTeamId: prev.activeTeamId === teamId ? remaining[0].id : prev.activeTeamId
+      };
+    });
+    clearTeamScoreDrafts([teamId]);
+    setSessionLoggedTeamIds((prev) => {
+      const next = new Set(prev);
+      next.delete(teamId);
+      return next;
+    });
+    setSelectedResetTeamIds((prev) => {
+      const next = new Set(prev);
+      next.delete(teamId);
+      return next;
+    });
+    setSelectedLogTeamIds((prev) => {
+      const next = new Set(prev);
+      next.delete(teamId);
+      return next;
+    });
+    showToast('Team deleted');
+  };
+
+  const cycleTeam = (delta: number, announce = false) => {
+    if (appState.teams.length <= 1) return;
+    const nextIdx = (activeTeamIdx + delta + appState.teams.length) % appState.teams.length;
+    const target = appState.teams[nextIdx];
+    selectTeam(target.id);
+    if (announce) {
+      showToast(`Switched to ${target.name}`);
+    }
+  };
+
+  const handleHeaderTouchStart = (e: TouchEvent<HTMLElement>) => {
+    if (appState.teams.length <= 1 || isTeamDropdownOpen) return;
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    headerSwipeStartRef.current = { x: touch.clientX, y: touch.clientY, lastDx: 0, locked: null };
+    headerDidSwipeRef.current = false;
+  };
+
+  const handleHeaderTouchMove = (e: TouchEvent<HTMLElement>) => {
+    const start = headerSwipeStartRef.current;
+    const touch = e.touches?.[0];
+    if (!start || !touch || appState.teams.length <= 1) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (!start.locked) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      start.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+    if (start.locked === 'x') {
+      headerDidSwipeRef.current = true;
+      start.lastDx = dx;
+    }
+  };
+
+  const handleHeaderTouchEnd = () => {
+    const start = headerSwipeStartRef.current;
+    if (start?.locked === 'x') {
+      if (start.lastDx <= -32) cycleTeam(1, true);
+      else if (start.lastDx >= 32) cycleTeam(-1, true);
+    }
+    headerSwipeStartRef.current = null;
+    setTimeout(() => {
+      headerDidSwipeRef.current = false;
+    }, 60);
+  };
+
+  const handleHeaderClickCapture = (e: ReactMouseEvent<HTMLElement>) => {
+    if (headerDidSwipeRef.current) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  };
+
+  const commitArrowBarSlide = (delta: number) => {
+    if (appState.teams.length <= 1) return;
+    if (arrowBarSnapTimerRef.current) {
+      clearTimeout(arrowBarSnapTimerRef.current);
+      arrowBarSnapTimerRef.current = null;
+    }
+    const width = arrowBarTrackRef.current?.clientWidth || 200;
+    setArrowBarAnim(true);
+    setArrowBarOffsetX(delta > 0 ? -width : width);
+    arrowBarSnapTimerRef.current = setTimeout(() => {
+      arrowBarSnapTimerRef.current = null;
+      setArrowBarAnim(false);
+      setArrowBarOffsetX(0);
+      cycleTeam(delta);
+    }, 150);
+  };
+
+  const handleArrowBarTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (appState.teams.length <= 1) return;
+    if (arrowBarSnapTimerRef.current) {
+      clearTimeout(arrowBarSnapTimerRef.current);
+      arrowBarSnapTimerRef.current = null;
+    }
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const width = arrowBarTrackRef.current?.clientWidth || 200;
+    setArrowBarAnim(false);
+    arrowBarSwipeStartRef.current = { x: touch.clientX, y: touch.clientY, lastDx: 0, width, locked: null };
+    arrowBarDidSwipeRef.current = false;
+  };
+
+  const handleArrowBarTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+    const start = arrowBarSwipeStartRef.current;
+    const touch = e.touches?.[0];
+    if (!start || !touch || appState.teams.length <= 1) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (!start.locked) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      start.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+    if (start.locked === 'x') {
+      arrowBarDidSwipeRef.current = true;
+      const clamped = Math.max(-start.width, Math.min(start.width, dx));
+      start.lastDx = clamped;
+      setArrowBarOffsetX(clamped);
+    }
+  };
+
+  const handleArrowBarTouchEnd = () => {
+    const start = arrowBarSwipeStartRef.current;
+    arrowBarSwipeStartRef.current = null;
+    if (start?.locked === 'x') {
+      const threshold = Math.min(44, start.width * 0.22);
+      if (start.lastDx <= -threshold) {
+        commitArrowBarSlide(1);
+      } else if (start.lastDx >= threshold) {
+        commitArrowBarSlide(-1);
+      } else {
+        setArrowBarAnim(true);
+        setArrowBarOffsetX(0);
+      }
+    } else {
+      setArrowBarAnim(true);
+      setArrowBarOffsetX(0);
+    }
+    setTimeout(() => {
+      arrowBarDidSwipeRef.current = false;
+    }, 60);
+  };
+
+  const handleArrowBarClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (arrowBarDidSwipeRef.current) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  };
+
+  const openResetConfirmModal = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    setSelectedResetTeamIds(new Set([activeTeam.id]));
+    setIsResetModalOpen(true);
+  };
+
+  const toggleResetTeamSelection = (teamId: string) => {
+    setSelectedResetTeamIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(teamId)) {
+        if (next.size > 1) next.delete(teamId);
+      } else {
+        next.add(teamId);
+      }
+      return next;
+    });
+  };
+
+  const confirmFullReset = () => {
+    if (isViewOnlyMode) return;
+    const ids = selectedResetTeamIds.size > 0 ? selectedResetTeamIds : new Set([activeTeam.id]);
+    setAppState((prev) => ({
+      ...prev,
+      teams: prev.teams.map((t) => {
+        if (!ids.has(t.id)) return t;
+        return {
+          ...t,
+          courts: createDefaultCourts(),
+          players: t.players.map((p) => ({ ...p, status: 'pending', available: false })),
+          matchInfo: {
+            ...t.matchInfo,
+            opponent: '',
+            location: '',
+            homeAway: 'Home',
+            date: '',
+            checkInTime: '',
+            doublesTime: '',
+            singlesTime: ''
+          }
+        };
+      })
+    }));
+    clearTeamScoreDrafts(ids);
+    setSessionLoggedTeamIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.delete(id));
+      return next;
+    });
+    setIsQuickScoreMode(false);
+    setIsResetModalOpen(false);
+    showToast(`Reset ${ids.size} team${ids.size > 1 ? 's' : ''} for next week`);
+  };
+
+  const updateMatchInfo = <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      matchInfo: { ...t.matchInfo, [field]: value }
+    }));
+  };
+
+  const updateMatchDate = (nextDate: string, applyAll = false) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (applyAll && appState.teams.length > 1) {
+      setAppState((prev) => ({
+        ...prev,
+        teams: prev.teams.map((t) => ({
+          ...t,
+          matchInfo: { ...t.matchInfo, date: nextDate }
+        }))
+      }));
+      showToast(
+        nextDate
+          ? `Match date set to ${nextDate} for all ${appState.teams.length} teams`
+          : `Cleared match date for all ${appState.teams.length} teams`
+      );
+    } else {
+      updateMatchInfo('date', nextDate);
+    }
+  };
+
+  const setPlayerStatus = (playerId: string, status: PlayerStatus) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      players: t.players.map((p) => (p.id === playerId ? { ...p, status, available: status === 'in' } : p)),
+      courts: status !== 'in'
+        ? t.courts.map((c) => ({ ...c, slots: c.slots.map((sid) => (sid === playerId ? '' : sid)) }))
+        : t.courts
+    }));
+  };
+
+  const markAllStatus = (status: PlayerStatus) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      players: t.players.map((p) => ({ ...p, status, available: status === 'in' })),
+      courts: status !== 'in' ? t.courts.map((c) => ({ ...c, slots: c.slots.map(() => '') })) : t.courts
+    }));
+  };
+
+  const assignPlayerToSlot = (courtId: string, slotIdx: number, playerId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => {
+      const targetCourt = t.courts.find((c) => c.id === courtId);
+      if (!targetCourt) return t;
+      return {
+        ...t,
+        courts: t.courts.map((c) => {
+          let nextSlots = [...c.slots];
+          if (playerId && c.timeSlot === targetCourt.timeSlot) {
+            nextSlots = nextSlots.map((sid) => (sid === playerId ? '' : sid));
+          }
+          if (c.id === courtId) {
+            nextSlots[slotIdx] = playerId || '';
+          }
+          return { ...c, slots: nextSlots };
+        })
+      };
+    });
+    setActiveSlotPicker(null);
+  };
+
+  const handleSwapTap = (courtId: string, slotIdx: number) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!swapSource) {
+      setSwapSource({ courtId, slotIdx });
+      return;
+    }
+    if (swapSource.courtId === courtId && swapSource.slotIdx === slotIdx) {
+      setSwapSource(null);
+      return;
+    }
+    updateActiveTeam((t) => {
+      const cA = t.courts.find((c) => c.id === swapSource.courtId);
+      const cB = t.courts.find((c) => c.id === courtId);
+      if (!cA || !cB) return t;
+      const valA = cA.slots[swapSource.slotIdx];
+      const valB = cB.slots[slotIdx];
+      return {
+        ...t,
+        courts: t.courts.map((c) => {
+          const nextSlots = [...c.slots];
+          if (c.id === cA.id) nextSlots[swapSource.slotIdx] = valB;
+          if (c.id === cB.id) nextSlots[slotIdx] = valA;
+          return { ...c, slots: nextSlots };
+        })
+      };
+    });
+    setSwapSource(null);
+    showToast('Players swapped');
+  };
+
+  const smartAutoFillLineup = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const stats = computePlayerStats(activeTeam);
+    const inPlayers = activeTeam.players
+      .filter((p) => p.status === 'in')
+      .sort((a, b) => (stats[a.id]?.totalPlayed || 0) - (stats[b.id]?.totalPlayed || 0));
+
+    if (inPlayers.length === 0) {
+      showToast('Mark players IN on Check-In first');
+      return;
+    }
+
+    updateActiveTeam((t) => {
+      const nextCourts = t.courts.map((c) => ({ ...c, slots: [...c.slots] }));
+      (['1st Hr', '2nd Hr'] as const).forEach((wave, waveIdx) => {
+        const usedInWave = new Set<string>();
+        const orderedPool = waveIdx === 0 ? inPlayers : [...inPlayers].reverse();
+        nextCourts
+          .filter((c) => c.timeSlot === wave)
+          .forEach((court) => {
+            court.slots = court.slots.map((existing) => {
+              if (existing && t.players.some((p) => p.id === existing && p.status === 'in') && !usedInWave.has(existing)) {
+                usedInWave.add(existing);
+                return existing;
+              }
+              const pick = orderedPool.find((p) => !usedInWave.has(p.id));
+              if (pick) {
+                usedInWave.add(pick.id);
+                return pick.id;
+              }
+              return '';
+            });
+          });
+      });
+      return { ...t, courts: nextCourts };
+    });
+    showToast('Auto-filled available players');
+  };
+
+  const addCourt = (type: CourtType = 'Doubles') => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      courts: [...t.courts, createCourt(type, t.courts.filter((c) => c.type === type).length + 1)]
+    }));
+  };
+
+  const removeCourt = (courtId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.courts.length <= 1) return showToast('Keep at least one court');
+    updateActiveTeam((t) => ({ ...t, courts: t.courts.filter((c) => c.id !== courtId) }));
+    setOpenCourtMenuId(null);
+  };
+
+  const toggleCourtTimeSlot = (courtId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateCourtById(courtId, (c) => ({ ...c, timeSlot: c.timeSlot === '1st Hr' ? '2nd Hr' : '1st Hr' }));
+    setOpenCourtMenuId(null);
+  };
+
+  const handleQuickScoreInput = (courtId: string, side: 'our' | 'opp', value: string, flatIdx: number) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const clean = String(value || '').replace(/[^0-9]/g, '').slice(0, 2);
+    updateCourtById(courtId, (c) => ({ ...c, [side === 'our' ? 'ourScore' : 'oppScore']: clean }));
+    if (clean.length >= 1 && quickScoreRefs.current[flatIdx + 1]) {
+      quickScoreRefs.current[flatIdx + 1]?.focus();
+      quickScoreRefs.current[flatIdx + 1]?.select?.();
+    }
+  };
+
+  const logActiveTeamFromScorecard = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (sessionLoggedTeamIds.has(activeTeam.id)) return;
+    const record = buildMatchHistoryEntry(activeTeam);
+    updateActiveTeam((t) => ({ ...t, history: [record, ...t.history] }));
+    setSessionLoggedTeamIds((prev) => new Set(prev).add(activeTeam.id));
+    showToast(`Logged ${activeTeam.name} to History`);
+  };
+
+  const confirmLogSelectedTeams = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const targetIds = appState.teams.filter((t) => selectedLogTeamIds.has(t.id)).map((t) => t.id);
+    if (targetIds.length === 0) return;
+    const idSet = new Set(targetIds);
+    setAppState((prev) => ({
+      ...prev,
+      teams: prev.teams.map((t) => {
+        if (!idSet.has(t.id)) return t;
+        return { ...t, history: [buildMatchHistoryEntry(t), ...t.history] };
+      })
+    }));
+    setSessionLoggedTeamIds((prev) => {
+      const next = new Set(prev);
+      targetIds.forEach((id) => next.add(id));
+      return next;
+    });
+    setIsLogTeamPickerOpen(false);
+    showToast(`Logged ${targetIds.length} match${targetIds.length === 1 ? '' : 'es'}`);
+  };
+
+  const deleteLoggedMatch = (matchId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({ ...t, history: t.history.filter((m) => m.id !== matchId) }));
+    showToast('Match removed');
+  };
+
+  const copyPlainText = async (text: string, label = 'Text') => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        showToast(`${label} copied to clipboard`);
+        return;
+      }
+    } catch {
+      // Fall back to execCommand below
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast(`${label} copied to clipboard`);
+    } catch {
+      showToast('Could not copy text');
+    }
+    document.body.removeChild(ta);
+  };
+
+  const openSettingsModal = (tab: SettingsTab = 'roster') => {
+    setSettingsTab(tab);
+    setPendingDeletePlayerId(null);
+    setPendingDeleteTeamId(null);
+    setPendingDeleteSnapshotId(null);
+    setSettingsFileError('');
+    setSyncCodeDraft(appState.syncCode || DEFAULT_SYNC_CODE);
+    setIsSettingsOpen(true);
+  };
+
+  const handleCsvRosterUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (isViewOnlyMode) {
+      e.target.value = '';
+      return showToast('View-Only Mode is active');
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const lines = String(reader.result || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const parsed: Team['players'] = [];
+      lines.forEach((line, idx) => {
+        const [rawName, rawGender] = line.split(',').map((s) => (s || '').trim());
+        if (!rawName) return;
+        if (idx === 0 && /^name$/i.test(rawName)) return;
+        const g = /^f/i.test(rawGender || '') ? 'F' : /^m/i.test(rawGender || '') ? 'M' : '';
+        parsed.push({ id: uid('p'), name: rawName, gender: g, status: 'pending', available: false });
+      });
+      if (parsed.length === 0) {
+        showToast('No valid rows found in CSV');
+        return;
+      }
+      updateActiveTeam((t) => ({ ...t, players: [...t.players, ...parsed] }));
+      showToast(`Imported ${parsed.length} player${parsed.length > 1 ? 's' : ''}`);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const resetTemplateToDefault = (key: TemplateKey) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const defaults: Record<TemplateKey, string> = {
+      availability: DEFAULT_AVAILABILITY_TEMPLATE,
+      followup: DEFAULT_FOLLOWUP_TEMPLATE,
+      lineup: DEFAULT_LINEUP_TEMPLATE
+    };
+    setAppState((prev) => ({
+      ...prev,
+      templates: { ...prev.templates, [key]: defaults[key] || '' }
+    }));
+    showToast('Template reset to default');
+  };
+
+  const createSnapshot = () => {
+    const stamp = new Date().toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const snap: LocalSnapshot = {
+      id: uid('snap'),
+      label: `${activeTeam.name} • ${stamp}`,
+      createdAt: Date.now(),
+      state: JSON.parse(JSON.stringify(appState)) as AppState
+    };
+    setLocalSnapshots((prev) => [snap, ...prev].slice(0, 15));
+    showToast('Snapshot saved');
+  };
+
+  const restoreSnapshot = (snap: LocalSnapshot) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!snap?.state) return;
+    clearAllScoreDrafts();
+    setAppState(normalizeState(snap.state));
+    showToast(`Restored "${snap.label}"`);
+  };
+
+  const downloadBackupJson = () => {
+    const blob = new Blob([JSON.stringify(appState, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `jtt-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Backup JSON downloaded');
+  };
+
+  const handleJsonBackupUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (isViewOnlyMode) {
+      e.target.value = '';
+      return showToast('View-Only Mode is active');
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || ''));
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.teams) || parsed.teams.length === 0) {
+          setSettingsFileError('Invalid .json backup file. Missing teams data.');
+          return;
+        }
+        const next = normalizeState(parsed);
+        clearAllScoreDrafts();
+        setAppState(next);
+        setSyncCodeDraft(next.syncCode || DEFAULT_SYNC_CODE);
+        setSessionLoggedTeamIds(new Set());
+        setSwapSource(null);
+        setActiveSlotPicker(null);
+        setActiveScorecardCourtId(null);
+        setOpenCourtMenuId(null);
+        setSettingsFileError('');
+        showToast(`Backup loaded (${next.teams.length} team${next.teams.length === 1 ? '' : 's'})`);
+      } catch {
+        setSettingsFileError('Invalid .json backup file. Please choose a valid JTT backup.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const m = activeTeam.matchInfo;
+  const { inCount, pendingCount, outCount } = getAvailabilityCounts(activeTeam);
+  const seasonRecord = computeSeasonRecord(activeTeam);
+  const totalSlots = activeTeam.courts.reduce((sum, c) => sum + c.slots.length, 0);
+  const filledSlots = activeTeam.courts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
+  const openSlots = Math.max(0, totalSlots - filledSlots);
+  const doublesCourts = activeTeam.courts.filter((c) => c.type !== 'Singles');
+  const singlesCourts = activeTeam.courts.filter((c) => c.type === 'Singles');
+  const { ourGames, oppGames, hasAnyScore } = computeScorecardTotals(activeTeam);
+  const isTeamLogged = sessionLoggedTeamIds.has(activeTeam.id);
+  const playerStats = computePlayerStats(activeTeam);
+  const subs = getUnassignedAvailablePlayers(activeTeam);
+
+  const activeCourtDrawer = activeScorecardCourtId
+    ? activeTeam.courts.find((c) => c.id === activeScorecardCourtId) || null
+    : null;
+  const activeSlotCourt = activeSlotPicker
+    ? activeTeam.courts.find((c) => c.id === activeSlotPicker.courtId) || null
+    : null;
+
+  let homeNudge: HomeNudge | null = null;
+  if (pendingCount > 0) {
+    homeNudge = {
+      text: `${pendingCount} player${pendingCount === 1 ? '' : 's'} still marked ? — send follow-up.`,
+      action: 'Check-In',
+      step: 1,
+      checkInTab: 'messages'
+    };
+  } else if (openSlots > 0) {
+    homeNudge = {
+      text: `${openSlots} lineup spot${openSlots === 1 ? '' : 's'} still open for this match.`,
+      action: 'Fill Spots',
+      step: 2
+    };
+  } else if ((m.homeAway || 'Home') === 'Away' && filledSlots > 0 && !isTeamLogged) {
+    homeNudge = {
+      text: 'Away lineup ready — log players to History.',
+      action: 'Log Lineup',
+      step: 3,
+      logNow: true
+    };
+  } else if (hasAnyScore && !isTeamLogged) {
+    homeNudge = {
+      text: `Match scored (${ourGames}-${oppGames}) — ready to log.`,
+      action: 'Log Match',
+      step: 3,
+      logNow: true
+    };
+  }
+
+  const activeCheckInMessage = applyTemplateTags(
+    checkInTextMode === 'followup' ? appState.templates.followup : appState.templates.availability,
+    activeTeam
+  );
+  const lineupTextMessage = applyTemplateTags(appState.templates.lineup, activeTeam);
+  const coachTextMessage = buildCoachTextMessage(activeTeam);
+
+  return (
+    <div
+      className="min-h-screen flex flex-col font-sans transition-colors"
+      style={{ backgroundColor: isDarkMode ? '#070D17' : theme.bg, color: isDarkMode ? '#F1F5F9' : '#0F172A' }}
+    >
+      {/* FIXED TOP HEADER */}
+      <header
+        onTouchStart={handleHeaderTouchStart}
+        onTouchMove={handleHeaderTouchMove}
+        onTouchEnd={handleHeaderTouchEnd}
+        onTouchCancel={handleHeaderTouchEnd}
+        onClickCapture={handleHeaderClickCapture}
+        className="fixed top-0 inset-x-0 z-30 border-b border-white/10 shadow-sm touch-pan-y"
+        style={{ backgroundColor: theme.dark900 }}
+      >
+        <div className="max-w-lg mx-auto px-3.5 h-14 flex items-center justify-between gap-2">
+          <h1 className="sr-only">JTT Lineup Builder</h1>
+          <div ref={teamDropdownRef} className="relative flex-1 min-w-0 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigateStep(0)}
+              aria-label="Go to Home"
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
+              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+            >
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M5.5 7c3.3 2 3.3 8 0 10" strokeLinecap="round" />
+                <path d="M18.5 7c-3.3 2-3.3 8 0 10" strokeLinecap="round" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsTeamDropdownOpen((o) => !o)}
+              aria-haspopup="menu"
+              aria-expanded={isTeamDropdownOpen}
+              aria-label={`Switch squad, current: ${activeTeam.name}`}
+              className="min-w-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-extrabold transition truncate"
+            >
+              <span className="truncate">{activeTeam.name}</span>
+              <ChevronDown
+                className={`w-4 h-4 stroke-[2.25] shrink-0 transition-transform duration-200 ${isTeamDropdownOpen ? 'rotate-180' : ''}`}
+                style={{ color: theme.accent400 }}
+              />
+            </button>
+
+            {isTeamDropdownOpen && (
+              <div role="menu" aria-label="Switch squad" className={`absolute left-0 top-12 w-64 rounded-2xl border shadow-xl py-1.5 z-50 ${ui.cardSurface}`}>
+                <div className={`px-3 py-1 text-xs font-extrabold uppercase tracking-wide ${ui.subtleText}`}>
+                  Switch Squad
+                </div>
+                {appState.teams.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={t.id === activeTeam.id}
+                    onClick={() => selectTeam(t.id)}
+                    className={`w-full px-3 py-2.5 text-left text-sm flex items-center justify-between gap-2 ${
+                      t.id === activeTeam.id ? 'font-extrabold' : 'font-semibold opacity-80'
+                    }`}
+                  >
+                    <span className="truncate">{t.name}</span>
+                    {t.id === activeTeam.id && (
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: theme.accent400 }} />
+                    )}
+                  </button>
+                ))}
+                <div className="border-t border-slate-200/30 mt-1 pt-1 px-2">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsTeamDropdownOpen(false);
+                      openSettingsModal('teams');
+                    }}
+                    className="w-full py-2 px-2 rounded-xl text-left text-sm font-bold hover:opacity-80"
+                  >
+                    + Manage / Add Teams
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsDarkMode((d) => !d)}
+              aria-label="Toggle Dark Mode"
+              aria-pressed={isDarkMode}
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center transition"
+              style={{ color: theme.accent400 }}
+            >
+              {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => openSettingsModal('roster')}
+              aria-label="Settings"
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center transition"
+              style={{ color: theme.accent400 }}
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* MAIN CONTENT VIEWPORT */}
+      <main
+        className={`flex-1 pt-[68px] ${
+          appState.teams.length > 1 && currentStep !== 0 ? 'pb-36' : 'pb-24'
+        } px-3.5 max-w-lg w-full mx-auto`}
+      >
+        {currentStep === 0 && (
+          <HomeTab
+            teams={appState.teams}
+            activeTeam={activeTeam}
+            selectTeam={selectTeam}
+            seasonRecord={seasonRecord}
+            inCount={inCount}
+            pendingCount={pendingCount}
+            outCount={outCount}
+            totalSlots={totalSlots}
+            filledSlots={filledSlots}
+            isTeamLogged={isTeamLogged}
+            sessionLoggedTeamIds={sessionLoggedTeamIds}
+            doublesCourts={doublesCourts}
+            singlesCourts={singlesCourts}
+            subs={subs}
+            homeNudge={homeNudge}
+            isHomeCourtPeekOpen={isHomeCourtPeekOpen}
+            setIsHomeCourtPeekOpen={setIsHomeCourtPeekOpen}
+            openResetConfirmModal={openResetConfirmModal}
+            logActiveTeamFromScorecard={logActiveTeamFromScorecard}
+            navigateStep={navigateStep}
+            setCheckInSubTab={setCheckInSubTab}
+            setCheckInTextMode={setCheckInTextMode}
+            setExportSubTab={setExportSubTab}
+            setExportMessageMode={setExportMessageMode}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
+
+        {currentStep === 1 && (
+          <CheckInTab
+            activeTeam={activeTeam}
+            teamCount={appState.teams.length}
+            checkInSubTab={checkInSubTab}
+            setCheckInSubTab={setCheckInSubTab}
+            checkInTextMode={checkInTextMode}
+            setCheckInTextMode={setCheckInTextMode}
+            rosterFilter={rosterFilter}
+            setRosterFilter={setRosterFilter}
+            inCount={inCount}
+            pendingCount={pendingCount}
+            outCount={outCount}
+            activeCheckInMessage={activeCheckInMessage}
+            updateMatchInfo={updateMatchInfo}
+            updateMatchDate={updateMatchDate}
+            setPlayerStatus={setPlayerStatus}
+            markAllStatus={markAllStatus}
+            copyPlainText={copyPlainText}
+            setSettingsTemplateTab={setSettingsTemplateTab}
+            openSettingsModal={openSettingsModal}
+            navigateStep={navigateStep}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
+
+        {currentStep === 2 && (
+          <LineupTab
+            activeTeam={activeTeam}
+            playerStats={playerStats}
+            subs={subs}
+            swapSource={swapSource}
+            setSwapSource={setSwapSource}
+            openCourtMenuId={openCourtMenuId}
+            setOpenCourtMenuId={setOpenCourtMenuId}
+            isViewOnlyMode={isViewOnlyMode}
+            showToast={showToast}
+            setActiveSlotPicker={setActiveSlotPicker}
+            smartAutoFillLineup={smartAutoFillLineup}
+            addCourt={addCourt}
+            removeCourt={removeCourt}
+            toggleCourtTimeSlot={toggleCourtTimeSlot}
+            handleSwapTap={handleSwapTap}
+            navigateStep={navigateStep}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
+
+        {currentStep === 3 && (
+          <ExportTab
+            activeTeam={activeTeam}
+            teams={appState.teams}
+            doublesCourts={doublesCourts}
+            singlesCourts={singlesCourts}
+            subs={subs}
+            playerStats={playerStats}
+            ourGames={ourGames}
+            oppGames={oppGames}
+            exportSubTab={exportSubTab}
+            setExportSubTab={setExportSubTab}
+            exportMessageMode={exportMessageMode}
+            setExportMessageMode={setExportMessageMode}
+            isQuickScoreMode={isQuickScoreMode}
+            setIsQuickScoreMode={setIsQuickScoreMode}
+            quickScoreRefs={quickScoreRefs}
+            handleQuickScoreInput={handleQuickScoreInput}
+            setActiveScorecardCourtId={setActiveScorecardCourtId}
+            isLogTeamPickerOpen={isLogTeamPickerOpen}
+            setIsLogTeamPickerOpen={setIsLogTeamPickerOpen}
+            selectedLogTeamIds={selectedLogTeamIds}
+            setSelectedLogTeamIds={setSelectedLogTeamIds}
+            confirmLogSelectedTeams={confirmLogSelectedTeams}
+            deleteLoggedMatch={deleteLoggedMatch}
+            lineupTextMessage={lineupTextMessage}
+            coachTextMessage={coachTextMessage}
+            copyPlainText={copyPlainText}
+            setSettingsTemplateTab={setSettingsTemplateTab}
+            openSettingsModal={openSettingsModal}
+            isViewOnlyMode={isViewOnlyMode}
+            showToast={showToast}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
+      </main>
+
+      {/* FIXED BOTTOM NAVIGATION DOCK (+ THUMB-ZONE SQUAD SWITCHER) */}
+      <BottomDock
+        teamsCount={appState.teams.length}
+        activeTeam={activeTeam}
+        activeTeamIdx={activeTeamIdx}
+        prevTeam={prevTeam}
+        prevTeamIdx={prevTeamIdx}
+        nextTeam={nextTeam}
+        nextTeamIdx={nextTeamIdx}
+        currentStep={currentStep}
+        navigateStep={navigateStep}
+        isSquadSheetOpen={isSquadSheetOpen}
+        setIsSquadSheetOpen={setIsSquadSheetOpen}
+        arrowBarTrackRef={arrowBarTrackRef}
+        arrowBarOffsetX={arrowBarOffsetX}
+        arrowBarAnim={arrowBarAnim}
+        commitArrowBarSlide={commitArrowBarSlide}
+        handleArrowBarTouchStart={handleArrowBarTouchStart}
+        handleArrowBarTouchMove={handleArrowBarTouchMove}
+        handleArrowBarTouchEnd={handleArrowBarTouchEnd}
+        handleArrowBarClickCapture={handleArrowBarClickCapture}
+        isDarkMode={isDarkMode}
+        theme={theme}
+        ui={ui}
+      />
+
+      {/* MODALS & DRAWERS */}
+      {isSquadSheetOpen && (
+        <SquadSheetModal
+          teams={appState.teams}
+          activeTeam={activeTeam}
+          selectTeam={selectTeam}
+          onClose={() => setIsSquadSheetOpen(false)}
+          openSettingsModal={openSettingsModal}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+      )}
+
+      {isResetModalOpen && (
+        <ResetWeekModal
+          teams={appState.teams}
+          selectedResetTeamIds={selectedResetTeamIds}
+          setSelectedResetTeamIds={setSelectedResetTeamIds}
+          toggleResetTeamSelection={toggleResetTeamSelection}
+          confirmFullReset={confirmFullReset}
+          onClose={() => setIsResetModalOpen(false)}
+          ui={ui}
+        />
+      )}
+
+      {activeSlotPicker && activeSlotCourt && (
+        <SlotPickerModal
+          activeTeam={activeTeam}
+          activeSlotPicker={activeSlotPicker}
+          activeSlotCourt={activeSlotCourt}
+          playerStats={playerStats}
+          assignPlayerToSlot={assignPlayerToSlot}
+          onClose={() => setActiveSlotPicker(null)}
+          theme={theme}
+          ui={ui}
+        />
+      )}
+
+      {activeCourtDrawer && (
+        <ScorecardCourtDrawer
+          activeTeam={activeTeam}
+          activeCourtDrawer={activeCourtDrawer}
+          updateCourtById={updateCourtById}
+          onClose={() => setActiveScorecardCourtId(null)}
+          ui={ui}
+        />
+      )}
+
+      {isSettingsOpen && (
+        <SettingsModal
+          appState={appState}
+          setAppState={setAppState}
+          activeTeam={activeTeam}
+          updateActiveTeam={updateActiveTeam}
+          selectTeam={selectTeam}
+          deleteTeam={deleteTeam}
+          settingsTab={settingsTab}
+          setSettingsTab={setSettingsTab}
+          settingsTemplateTab={settingsTemplateTab}
+          setSettingsTemplateTab={setSettingsTemplateTab}
+          newPlayerName={newPlayerName}
+          setNewPlayerName={setNewPlayerName}
+          newPlayerGender={newPlayerGender}
+          setNewPlayerGender={setNewPlayerGender}
+          newTeamName={newTeamName}
+          setNewTeamName={setNewTeamName}
+          syncCodeDraft={syncCodeDraft}
+          setSyncCodeDraft={setSyncCodeDraft}
+          localSnapshots={localSnapshots}
+          setLocalSnapshots={setLocalSnapshots}
+          pendingDeletePlayerId={pendingDeletePlayerId}
+          setPendingDeletePlayerId={setPendingDeletePlayerId}
+          pendingDeleteTeamId={pendingDeleteTeamId}
+          setPendingDeleteTeamId={setPendingDeleteTeamId}
+          pendingDeleteSnapshotId={pendingDeleteSnapshotId}
+          setPendingDeleteSnapshotId={setPendingDeleteSnapshotId}
+          settingsFileError={settingsFileError}
+          setSettingsFileError={setSettingsFileError}
+          isViewOnlyMode={isViewOnlyMode}
+          setIsViewOnlyMode={setIsViewOnlyMode}
+          handleCsvRosterUpload={handleCsvRosterUpload}
+          resetTemplateToDefault={resetTemplateToDefault}
+          createSnapshot={createSnapshot}
+          restoreSnapshot={restoreSnapshot}
+          downloadBackupJson={downloadBackupJson}
+          handleJsonBackupUpload={handleJsonBackupUpload}
+          openResetConfirmModal={openResetConfirmModal}
+          showToast={showToast}
+          onClose={() => setIsSettingsOpen(false)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+      )}
+
+      {/* TOAST NOTIFICATION */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className={`fixed ${
+            appState.teams.length > 1 && currentStep !== 0 ? 'bottom-32' : 'bottom-20'
+          } left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-sm font-extrabold shadow-lg max-w-[calc(100vw-2rem)] text-center`}
+          style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
+        >
+          {toastMessage}
+        </div>
+      )}
+    </div>
+  );
+}

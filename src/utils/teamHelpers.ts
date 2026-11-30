@@ -1,0 +1,147 @@
+import type { MatchHistoryEntry, Player, PlayerStats, SeasonRecord, Team } from '../types';
+import { uid } from './storage';
+
+export const getPlayerName = (team: Team, playerId: string): string => {
+  if (!playerId) return '';
+  return team.players.find((p) => p.id === playerId)?.name || '';
+};
+
+export const getAvailabilityCounts = (team: Team) => {
+  let inCount = 0;
+  let pendingCount = 0;
+  let outCount = 0;
+  team.players.forEach((p) => {
+    if (p.status === 'in') inCount++;
+    else if (p.status === 'out') outCount++;
+    else pendingCount++;
+  });
+  return { inCount, pendingCount, outCount };
+};
+
+export const computePlayerStats = (team: Team): Record<string, PlayerStats> => {
+  const stats: Record<string, PlayerStats> = {};
+  team.players.forEach((p) => {
+    stats[p.id] = { totalPlayed: 0, singles: 0, doubles: 0, mixed: 0, timesOut: 0 };
+  });
+  team.history.forEach((match) => {
+    const playedIds = new Set<string>();
+    (match.entries || []).forEach((entry) => {
+      if (!stats[entry.playerId]) return;
+      playedIds.add(entry.playerId);
+      stats[entry.playerId].totalPlayed++;
+      if (entry.format === 'Singles') stats[entry.playerId].singles++;
+      else if (entry.format === 'Mixed') stats[entry.playerId].mixed++;
+      else stats[entry.playerId].doubles++;
+    });
+    team.players.forEach((p) => {
+      if (!playedIds.has(p.id)) stats[p.id].timesOut++;
+    });
+  });
+  return stats;
+};
+
+export const computeSeasonRecord = (team: Team): SeasonRecord => {
+  let wins = 0;
+  let losses = 0;
+  let ties = 0;
+  team.history.forEach((m) => {
+    if (m.result === 'W') wins++;
+    else if (m.result === 'L') losses++;
+    else if (m.result === 'T') ties++;
+  });
+  return { wins, losses, ties, total: team.history.length };
+};
+
+export const computeScorecardTotals = (team: Team) => {
+  let ourGames = 0;
+  let oppGames = 0;
+  let hasAnyScore = false;
+  team.courts.forEach((c) => {
+    const o = parseInt(c.ourScore, 10);
+    const a = parseInt(c.oppScore, 10);
+    if (!Number.isNaN(o)) {
+      ourGames += o;
+      hasAnyScore = true;
+    }
+    if (!Number.isNaN(a)) {
+      oppGames += a;
+      hasAnyScore = true;
+    }
+  });
+  return { ourGames, oppGames, hasAnyScore };
+};
+
+export const getUnassignedAvailablePlayers = (team: Team): Player[] => {
+  const assigned = new Set<string>();
+  team.courts.forEach((c) =>
+    c.slots.forEach((pid) => {
+      if (pid) assigned.add(pid);
+    })
+  );
+  return team.players.filter((p) => p.status === 'in' && !assigned.has(p.id));
+};
+
+export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
+  const entries: { playerId: string; format: string }[] = [];
+  team.courts.forEach((c) => {
+    c.slots.forEach((pid) => {
+      if (pid) entries.push({ playerId: pid, format: c.type || 'Doubles' });
+    });
+  });
+  const { ourGames, oppGames, hasAnyScore } = computeScorecardTotals(team);
+  let result: '' | 'W' | 'L' | 'T' = '';
+  if (hasAnyScore) {
+    result = ourGames > oppGames ? 'W' : ourGames < oppGames ? 'L' : 'T';
+  }
+  return {
+    id: uid('match'),
+    date: team.matchInfo.date || 'Match Day',
+    opponent: team.matchInfo.opponent || 'Opponent',
+    homeAway: team.matchInfo.homeAway || 'Home',
+    result,
+    scoreSummary: hasAnyScore ? `${ourGames}-${oppGames}` : '',
+    entries
+  };
+};
+
+export const formatTeamLineupBlock = (team: Team): string => {
+  const m = team.matchInfo;
+  const formatWaveSection = (timeVal: string, label: string, courts: Team['courts']) => {
+    if (courts.length === 0) return '';
+    const timeStr = (timeVal || '').trim() || 'TBD';
+    const rows = courts
+      .map((c, idx) => `• #${idx + 1}: ${c.slots.map((pid) => getPlayerName(team, pid) || 'Open').join(' / ')}`)
+      .join('\n');
+    return `${timeStr} - ${label}:\n${rows}`;
+  };
+  return [
+    formatWaveSection(m.doublesTime, 'Doubles', team.courts.filter((c) => c.type !== 'Singles')),
+    formatWaveSection(m.singlesTime, 'Singles', team.courts.filter((c) => c.type === 'Singles'))
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+};
+
+export const applyTemplateTags = (tpl: string, team: Team): string => {
+  const m = team.matchInfo;
+  const pending = team.players.filter((p) => p.status === 'pending').map((p) => `• ${p.name}`).join('\n') || '• None';
+  const subs = getUnassignedAvailablePlayers(team).map((p) => `• ${p.name}`).join('\n') || '• None';
+
+  return String(tpl || '')
+    .replace(/\[Team\]|\{Team\}/g, team.name || 'My JTT Team')
+    .replace(/\[Date\]|\{Date\}/g, m.date || 'TBD')
+    .replace(/\[Opponent\]|\{Opponent\}/g, m.opponent || 'Opponent')
+    .replace(/\[Location\]|\{Location\}/g, m.location || 'TBD')
+    .replace(/\[Home\/Away\]|\{HomeAway\}/g, m.homeAway || 'Home')
+    .replace(/\[Check-In\]|\{CheckInTime\}/g, m.checkInTime || 'TBD')
+    .replace(/\[Doubles\]|\{DoublesTime\}/g, m.doublesTime || 'TBD')
+    .replace(/\[Singles\]|\{SinglesTime\}/g, m.singlesTime || 'TBD')
+    .replace(/\{PendingList\}/g, pending)
+    .replace(/\[Lineup\]|\{LineupBlock\}/g, formatTeamLineupBlock(team))
+    .replace(/\[Subs\]|\{Subs\}/g, subs);
+};
+
+export const buildCoachTextMessage = (team: Team): string => {
+  const m = team.matchInfo;
+  return `${team.name} vs ${m.opponent || 'Opponent'} (${m.date || 'Match Day'})\n\n${formatTeamLineupBlock(team)}`;
+};
