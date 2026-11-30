@@ -1,0 +1,135 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private workspace configuration for a signed-in coach including active team selection and custom SMS templates.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "activeTeamId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Currently selected team document ID."
+        },
+        "syncCode": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional workspace label or sync identifier."
+        },
+        "templates": {
+          "type": "object",
+          "description": "Custom SMS message templates (availability, followup, lineup), each max 5000 chars."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "activeTeamId",
+        "syncCode",
+        "templates",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TeamDocument": {
+      "title": "TeamDocument",
+      "description": "A Junior Team Tennis squad with match info, roster availability, court assignments, scores, and logged match history.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique team identifier matching the document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning coach."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the team."
+        },
+        "order": {
+          "type": "number",
+          "description": "Zero-based display ordering index (0..100)."
+        },
+        "matchInfo": {
+          "type": "object",
+          "description": "Current match details map (date, opponent, location, homeAway, checkInTime, doublesTime, singlesTime)."
+        },
+        "players": {
+          "type": "array",
+          "description": "Bounded roster list (max 100 player maps)."
+        },
+        "courts": {
+          "type": "array",
+          "description": "Bounded court list (max 30 court maps)."
+        },
+        "history": {
+          "type": "array",
+          "description": "Bounded logged match history list (max 200 match maps)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when team was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when team was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "order",
+        "matchInfo",
+        "players",
+        "courts",
+        "history",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspace"
+      },
+      "description": "Root workspace document owned exclusively by the authenticated user."
+    },
+    "/users/{userId}/teams/{teamId}": {
+      "schema": {
+        "$ref": "#/entities/TeamDocument"
+      },
+      "description": "Subcollection of JTT teams belonging to the workspace owner."
+    }
+  }
+}

@@ -1,5 +1,5 @@
+import type { User } from 'firebase/auth';
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { DEFAULT_SYNC_CODE } from '../constants';
 import type {
   AppState,
   AppTheme,
@@ -30,8 +30,12 @@ interface SettingsModalProps {
   setNewPlayerGender: (gender: string) => void;
   newTeamName: string;
   setNewTeamName: (name: string) => void;
-  syncCodeDraft: string;
-  setSyncCodeDraft: (code: string) => void;
+  cloudUser: User | null;
+  isAuthReady: boolean;
+  isCloudBusy: boolean;
+  onCloudSignIn: () => void;
+  onCloudSignOut: () => void;
+  onPushLocalToCloud: () => void;
   localSnapshots: LocalSnapshot[];
   setLocalSnapshots: React.Dispatch<React.SetStateAction<LocalSnapshot[]>>;
   pendingDeletePlayerId: string | null;
@@ -75,8 +79,12 @@ export function SettingsModal({
   setNewPlayerGender,
   newTeamName,
   setNewTeamName,
-  syncCodeDraft,
-  setSyncCodeDraft,
+  cloudUser,
+  isAuthReady,
+  isCloudBusy,
+  onCloudSignIn,
+  onCloudSignOut,
+  onPushLocalToCloud,
   localSnapshots,
   setLocalSnapshots,
   pendingDeletePlayerId,
@@ -586,38 +594,57 @@ export function SettingsModal({
           {/* 4. SYNC TAB */}
           {settingsTab === 'sync' && (
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 pr-0.5">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label htmlFor="sync-passcode-input" className="text-base font-extrabold">
-                    Cloud Sync
-                  </label>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-600 border border-emerald-500/30">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    <span>Local device storage active</span>
-                  </span>
+              <div className="space-y-2.5">
+                <div>
+                  <h3 className="text-base font-extrabold">Cloud Sync</h3>
+                  <p className={`text-xs leading-snug mt-0.5 ${subtleText}`}>
+                    Sign in with Google to automatically sync teams, lineups, scores, history, and uploaded backups across all your devices.
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="sync-passcode-input"
-                    type="text"
-                    value={syncCodeDraft}
-                    onChange={(e) => setSyncCodeDraft(e.target.value)}
-                    placeholder={DEFAULT_SYNC_CODE}
-                    className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-mono ${inputSurface}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                      const code = syncCodeDraft.trim() || DEFAULT_SYNC_CODE;
-                      setAppState((prev) => ({ ...prev, syncCode: code }));
-                      showToast(`Room code set to "${code}"`);
-                    }}
-                    {...btnProps('primary', 'md', 'shrink-0')}
-                  >
-                    Connect
-                  </button>
-                </div>
+                {cloudUser ? (
+                  <div className={`rounded-2xl border p-3.5 space-y-3 ${mutedSurface}`}>
+                    <div className="min-w-0">
+                      <div className="text-sm font-extrabold truncate">
+                        {cloudUser.displayName || 'Google Account'}
+                      </div>
+                      {cloudUser.email && (
+                        <div className={`text-xs truncate ${subtleText}`}>{cloudUser.email}</div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isCloudBusy}
+                        onClick={onPushLocalToCloud}
+                        {...btnProps('secondary', 'sm', 'disabled:opacity-50')}
+                      >
+                        {isCloudBusy ? 'Syncing...' : 'Sync Now'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isCloudBusy}
+                        onClick={onCloudSignOut}
+                        {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
+                      >
+                        Sign Out
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className={`rounded-2xl border p-3.5 space-y-2.5 ${mutedSurface}`}>
+                    <button
+                      type="button"
+                      disabled={!isAuthReady || isCloudBusy}
+                      onClick={onCloudSignIn}
+                      {...btnProps('primary', 'md', 'w-full disabled:opacity-50')}
+                    >
+                      {isCloudBusy ? 'Signing in...' : 'Sign in with Google'}
+                    </button>
+                    <p className={`text-xs leading-snug ${subtleText}`}>
+                      Sign in on your first device to upload your current teams, then sign in with the same Google account on any other phone or computer.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-2 border-t border-slate-200/30">

@@ -1,0 +1,64 @@
+import { Component } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
+
+interface ErrorBoundaryProps {
+  children: ReactNode;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = {
+    hasError: false,
+    message: ''
+  };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const raw = error?.message || 'An unexpected error occurred.';
+    if (raw.includes('Quota exceeded')) {
+      return {
+        hasError: true,
+        message: 'Daily cloud sync quota has been reached. Your local data is still safe and cloud sync will reset tomorrow.'
+      };
+    }
+    if (raw.includes('Missing or insufficient permissions') || raw.includes('permission-denied')) {
+      return {
+        hasError: true,
+        message: 'Cloud sync access was denied. Please sign out and sign back in with your verified Google account.'
+      };
+    }
+    return {
+      hasError: true,
+      message: 'Something went wrong while loading the app. Reload to try again.'
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('App ErrorBoundary caught:', error, info);
+  }
+
+  render() {
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+
+    return (
+      <div className="min-h-screen bg-[#F3F5F8] text-slate-900 flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-lg p-6 space-y-4 text-center">
+          <h1 className="text-lg font-black">Unable to Complete Action</h1>
+          <p className="text-sm text-slate-600 leading-relaxed">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="min-h-[42px] px-5 py-2.5 rounded-full bg-[#0B192C] text-[#C4E62D] text-sm font-extrabold shadow-sm"
+          >
+            Reload App
+          </button>
+        </div>
+      </div>
+    );
+  }
+}

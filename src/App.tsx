@@ -1,3 +1,5 @@
+import { onAuthStateChanged } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, MouseEvent as ReactMouseEvent, TouchEvent } from 'react';
 import { BottomDock } from './components/BottomDock';
@@ -13,12 +15,12 @@ import {
   DEFAULT_AVAILABILITY_TEMPLATE,
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_LINEUP_TEMPLATE,
-  DEFAULT_SYNC_CODE,
   SNAPSHOTS_KEY,
   STORAGE_KEY,
   THEME,
   VIEW_ONLY_KEY
 } from './constants';
+import { auth, signInWithGoogle, signOutUser } from './firebase';
 import type {
   AppState,
   CheckInSubTab,
@@ -60,6 +62,12 @@ import {
   getAvailabilityCounts,
   getUnassignedAvailablePlayers
 } from './utils/teamHelpers';
+import {
+  bootstrapCloudWorkspace,
+  computeStateSignature,
+  pushStateToCloud,
+  subscribeToCloudWorkspace
+} from './utils/cloudSync';
 import { getUiStyles } from './utils/uiHelpers';
 
 interface HeaderSwipeState {
@@ -95,7 +103,10 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('roster');
   const [settingsTemplateTab, setSettingsTemplateTab] = useState<TemplateKey>('availability');
-  const [syncCodeDraft, setSyncCodeDraft] = useState(() => appState.syncCode || DEFAULT_SYNC_CODE);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isCloudBusy, setIsCloudBusy] = useState(false);
+  const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
   const [localSnapshots, setLocalSnapshots] = useState<LocalSnapshot[]>(() => readStorage(SNAPSHOTS_KEY, [], true));
   const [pendingDeletePlayerId, setPendingDeletePlayerId] = useState<string | null>(null);
   const [pendingDeleteTeamId, setPendingDeleteTeamId] = useState<string | null>(null);
@@ -123,6 +134,12 @@ export default function App() {
   const arrowBarDidSwipeRef = useRef(false);
   const arrowBarTrackRef = useRef<HTMLButtonElement | null>(null);
   const arrowBarSnapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cloudReadyRef = useRef(false);
+  const workspaceExistsRef = useRef(false);
+  const cloudTeamIdsRef = useRef<Set<string>>(new Set());
+  const lastCloudSigRef = useRef<string>('');
+  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const forceImmediatePushRef = useRef(false);
 
   const theme = THEME;
   const ui = getUiStyles(isDarkMode, theme);
@@ -223,6 +240,7 @@ export default function App() {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (arrowBarSnapTimerRef.current) clearTimeout(arrowBarSnapTimerRef.current);
+      if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
     };
   }, []);
 
@@ -232,6 +250,209 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => {
       setToastMessage('');
     }, 2600);
+  };
+
+  const reportCloudError = (error: unknown) => {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (
+      msg.includes('Quota exceeded') ||
+      msg.includes('Missing or insufficient permissions') ||
+      msg.includes('permission-denied')
+    ) {
+      setFatalCloudError(error instanceof Error ? error : new Error(msg));
+      return;
+    }
+    showToast('Cloud sync paused — changes saved locally');
+  };
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setCloudUser(user);
+      setIsAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthReady) return;
+    if (!cloudUser) {
+      cloudReadyRef.current = false;
+      workspaceExistsRef.current = false;
+      cloudTeamIdsRef.current = new Set();
+      lastCloudSigRef.current = '';
+      if (cloudSyncTimerRef.current) {
+        clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      return;
+    }
+    if (!cloudUser.emailVerified) {
+      showToast('Please sign in with a verified Google account');
+      return;
+    }
+
+    let cancelled = false;
+    let unsubCloud: (() => void) | null = null;
+    const uidForSync = cloudUser.uid;
+
+    cloudReadyRef.current = false;
+    setIsCloudBusy(true);
+
+    (async () => {
+      try {
+        const result = await bootstrapCloudWorkspace(uidForSync, appStateRef.current);
+        if (cancelled) return;
+
+        workspaceExistsRef.current = result.workspaceExists;
+        cloudTeamIdsRef.current = result.cloudTeamIds;
+
+        let hasHydratedFromCloud = result.mode === 'uploaded';
+        if (result.mode === 'uploaded') {
+          const uploadedSig = computeStateSignature(result.sanitizedState);
+          lastCloudSigRef.current = uploadedSig;
+          if (uploadedSig !== computeStateSignature(appStateRef.current)) {
+            setAppState(result.sanitizedState);
+          }
+          cloudReadyRef.current = true;
+          showToast('Cloud sync enabled — local data uploaded');
+        }
+
+        unsubCloud = subscribeToCloudWorkspace(uidForSync, {
+          onState: (nextState, nextIds, fromLocalPendingWrite) => {
+            if (cancelled) return;
+            workspaceExistsRef.current = true;
+            cloudTeamIdsRef.current = nextIds;
+            if (fromLocalPendingWrite) return;
+
+            const incomingSig = computeStateSignature(nextState);
+            const localSig = computeStateSignature(appStateRef.current);
+            const alreadyMatchedLast = incomingSig === lastCloudSigRef.current;
+            lastCloudSigRef.current = incomingSig;
+
+            if (!alreadyMatchedLast && incomingSig !== localSig) {
+              clearAllScoreDrafts();
+              setAppState(nextState);
+              if (!hasHydratedFromCloud) {
+                showToast('Synced data from cloud');
+              }
+            }
+            hasHydratedFromCloud = true;
+            cloudReadyRef.current = true;
+          },
+          onError: (err) => {
+            if (!cancelled) reportCloudError(err);
+          }
+        });
+      } catch (err) {
+        if (!cancelled) reportCloudError(err);
+      } finally {
+        if (!cancelled) setIsCloudBusy(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      cloudReadyRef.current = false;
+      if (cloudSyncTimerRef.current) {
+        clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      if (unsubCloud) unsubCloud();
+    };
+  }, [isAuthReady, cloudUser?.uid, cloudUser?.emailVerified]);
+
+  useEffect(() => {
+    if (!cloudUser || !cloudUser.emailVerified || !cloudReadyRef.current) return;
+    const currentSig = computeStateSignature(appState);
+    if (currentSig === lastCloudSigRef.current) return;
+
+    if (cloudSyncTimerRef.current) {
+      clearTimeout(cloudSyncTimerRef.current);
+    }
+
+    const delay = forceImmediatePushRef.current ? 0 : 450;
+    forceImmediatePushRef.current = false;
+    const uidForSync = cloudUser.uid;
+
+    cloudSyncTimerRef.current = setTimeout(() => {
+      cloudSyncTimerRef.current = null;
+      void (async () => {
+        try {
+          const pushed = await pushStateToCloud(
+            uidForSync,
+            appStateRef.current,
+            workspaceExistsRef.current,
+            cloudTeamIdsRef.current
+          );
+          workspaceExistsRef.current = pushed.workspaceExists;
+          cloudTeamIdsRef.current = pushed.cloudTeamIds;
+          lastCloudSigRef.current = computeStateSignature(pushed.sanitizedState);
+        } catch (err) {
+          reportCloudError(err);
+        }
+      })();
+    }, delay);
+  }, [appState, cloudUser]);
+
+  const handleCloudSignIn = async () => {
+    if (!isAuthReady || isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        showToast('Sign-in popup blocked — allow popups and retry');
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        showToast('Add this domain in Firebase Auth → Authorized domains');
+        return;
+      }
+      showToast('Could not sign in with Google');
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    if (isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      await signOutUser();
+      showToast('Signed out — local copy kept on this device');
+    } catch {
+      showToast('Could not sign out');
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handlePushLocalToCloud = async () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified) return showToast('Sign in with Google first');
+    if (isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const pushed = await pushStateToCloud(
+        cloudUser.uid,
+        appStateRef.current,
+        workspaceExistsRef.current,
+        cloudTeamIdsRef.current
+      );
+      workspaceExistsRef.current = pushed.workspaceExists;
+      cloudTeamIdsRef.current = pushed.cloudTeamIds;
+      lastCloudSigRef.current = computeStateSignature(pushed.sanitizedState);
+      showToast('Local data synced to cloud');
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
   };
 
   const updateActiveTeam = (updater: (t: Team) => Team) => {
@@ -745,7 +966,6 @@ export default function App() {
     setPendingDeleteTeamId(null);
     setPendingDeleteSnapshotId(null);
     setSettingsFileError('');
-    setSyncCodeDraft(appState.syncCode || DEFAULT_SYNC_CODE);
     setIsSettingsOpen(true);
   };
 
@@ -811,6 +1031,7 @@ export default function App() {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!snap?.state) return;
     clearAllScoreDrafts();
+    forceImmediatePushRef.current = true;
     setAppState(normalizeState(snap.state));
     showToast(`Restored "${snap.label}"`);
   };
@@ -843,15 +1064,19 @@ export default function App() {
         }
         const next = normalizeState(parsed);
         clearAllScoreDrafts();
+        forceImmediatePushRef.current = true;
         setAppState(next);
-        setSyncCodeDraft(next.syncCode || DEFAULT_SYNC_CODE);
         setSessionLoggedTeamIds(new Set());
         setSwapSource(null);
         setActiveSlotPicker(null);
         setActiveScorecardCourtId(null);
         setOpenCourtMenuId(null);
         setSettingsFileError('');
-        showToast(`Backup loaded (${next.teams.length} team${next.teams.length === 1 ? '' : 's'})`);
+        showToast(
+          cloudUser
+            ? `Backup loaded & synced (${next.teams.length} team${next.teams.length === 1 ? '' : 's'})`
+            : `Backup loaded (${next.teams.length} team${next.teams.length === 1 ? '' : 's'})`
+        );
       } catch {
         setSettingsFileError('Invalid .json backup file. Please choose a valid JTT backup.');
       }
@@ -916,6 +1141,10 @@ export default function App() {
   );
   const lineupTextMessage = applyTemplateTags(appState.templates.lineup, activeTeam);
   const coachTextMessage = buildCoachTextMessage(activeTeam);
+
+  if (fatalCloudError) {
+    throw fatalCloudError;
+  }
 
   return (
     <div
@@ -1249,8 +1478,12 @@ export default function App() {
           setNewPlayerGender={setNewPlayerGender}
           newTeamName={newTeamName}
           setNewTeamName={setNewTeamName}
-          syncCodeDraft={syncCodeDraft}
-          setSyncCodeDraft={setSyncCodeDraft}
+          cloudUser={cloudUser}
+          isAuthReady={isAuthReady}
+          isCloudBusy={isCloudBusy}
+          onCloudSignIn={handleCloudSignIn}
+          onCloudSignOut={handleCloudSignOut}
+          onPushLocalToCloud={handlePushLocalToCloud}
           localSnapshots={localSnapshots}
           setLocalSnapshots={setLocalSnapshots}
           pendingDeletePlayerId={pendingDeletePlayerId}

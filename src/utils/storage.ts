@@ -20,6 +20,12 @@ import type {
 
 export const uid = (prefix = 'id'): string => `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 
+export const sanitizeFirestoreId = (raw: unknown, prefix = 'id'): string => {
+  if (typeof raw !== 'string') return uid(prefix);
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 128);
+  return cleaned || uid(prefix);
+};
+
 export const readStorage = <T,>(key: string, fallback: T, parseJson = false): T => {
   try {
     const raw = localStorage.getItem(key);
@@ -332,7 +338,7 @@ export const normalizeState = (raw: any): AppState => {
       : [];
 
     return {
-      id: t.id || uid('team'),
+      id: sanitizeFirestoreId(t.id, 'team'),
       name: t.name || 'My JTT Team',
       matchInfo,
       players,
@@ -341,7 +347,11 @@ export const normalizeState = (raw: any): AppState => {
     };
   });
 
-  const activeTeamId = teams.some((t) => t.id === state.activeTeamId) ? state.activeTeamId : teams[0].id;
+  const normalizedActiveRaw =
+    typeof state.activeTeamId === 'string' && state.activeTeamId.trim()
+      ? sanitizeFirestoreId(state.activeTeamId, 'team')
+      : '';
+  const activeTeamId = teams.some((t) => t.id === normalizedActiveRaw) ? normalizedActiveRaw : teams[0].id;
   // Support legacy backups where custom templates were stored inside each team object
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const activeRawTeam = rawTeams.find((t: any) => t && t.id === activeTeamId);

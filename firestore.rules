@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTemplates(tpl) {
+      return tpl is map
+        && tpl.keys().hasAll(['availability', 'followup', 'lineup'])
+        && tpl.keys().hasOnly(['availability', 'followup', 'lineup'])
+        && tpl.availability is string && tpl.availability.size() <= 5000
+        && tpl.followup is string && tpl.followup.size() <= 5000
+        && tpl.lineup is string && tpl.lineup.size() <= 5000;
+    }
+
+    function isValidMatchInfo(m) {
+      return m is map
+        && m.keys().hasAll(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime'])
+        && m.keys().hasOnly(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime'])
+        && m.date is string && m.date.size() <= 64
+        && m.opponent is string && m.opponent.size() <= 120
+        && m.location is string && m.location.size() <= 160
+        && m.homeAway in ['Home', 'Away']
+        && m.checkInTime is string && m.checkInTime.size() <= 40
+        && m.doublesTime is string && m.doublesTime.size() <= 40
+        && m.singlesTime is string && m.singlesTime.size() <= 40;
+    }
+
+    function isBoundedMapList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data is map
+        && data.keys().hasAll(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.activeTeamId)
+        && data.syncCode is string && data.syncCode.size() <= 128
+        && isValidTemplates(data.templates)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamDocument(data, userId, teamId) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == teamId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.order is number && data.order >= 0 && data.order <= 100
+        && isValidMatchInfo(data.matchInfo)
+        && isBoundedMapList(data.players, 100)
+        && isBoundedMapList(data.courts, 30)
+        && isBoundedMapList(data.history, 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /users/{userId} (Workspace Root) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId)
+        && isValidId(userId)
+        && (resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update workspace settings (active team, templates, sync code)
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && existing().ownerId == request.auth.uid;
+
+      // --- Subcollection: /users/{userId}/teams/{teamId} ---
+      match /teams/{teamId} {
+        function parentOwned() {
+          return exists(/databases/$(database)/documents/users/$(userId))
+            && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+        }
+
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(teamId)
+          && (resource == null || existing().ownerId == request.auth.uid)
+          && parentOwned();
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(teamId)
+          && isValidTeamDocument(incoming(), userId, teamId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentOwned();
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(teamId)
+          && isValidTeamDocument(incoming(), userId, teamId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentOwned()
+          && (
+            // Action: Update team roster, courts, scores, match info, or history
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(teamId)
+          && existing().ownerId == request.auth.uid
+          && parentOwned();
+      }
+    }
+  }
+}
