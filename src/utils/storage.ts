@@ -256,10 +256,13 @@ export const normalizeState = (raw: any): AppState => {
             : p.available === true
               ? 'in'
               : 'out';
+          const parentPhone =
+            typeof p.parentPhone === 'string' ? p.parentPhone.trim().slice(0, 32) : '';
           return {
             id: p.id || uid('p'),
             name: p.name || 'Player',
             gender: p.gender || '',
+            ...(parentPhone ? { parentPhone } : {}),
             status,
             available: status === 'in'
           };

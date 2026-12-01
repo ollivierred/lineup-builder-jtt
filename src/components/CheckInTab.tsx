@@ -13,8 +13,13 @@ import type {
   TemplateKey,
   UiStyles
 } from '../types';
-import { formatTimeInput } from '../utils/teamHelpers';
-import { ArrowRight, Copy } from './Icons';
+import {
+  buildPersonalizedCheckInMessage,
+  buildSmsHref,
+  formatTimeInput,
+  sanitizeSmsNumber
+} from '../utils/teamHelpers';
+import { ArrowRight, Copy, MessageSquare, Phone } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
 
 interface TimeInputProps {
@@ -128,6 +133,7 @@ interface CheckInTabProps {
   pendingCount: number;
   outCount: number;
   activeCheckInMessage: string;
+  activeCheckInTemplate: string;
   updateMatchInfo: <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => void;
   updateMatchDate: (nextDate: string, applyAll: boolean) => void;
   setPlayerStatus: (playerId: string, status: PlayerStatus) => void;
@@ -154,6 +160,7 @@ export function CheckInTab({
   pendingCount,
   outCount,
   activeCheckInMessage,
+  activeCheckInTemplate,
   updateMatchInfo,
   updateMatchDate,
   setPlayerStatus,
@@ -337,78 +344,190 @@ export function CheckInTab({
       )}
 
       {/* SUB-TAB 2: MESSAGES */}
-      {checkInSubTab === 'messages' && (
-        <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
-          <div className="min-w-0">
-            <h2 className="text-base font-extrabold">Check-In Messages</h2>
-            <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-              {checkInTextMode === 'initial'
-                ? 'Initial availability SMS for players & parents'
-                : `Follow-up reminder for ${pendingCount} pending player${pendingCount === 1 ? '' : 's'}`}
-            </p>
+      {checkInSubTab === 'messages' && (() => {
+        const targetPlayers =
+          checkInTextMode === 'followup'
+            ? activeTeam.players.filter((p) => p.status === 'pending')
+            : activeTeam.players;
+        const targetPlayersWithPhone = targetPlayers.filter((p) => Boolean(sanitizeSmsNumber(p.parentPhone || '')));
+        const targetPhones = targetPlayersWithPhone.map((p) => p.parentPhone || '');
+        const missingPhoneCount = Math.max(0, targetPlayers.length - targetPlayersWithPhone.length);
+        const groupSmsHref = buildSmsHref(targetPhones, activeCheckInMessage);
+        const groupLabel =
+          targetPhones.length > 0
+            ? checkInTextMode === 'followup'
+              ? `Text Pending (${targetPhones.length})`
+              : `Text All (${targetPhones.length})`
+            : 'Open SMS';
+
+        return (
+          <div className="space-y-3.5">
+            <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+              <div className="min-w-0">
+                <h2 className="text-base font-extrabold">Check-In Messages</h2>
+                <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
+                  {checkInTextMode === 'initial'
+                    ? 'Initial availability SMS for players & parents'
+                    : `Follow-up reminder for ${pendingCount} pending player${pendingCount === 1 ? '' : 's'}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <a
+                  href={groupSmsHref}
+                  aria-label={groupLabel}
+                  {...btnProps('primary', 'sm')}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>{groupLabel}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
+                  aria-label="Copy message"
+                  {...btnProps('secondary', 'sm')}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsTemplateTab(checkInTextMode === 'followup' ? 'followup' : 'availability');
+                    openSettingsModal('templates');
+                  }}
+                  {...btnProps('secondary', 'sm')}
+                >
+                  Edit
+                </button>
+              </div>
+              <div
+                role="tablist"
+                aria-label="Check-in message type"
+                className={`grid grid-cols-2 p-1 rounded-xl ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={checkInTextMode === 'initial'}
+                  onClick={() => setCheckInTextMode('initial')}
+                  className={`py-2 rounded-lg text-sm transition ${
+                    checkInTextMode === 'initial'
+                      ? 'bg-white text-slate-900 font-bold shadow-sm'
+                      : isDarkMode
+                        ? 'font-semibold text-slate-300 hover:text-white'
+                        : 'font-semibold text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Initial SMS
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={checkInTextMode === 'followup'}
+                  onClick={() => setCheckInTextMode('followup')}
+                  className={`py-2 rounded-lg text-sm transition ${
+                    checkInTextMode === 'followup'
+                      ? 'bg-white text-slate-900 font-bold shadow-sm'
+                      : isDarkMode
+                        ? 'font-semibold text-slate-300 hover:text-white'
+                        : 'font-semibold text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Follow-Up ({pendingCount})
+                </button>
+              </div>
+              <pre className={`p-3.5 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
+                {activeCheckInMessage}
+              </pre>
+            </section>
+
+            <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold">
+                    {checkInTextMode === 'followup' ? 'Text Pending Parents' : 'Text Individual Parents'}
+                  </h3>
+                  <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
+                    Opens Messages pre-filled with each player&apos;s first name
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openSettingsModal('roster')}
+                  {...btnProps('secondary', 'sm', 'shrink-0')}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>Phones</span>
+                </button>
+              </div>
+
+              {targetPlayers.length === 0 ? (
+                <p className={`text-xs py-2 ${subtleText}`}>
+                  {checkInTextMode === 'followup'
+                    ? 'Everyone has responded — no pending players to text.'
+                    : 'No players on roster yet.'}
+                </p>
+              ) : targetPlayersWithPhone.length === 0 ? (
+                <div className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
+                  <p className={`text-xs leading-snug ${subtleText}`}>
+                    Add parent phone numbers in Roster to text parents in 1 tap.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => openSettingsModal('roster')}
+                    {...btnProps('primary', 'sm', 'shrink-0')}
+                  >
+                    Add Phones
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="divide-y divide-slate-200/30">
+                    {targetPlayersWithPhone.map((p) => {
+                      const personalMsg = buildPersonalizedCheckInMessage(
+                        activeCheckInTemplate,
+                        activeTeam,
+                        p.name
+                      );
+                      const smsHref = buildSmsHref([p.parentPhone || ''], personalMsg);
+                      return (
+                        <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold truncate">{p.name}</div>
+                            <div className={`text-xs font-medium ${subtleText}`}>{p.parentPhone}</div>
+                          </div>
+                          <a
+                            href={smsHref}
+                            aria-label={`Text ${p.name}'s parent`}
+                            {...btnProps('primary', 'sm', 'shrink-0')}
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>Text</span>
+                          </a>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {missingPhoneCount > 0 && (
+                    <div className={`pt-1 flex items-center justify-between gap-2 text-xs ${subtleText}`}>
+                      <span>
+                        {missingPhoneCount} {missingPhoneCount === 1 ? 'player has' : 'players have'} no phone saved
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openSettingsModal('roster')}
+                        className="font-bold underline underline-offset-2"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsTemplateTab(checkInTextMode === 'followup' ? 'followup' : 'availability');
-                openSettingsModal('templates');
-              }}
-              {...btnProps('secondary', 'sm')}
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
-              aria-label="Copy message"
-              {...btnProps('primary', 'sm')}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy</span>
-            </button>
-          </div>
-          <div
-            role="tablist"
-            aria-label="Check-in message type"
-            className={`grid grid-cols-2 p-1 rounded-xl ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={checkInTextMode === 'initial'}
-              onClick={() => setCheckInTextMode('initial')}
-              className={`py-2 rounded-lg text-sm transition ${
-                checkInTextMode === 'initial'
-                  ? 'bg-white text-slate-900 font-bold shadow-sm'
-                  : isDarkMode
-                    ? 'font-semibold text-slate-300 hover:text-white'
-                    : 'font-semibold text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Initial SMS
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={checkInTextMode === 'followup'}
-              onClick={() => setCheckInTextMode('followup')}
-              className={`py-2 rounded-lg text-sm transition ${
-                checkInTextMode === 'followup'
-                  ? 'bg-white text-slate-900 font-bold shadow-sm'
-                  : isDarkMode
-                    ? 'font-semibold text-slate-300 hover:text-white'
-                    : 'font-semibold text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Follow-Up ({pendingCount})
-            </button>
-          </div>
-          <pre className={`p-3.5 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
-            {activeCheckInMessage}
-          </pre>
-        </section>
-      )}
+        );
+      })()}
 
       {/* SUB-TAB 3: PLAYERS */}
       {checkInSubTab === 'players' && (
@@ -468,57 +587,82 @@ export function CheckInTab({
                   </p>
                 );
               }
-              return filteredPlayers.map((p) => (
-                <div key={p.id} className="py-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
-                    {p.gender && (
-                      <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
-                        {p.gender}
-                      </span>
-                    )}
+              return filteredPlayers.map((p) => {
+                const hasPhone = Boolean(sanitizeSmsNumber(p.parentPhone || ''));
+                const playerSmsHref = hasPhone
+                  ? buildSmsHref(
+                      [p.parentPhone || ''],
+                      buildPersonalizedCheckInMessage(activeCheckInTemplate, activeTeam, p.name)
+                    )
+                  : '';
+                return (
+                  <div key={p.id} className="py-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+                      {p.gender && (
+                        <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
+                          {p.gender}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {hasPhone && (
+                        <a
+                          href={playerSmsHref}
+                          aria-label={`Text ${p.name}'s parent`}
+                          title={`Text ${p.name}'s parent (${p.parentPhone})`}
+                          className={`w-8 h-8 rounded-full border flex items-center justify-center transition ${
+                            isDarkMode
+                              ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                      <div
+                        role="group"
+                        aria-label={`Availability for ${p.name}`}
+                        className={`inline-flex rounded-full p-0.5 shrink-0 border border-slate-200/40 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+                      >
+                        <button
+                          type="button"
+                          aria-label={`Mark ${p.name} IN`}
+                          aria-pressed={p.status === 'in'}
+                          onClick={() => setPlayerStatus(p.id, 'in')}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                            p.status === 'in' ? 'bg-emerald-500 text-white shadow-sm' : subtleText
+                          }`}
+                        >
+                          IN
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Mark ${p.name} pending`}
+                          aria-pressed={p.status === 'pending'}
+                          onClick={() => setPlayerStatus(p.id, 'pending')}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                            p.status === 'pending' ? 'bg-amber-400 text-slate-900 shadow-sm' : subtleText
+                          }`}
+                        >
+                          ?
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Mark ${p.name} OUT`}
+                          aria-pressed={p.status === 'out'}
+                          onClick={() => setPlayerStatus(p.id, 'out')}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                            p.status === 'out' ? 'bg-rose-500 text-white shadow-sm' : subtleText
+                          }`}
+                        >
+                          OUT
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <div
-                    role="group"
-                    aria-label={`Availability for ${p.name}`}
-                    className={`inline-flex rounded-full p-0.5 shrink-0 border border-slate-200/40 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
-                  >
-                    <button
-                      type="button"
-                      aria-label={`Mark ${p.name} IN`}
-                      aria-pressed={p.status === 'in'}
-                      onClick={() => setPlayerStatus(p.id, 'in')}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-                        p.status === 'in' ? 'bg-emerald-500 text-white shadow-sm' : subtleText
-                      }`}
-                    >
-                      IN
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Mark ${p.name} pending`}
-                      aria-pressed={p.status === 'pending'}
-                      onClick={() => setPlayerStatus(p.id, 'pending')}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-                        p.status === 'pending' ? 'bg-amber-400 text-slate-900 shadow-sm' : subtleText
-                      }`}
-                    >
-                      ?
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Mark ${p.name} OUT`}
-                      aria-pressed={p.status === 'out'}
-                      onClick={() => setPlayerStatus(p.id, 'out')}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-                        p.status === 'out' ? 'bg-rose-500 text-white shadow-sm' : subtleText
-                      }`}
-                    >
-                      OUT
-                    </button>
-                  </div>
-                </div>
-              ));
+                );
+              });
             })()}
           </div>
         </section>

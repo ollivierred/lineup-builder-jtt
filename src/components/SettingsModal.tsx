@@ -1,4 +1,5 @@
 import type { User } from 'firebase/auth';
+import { useState } from 'react';
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
   AppState,
@@ -11,8 +12,9 @@ import type {
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
+import { formatPhoneInput } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { ChevronDown, Download, RotateCcw, Upload, X } from './Icons';
+import { ChevronDown, Download, Phone, RotateCcw, Trash, Upload, X } from './Icons';
 
 interface SettingsModalProps {
   appState: AppState;
@@ -135,6 +137,9 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
   const dialogRef = useDialogFocus();
+  const [newPlayerPhone, setNewPlayerPhone] = useState('');
+  const [editingPhonePlayerId, setEditingPhonePlayerId] = useState<string | null>(null);
+  const [editingPhoneDraft, setEditingPhoneDraft] = useState('');
 
   const tabs: Array<[SettingsTab, string]> = [
     ['roster', 'Roster'],
@@ -160,15 +165,42 @@ export function SettingsModal({
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const clean = newPlayerName.trim();
     if (!clean) return showToast('Enter a player name');
+    const cleanPhone = formatPhoneInput(newPlayerPhone);
     updateActiveTeam((t) => ({
       ...t,
       players: [
         ...t.players,
-        { id: uid('p'), name: clean, gender: newPlayerGender, status: 'pending', available: false }
+        {
+          id: uid('p'),
+          name: clean,
+          gender: newPlayerGender,
+          ...(cleanPhone ? { parentPhone: cleanPhone } : {}),
+          status: 'pending',
+          available: false
+        }
       ]
     }));
     setNewPlayerName('');
+    setNewPlayerPhone('');
     showToast(`Added ${clean}`);
+  };
+
+  const savePlayerPhone = (playerId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const formatted = formatPhoneInput(editingPhoneDraft);
+    updateActiveTeam((t) => ({
+      ...t,
+      players: t.players.map((pl) => {
+        if (pl.id !== playerId) return pl;
+        if (formatted) return { ...pl, parentPhone: formatted };
+        const rest = { ...pl };
+        delete rest.parentPhone;
+        return rest;
+      })
+    }));
+    setEditingPhonePlayerId(null);
+    setEditingPhoneDraft('');
+    showToast(formatted ? 'Parent phone saved' : 'Parent phone cleared');
   };
 
   const createTeam = () => {
@@ -242,6 +274,7 @@ export function SettingsModal({
                   setPendingDeletePlayerId(null);
                   setPendingDeleteTeamId(null);
                   setPendingDeleteSnapshotId(null);
+                  setEditingPhonePlayerId(null);
                 }}
                 className={`py-3 px-1 text-sm border-b-2 transition truncate ${
                   active
@@ -267,119 +300,255 @@ export function SettingsModal({
 
         <div className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* 1. ROSTER TAB */}
-          {settingsTab === 'roster' && (
-            <div className="flex-1 min-h-0 flex flex-col space-y-3">
-              <div className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 ${mutedSurface}`}>
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold">Import Roster (.csv)</div>
-                  <div className={`text-xs leading-snug ${subtleText}`}>Upload CSV with Name, M or F per row</div>
-                </div>
-                <label
-                  tabIndex={0}
-                  role="button"
-                  onKeyDown={handleFileLabelKeyDown}
-                  {...btnProps('primary', 'sm', 'cursor-pointer shrink-0')}
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload CSV</span>
-                  <input type="file" accept=".csv,text/csv" onChange={handleCsvRosterUpload} className="hidden" />
-                </label>
-              </div>
+          {settingsTab === 'roster' && (() => {
+            const editingPhonePlayer = editingPhonePlayerId
+              ? activeTeam.players.find((pl) => pl.id === editingPhonePlayerId) || null
+              : null;
 
-              <div className="flex items-center gap-2 shrink-0">
-                <input
-                  type="text"
-                  aria-label="New player name"
-                  value={newPlayerName}
-                  onChange={(e) => setNewPlayerName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') addPlayer();
-                  }}
-                  placeholder="Player Name"
-                  className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
-                />
-                <div className="relative shrink-0">
-                  <select
-                    aria-label="Player gender"
-                    value={newPlayerGender}
-                    onChange={(e) => setNewPlayerGender(e.target.value)}
-                    className={`appearance-none pl-3 pr-7 py-2.5 rounded-xl border text-base sm:text-sm font-bold ${inputSurface}`}
+            const scrollInputIntoView = (el: HTMLInputElement) => {
+              window.setTimeout(() => {
+                el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+              }, 160);
+            };
+
+            return (
+              <div className="flex-1 min-h-0 flex flex-col gap-3">
+                {editingPhonePlayer && (
+                  <div
+                    className={`rounded-2xl border-2 p-3 space-y-2 shrink-0 shadow-sm ${cardSurface}`}
+                    style={{ borderColor: isDarkMode ? theme.accent400 : theme.dark900 }}
                   >
-                    <option value="M">M</option>
-                    <option value="F">F</option>
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 stroke-[2.25] text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-                </div>
-                <button type="button" onClick={addPlayer} {...btnProps('primary', 'md', 'shrink-0')}>
-                  Add
-                </button>
-              </div>
-
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain rounded-2xl border border-slate-200/30 divide-y divide-slate-200/30">
-                {activeTeam.players.length === 0 ? (
-                  <div className={`p-6 text-center text-sm ${subtleText}`}>No players added yet.</div>
-                ) : (
-                  activeTeam.players.map((p) => {
-                    const isPending = pendingDeletePlayerId === p.id;
-                    return (
-                      <div key={p.id} className="px-3.5 py-3 flex items-center justify-between gap-2">
-                        <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                          <span className="text-sm font-extrabold break-words">{p.name}</span>
-                          {p.gender && (
-                            <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
-                              {p.gender}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {isPending ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setPendingDeletePlayerId(null)}
-                                {...btnProps('secondary', 'sm')}
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  updateActiveTeam((t) => ({
-                                    ...t,
-                                    players: t.players.filter((pl) => pl.id !== p.id),
-                                    courts: t.courts.map((c) => ({
-                                      ...c,
-                                      slots: c.slots.map((sid) => (sid === p.id ? '' : sid))
-                                    }))
-                                  }));
-                                  setPendingDeletePlayerId(null);
-                                  showToast('Player removed');
-                                }}
-                                {...btnProps('destructive', 'sm')}
-                              >
-                                Confirm
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                                setPendingDeletePlayerId(p.id);
-                              }}
-                              {...btnProps('destructive', 'sm')}
-                            >
-                              Remove
-                            </button>
-                          )}
-                        </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex items-center gap-1.5">
+                        <Phone className="w-3.5 h-3.5 shrink-0" />
+                        <span className="text-xs font-extrabold truncate">
+                          Parent Phone — {editingPhonePlayer.name}
+                        </span>
                       </div>
-                    );
-                  })
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPhonePlayerId(null);
+                          setEditingPhoneDraft('');
+                        }}
+                        className={`text-xs font-bold shrink-0 ${subtleText}`}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        key={editingPhonePlayer.id}
+                        type="tel"
+                        inputMode="tel"
+                        autoFocus
+                        enterKeyHint="done"
+                        aria-label={`Parent phone for ${editingPhonePlayer.name}`}
+                        value={editingPhoneDraft}
+                        onChange={(e) => setEditingPhoneDraft(e.target.value)}
+                        onBlur={() => setEditingPhoneDraft((prev) => formatPhoneInput(prev))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') savePlayerPhone(editingPhonePlayer.id);
+                          if (e.key === 'Escape') {
+                            setEditingPhonePlayerId(null);
+                            setEditingPhoneDraft('');
+                          }
+                        }}
+                        placeholder="(555) 123-4567"
+                        className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => savePlayerPhone(editingPhonePlayer.id)}
+                        {...btnProps('primary', 'sm', 'shrink-0')}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
                 )}
+
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 pb-4">
+                  <div className={`rounded-2xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
+                    <div className="min-w-0">
+                      <div className="text-sm font-extrabold leading-tight">Import Roster (.csv)</div>
+                      <div className={`text-xs leading-snug mt-0.5 truncate ${subtleText}`}>
+                        Name, M/F, Phone (optional)
+                      </div>
+                    </div>
+                    <label
+                      tabIndex={0}
+                      role="button"
+                      onKeyDown={handleFileLabelKeyDown}
+                      {...btnProps('primary', 'sm', 'cursor-pointer shrink-0')}
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload</span>
+                      <input type="file" accept=".csv,text/csv" onChange={handleCsvRosterUpload} className="hidden" />
+                    </label>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        aria-label="New player name"
+                        value={newPlayerName}
+                        onChange={(e) => setNewPlayerName(e.target.value)}
+                        onFocus={(e) => scrollInputIntoView(e.currentTarget)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') addPlayer();
+                        }}
+                        placeholder="Player name"
+                        className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+                      />
+                      <div className="relative shrink-0">
+                        <select
+                          aria-label="Player gender"
+                          value={newPlayerGender}
+                          onChange={(e) => setNewPlayerGender(e.target.value)}
+                          className={`appearance-none pl-3 pr-7 py-2.5 rounded-xl border text-base sm:text-sm font-bold ${inputSurface}`}
+                        >
+                          <option value="M">M</option>
+                          <option value="F">F</option>
+                        </select>
+                        <ChevronDown className="w-3.5 h-3.5 stroke-[2.25] text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                      </div>
+                      <button type="button" onClick={addPlayer} {...btnProps('primary', 'md', 'shrink-0')}>
+                        Add
+                      </button>
+                    </div>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      aria-label="Parent phone number (optional)"
+                      value={newPlayerPhone}
+                      onChange={(e) => setNewPlayerPhone(e.target.value)}
+                      onFocus={(e) => scrollInputIntoView(e.currentTarget)}
+                      onBlur={() => setNewPlayerPhone((prev) => formatPhoneInput(prev))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') addPlayer();
+                      }}
+                      placeholder="Parent phone (optional)"
+                      className={`w-full px-3 py-2 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+                    />
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200/30 divide-y divide-slate-200/30">
+                    {activeTeam.players.length === 0 ? (
+                      <div className={`p-6 text-center text-sm ${subtleText}`}>No players added yet.</div>
+                    ) : (
+                      activeTeam.players.map((p) => {
+                        const isPending = pendingDeletePlayerId === p.id;
+                        const isEditingPhone = editingPhonePlayerId === p.id;
+                        const startPhoneEdit = () => {
+                          if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                          setPendingDeletePlayerId(null);
+                          if (isEditingPhone) {
+                            setEditingPhonePlayerId(null);
+                            setEditingPhoneDraft('');
+                          } else {
+                            setEditingPhonePlayerId(p.id);
+                            setEditingPhoneDraft(p.parentPhone || '');
+                          }
+                        };
+                        return (
+                          <div
+                            key={p.id}
+                            className={`px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${
+                              isEditingPhone
+                                ? isDarkMode
+                                  ? 'bg-slate-800/80'
+                                  : 'bg-lime-50/80'
+                                : ''
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-sm font-extrabold truncate">{p.name}</span>
+                                {p.gender && (
+                                  <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
+                                    {p.gender}
+                                  </span>
+                                )}
+                              </div>
+                              {p.parentPhone && (
+                                <button
+                                  type="button"
+                                  onClick={startPhoneEdit}
+                                  className={`text-xs font-semibold mt-0.5 inline-flex items-center gap-1 ${subtleText}`}
+                                >
+                                  <Phone className="w-3 h-3 shrink-0" />
+                                  <span>{p.parentPhone}</span>
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isPending ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPendingDeletePlayerId(null)}
+                                    {...btnProps('secondary', 'sm')}
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      updateActiveTeam((t) => ({
+                                        ...t,
+                                        players: t.players.filter((pl) => pl.id !== p.id),
+                                        courts: t.courts.map((c) => ({
+                                          ...c,
+                                          slots: c.slots.map((sid) => (sid === p.id ? '' : sid))
+                                        }))
+                                      }));
+                                      setPendingDeletePlayerId(null);
+                                      if (editingPhonePlayerId === p.id) setEditingPhonePlayerId(null);
+                                      showToast('Player removed');
+                                    }}
+                                    {...btnProps('destructive', 'sm')}
+                                  >
+                                    Confirm
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={startPhoneEdit}
+                                    aria-label={p.parentPhone ? `Edit phone for ${p.name}` : `Add phone for ${p.name}`}
+                                    title={p.parentPhone ? `Edit phone (${p.parentPhone})` : 'Add parent phone'}
+                                    {...btnProps(isEditingPhone ? 'primary' : 'secondary', 'icon')}
+                                  >
+                                    <Phone className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                                      setEditingPhonePlayerId(null);
+                                      setPendingDeletePlayerId(p.id);
+                                    }}
+                                    aria-label={`Remove ${p.name}`}
+                                    title={`Remove ${p.name}`}
+                                    {...btnProps('destructive', 'icon')}
+                                  >
+                                    <Trash className="w-4 h-4" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 2. TEMPLATES TAB */}
           {settingsTab === 'templates' && (

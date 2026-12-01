@@ -5,7 +5,9 @@ import type {
   Court,
   ExportMessageMode,
   ExportSubTab,
+  HomeAway,
   MatchHistoryEntry,
+  MatchHistoryPlayerEntry,
   Player,
   PlayerStats,
   SettingsTab,
@@ -14,7 +16,8 @@ import type {
   UiStyles
 } from '../types';
 import { getPlayerName } from '../utils/teamHelpers';
-import { Copy, Info, Trash, Zap } from './Icons';
+import { useDialogFocus } from '../utils/uiHelpers';
+import { ChevronRight, Copy, Info, Trash, X, Zap } from './Icons';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -24,6 +27,7 @@ interface SwipeableHistoryRowProps {
   isOpen: boolean;
   onOpen: (matchId: string) => void;
   onClose: () => void;
+  onEdit: (match: MatchHistoryEntry) => void;
   onDelete: (matchId: string) => void;
   isViewOnlyMode: boolean;
   showToast: (msg: string) => void;
@@ -35,6 +39,7 @@ function SwipeableHistoryRow({
   isOpen,
   onOpen,
   onClose,
+  onEdit,
   onDelete,
   isViewOnlyMode,
   showToast,
@@ -149,7 +154,7 @@ function SwipeableHistoryRow({
       <div
         className={`absolute inset-0 flex items-center justify-end transition-colors ${
           willFullDelete ? 'bg-rose-600' : 'bg-rose-500'
-        }`}
+        } ${offsetX < 0 || isOpen || isDragging ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       >
         <button
           type="button"
@@ -178,16 +183,37 @@ function SwipeableHistoryRow({
 
       {/* DRAGGABLE FOREGROUND ROW */}
       <div
+        role="button"
+        tabIndex={0}
+        aria-label={`Edit match vs ${match.opponent || 'Opponent'} on ${match.date}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
         onPointerCancel={finishDrag}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (isViewOnlyMode) {
+              showToast('View-Only Mode is active');
+            } else {
+              onEdit(match);
+            }
+          }
+        }}
         onClick={() => {
           if (didDragRef.current) return;
-          if (isOpen) onClose();
+          if (isOpen) {
+            onClose();
+            return;
+          }
+          if (isViewOnlyMode) {
+            showToast('View-Only Mode is active');
+            return;
+          }
+          onEdit(match);
         }}
-        className={`relative py-3 pr-1 flex items-center justify-between gap-2 touch-pan-y cursor-grab active:cursor-grabbing ${
-          isDarkMode ? 'bg-slate-900' : 'bg-white'
+        className={`relative py-3 pr-1 flex items-center justify-between gap-2 touch-pan-y cursor-pointer ${
+          isDarkMode ? 'bg-slate-900 hover:bg-slate-800' : 'bg-white hover:bg-slate-50'
         } ${isDragging ? '' : 'transition-transform duration-200 ease-out'}`}
         style={{ transform: `translateX(${offsetX}px)` }}
       >
@@ -210,8 +236,324 @@ function SwipeableHistoryRow({
             <span className="text-sm font-extrabold break-words">vs {match.opponent || 'Opponent'}</span>
           </div>
           <div className={`text-xs mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {match.date} • {match.homeAway || 'Home'} • {(match.entries || []).length} players
+            {match.date} • {match.homeAway || 'Home'} •{' '}
+            {(() => {
+              const uniqueCount = new Set(
+                (match.entries || []).map((e) => e.playerId).filter(Boolean)
+              ).size;
+              return `${uniqueCount} player${uniqueCount === 1 ? '' : 's'}`;
+            })()}
           </div>
+        </div>
+        <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" />
+      </div>
+    </div>
+  );
+}
+
+interface EditMatchModalProps {
+  match: MatchHistoryEntry;
+  players: Player[];
+  onSave: (updated: MatchHistoryEntry) => void;
+  onClose: () => void;
+  isDarkMode: boolean;
+  theme: AppTheme;
+  ui: UiStyles;
+}
+
+function EditMatchModal({
+  match,
+  players,
+  onSave,
+  onClose,
+  isDarkMode,
+  theme,
+  ui
+}: EditMatchModalProps) {
+  const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
+  const dialogRef = useDialogFocus();
+
+  const [opponent, setOpponent] = useState(match.opponent || '');
+  const [date, setDate] = useState(match.date || '');
+  const [homeAway, setHomeAway] = useState<HomeAway>(match.homeAway === 'Away' ? 'Away' : 'Home');
+  const [scoreSummary, setScoreSummary] = useState(match.scoreSummary || '');
+  const [result, setResult] = useState<'' | 'W' | 'L' | 'T'>(match.result || '');
+
+  const rosterIds = new Set(players.map((p) => p.id));
+  const preservedExternalEntries = (match.entries || []).filter((e) => !rosterIds.has(e.playerId));
+
+  const [playerFormats, setPlayerFormats] = useState<Record<string, Set<'Doubles' | 'Singles' | 'Mixed'>>>(() => {
+    const initial: Record<string, Set<'Doubles' | 'Singles' | 'Mixed'>> = {};
+    players.forEach((p) => {
+      initial[p.id] = new Set();
+    });
+    (match.entries || []).forEach((e) => {
+      if (!initial[e.playerId]) return;
+      const fmt: 'Doubles' | 'Singles' | 'Mixed' =
+        e.format === 'Singles' ? 'Singles' : e.format === 'Mixed' ? 'Mixed' : 'Doubles';
+      initial[e.playerId].add(fmt);
+    });
+    return initial;
+  });
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [onClose]);
+
+  const handleScoreChange = (val: string) => {
+    setScoreSummary(val);
+    const trimmed = val.trim();
+    const scoreMatch = trimmed.match(/^(\d+)\s*[-–:]\s*(\d+)$/);
+    if (scoreMatch) {
+      const ours = parseInt(scoreMatch[1], 10);
+      const theirs = parseInt(scoreMatch[2], 10);
+      setResult(ours > theirs ? 'W' : ours < theirs ? 'L' : 'T');
+    } else if (!trimmed) {
+      setResult('');
+    }
+  };
+
+  const toggleFormat = (playerId: string, fmt: 'Doubles' | 'Singles' | 'Mixed') => {
+    setPlayerFormats((prev) => {
+      const nextSet = new Set(prev[playerId] || []);
+      if (nextSet.has(fmt)) nextSet.delete(fmt);
+      else nextSet.add(fmt);
+      return { ...prev, [playerId]: nextSet };
+    });
+  };
+
+  const handleSave = () => {
+    const updatedEntries: MatchHistoryPlayerEntry[] = [...preservedExternalEntries];
+    players.forEach((p) => {
+      const formats = playerFormats[p.id];
+      if (!formats) return;
+      (['Doubles', 'Singles', 'Mixed'] as const).forEach((fmt) => {
+        if (formats.has(fmt)) {
+          updatedEntries.push({ playerId: p.id, format: fmt });
+        }
+      });
+    });
+
+    onSave({
+      ...match,
+      opponent: opponent.trim() || 'Opponent',
+      date: date.trim() || 'Match Day',
+      homeAway,
+      result,
+      scoreSummary: scoreSummary.trim(),
+      entries: updatedEntries
+    });
+    onClose();
+  };
+
+  const resultOptions: Array<{ value: '' | 'W' | 'L' | 'T'; label: string }> = [
+    { value: '', label: '—' },
+    { value: 'W', label: 'W' },
+    { value: 'L', label: 'L' },
+    { value: 'T', label: 'T' }
+  ];
+
+  const formatButtons: Array<{ fmt: 'Doubles' | 'Singles' | 'Mixed'; short: string }> = [
+    { fmt: 'Doubles', short: 'D' },
+    { fmt: 'Singles', short: 'S' },
+    { fmt: 'Mixed', short: 'Mx' }
+  ];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-match-modal-title"
+    >
+      <div className="fixed inset-0 hidden sm:block" onClick={onClose} />
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-3xl border shadow-2xl flex flex-col overflow-hidden outline-none ${cardSurface}`}
+      >
+        <div className="px-4 py-3.5 border-b border-slate-200/30 flex items-center justify-between gap-2 shrink-0">
+          <h2 id="edit-match-modal-title" className="text-base font-extrabold">
+            Edit Logged Match
+          </h2>
+          <button type="button" onClick={onClose} aria-label="Close edit match" {...btnProps('secondary', 'icon')}>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="block min-w-0">
+              <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Opponent</span>
+              <input
+                type="text"
+                value={opponent}
+                onChange={(e) => setOpponent(e.target.value)}
+                placeholder="Opponent"
+                className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+              />
+            </label>
+            <label className="block min-w-0">
+              <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Date</span>
+              <input
+                type="text"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                placeholder="Sun, Dec 6"
+                className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="block min-w-0">
+              <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Home / Away</span>
+              <div
+                role="group"
+                aria-label="Home or Away"
+                className={`mt-1.5 h-[42px] grid grid-cols-2 p-1 rounded-xl border ${
+                  isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
+                }`}
+              >
+                {(['Home', 'Away'] as const).map((opt) => {
+                  const active = homeAway === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setHomeAway(opt)}
+                      className={`h-full rounded-lg text-sm flex items-center justify-center transition ${
+                        active
+                          ? 'font-extrabold shadow-sm'
+                          : isDarkMode
+                            ? 'font-semibold text-slate-400 hover:text-slate-200'
+                            : 'font-semibold text-slate-500 hover:text-slate-700'
+                      }`}
+                      style={
+                        active
+                          ? isDarkMode
+                            ? { backgroundColor: theme.accent400, color: theme.accentText }
+                            : { backgroundColor: theme.dark900, color: theme.accent400 }
+                          : undefined
+                      }
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="block min-w-0">
+              <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Score</span>
+              <input
+                type="text"
+                value={scoreSummary}
+                onChange={(e) => handleScoreChange(e.target.value)}
+                placeholder="e.g. 28-23"
+                className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+              />
+            </label>
+          </div>
+
+          <div>
+            <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Result</span>
+            <div
+              role="group"
+              aria-label="Match result"
+              className={`mt-1.5 grid grid-cols-4 p-1 rounded-xl border gap-1 ${
+                isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
+              }`}
+            >
+              {resultOptions.map(({ value, label }) => {
+                const active = result === value;
+                const activeClass =
+                  value === 'W'
+                    ? 'bg-emerald-500 text-white'
+                    : value === 'L'
+                      ? 'bg-rose-500 text-white'
+                      : value === 'T'
+                        ? 'bg-slate-600 text-white'
+                        : isDarkMode
+                          ? 'bg-slate-700 text-white'
+                          : 'bg-white text-slate-900 shadow-sm';
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setResult(value)}
+                    className={`py-2 rounded-lg text-xs font-extrabold transition ${
+                      active ? `${activeClass} shadow-sm` : subtleText
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div>
+              <div className={`text-xs font-bold uppercase tracking-wide ${subtleText}`}>Players Who Played</div>
+              <p className={`text-xs mt-0.5 ${subtleText}`}>
+                Tap D (Doubles), S (Singles), or Mx (Mixed) — updates Season Roster Summary
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200/30 divide-y divide-slate-200/30">
+              {players.length === 0 ? (
+                <div className={`p-4 text-center text-xs ${subtleText}`}>No players on roster.</div>
+              ) : (
+                players.map((p) => {
+                  const activeSet = playerFormats[p.id] || new Set();
+                  return (
+                    <div key={p.id} className="px-3 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold truncate">{p.name}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {formatButtons.map(({ fmt, short }) => {
+                          const isOn = activeSet.has(fmt);
+                          return (
+                            <button
+                              key={fmt}
+                              type="button"
+                              aria-label={`${p.name} played ${fmt}`}
+                              aria-pressed={isOn}
+                              onClick={() => toggleFormat(p.id, fmt)}
+                              className={`min-w-[34px] h-8 px-2 rounded-lg text-xs font-extrabold border transition ${
+                                isOn ? 'border-transparent shadow-sm' : mutedSurface
+                              }`}
+                              style={
+                                isOn
+                                  ? { backgroundColor: theme.dark900, color: theme.accent400 }
+                                  : undefined
+                              }
+                            >
+                              {short}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="px-4 py-3 border-t border-slate-200/30 grid grid-cols-2 gap-2 shrink-0">
+          <button type="button" onClick={onClose} {...btnProps('secondary', 'md', 'w-full')}>
+            Cancel
+          </button>
+          <button type="button" onClick={handleSave} {...btnProps('primary', 'md', 'w-full')}>
+            Save Changes
+          </button>
         </div>
       </div>
     </div>
@@ -242,6 +584,7 @@ interface ExportTabProps {
   setSelectedLogTeamIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   confirmLogSelectedTeams: () => void;
   deleteLoggedMatch: (matchId: string) => void;
+  updateLoggedMatch: (updated: MatchHistoryEntry) => void;
   lineupTextMessage: string;
   coachTextMessage: string;
   copyPlainText: (text: string, label?: string) => void;
@@ -278,6 +621,7 @@ export function ExportTab({
   setSelectedLogTeamIds,
   confirmLogSelectedTeams,
   deleteLoggedMatch,
+  updateLoggedMatch,
   lineupTextMessage,
   coachTextMessage,
   copyPlainText,
@@ -292,9 +636,14 @@ export function ExportTab({
   const m = activeTeam.matchInfo;
   const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
   const [openSwipeMatchId, setOpenSwipeMatchId] = useState<string | null>(null);
+  const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
   useEffect(() => {
     setOpenSwipeMatchId(null);
+    setEditingMatchId(null);
   }, [activeTeam.id]);
+  const editingMatch = editingMatchId
+    ? activeTeam.history.find((h) => h.id === editingMatchId) || null
+    : null;
   let flatQuickScoreIdx = 0;
 
   const subTabs: Array<[ExportSubTab, string]> = [
@@ -548,7 +897,7 @@ export function ExportTab({
                 <h2 className="text-base font-extrabold">Match Log</h2>
                 <p className={`text-xs mt-0.5 ${subtleText}`}>
                   {activeTeam.history.length} match{activeTeam.history.length === 1 ? '' : 'es'} recorded
-                  {activeTeam.history.length > 0 ? ' • Swipe left to delete' : ''}
+                  {activeTeam.history.length > 0 ? ' • Tap to edit • Swipe to delete' : ''}
                 </p>
               </div>
               {!isLogTeamPickerOpen && (
@@ -617,6 +966,7 @@ export function ExportTab({
                     isOpen={openSwipeMatchId === match.id}
                     onOpen={(id) => setOpenSwipeMatchId(id)}
                     onClose={() => setOpenSwipeMatchId(null)}
+                    onEdit={(target) => setEditingMatchId(target.id)}
                     onDelete={deleteLoggedMatch}
                     isViewOnlyMode={isViewOnlyMode}
                     showToast={showToast}
@@ -717,6 +1067,19 @@ export function ExportTab({
             {exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage}
           </pre>
         </section>
+      )}
+
+      {editingMatch && (
+        <EditMatchModal
+          key={editingMatch.id}
+          match={editingMatch}
+          players={activeTeam.players}
+          onSave={updateLoggedMatch}
+          onClose={() => setEditingMatchId(null)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
       )}
     </div>
   );

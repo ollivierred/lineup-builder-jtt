@@ -19,18 +19,21 @@ export const THEME: AppTheme = {
 };
 
 export const DEFAULT_AVAILABILITY_TEMPLATE = [
-  'JTT Availability for [<First Name/>]:',
+  'JTT Availability — [<First Name/>]',
+  '',
   'Match: [Team] vs [Opponent]',
   'Date: [Date]',
   'Location: [Location] ([Home/Away])',
   'Check-In: [Check-In]',
+  'Doubles: [Doubles] • Singles: [Singles]',
   '',
-  'Is [<First Name/>] available? Reply IN or OUT.'
+  'Is [<First Name/>] available? Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
 ].join('\n');
 
 export const DEFAULT_FOLLOWUP_TEMPLATE = [
-  'Reminder — JTT Availability for [<First Name/>]',
-  "Haven't heard back yet—is [<First Name/>] available to play? Please reply IN or OUT."
+  'Reminder: JTT Availability — [<First Name/>]',
+  '',
+  "Haven't heard back yet—is [<First Name/>] available? Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!"
 ].join('\n');
 
 export const DEFAULT_LINEUP_TEMPLATE = [

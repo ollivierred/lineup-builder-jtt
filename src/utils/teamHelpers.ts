@@ -196,3 +196,65 @@ export const buildCoachTextMessage = (team: Team): string => {
   const m = team.matchInfo;
   return `${team.name} vs ${m.opponent || 'Opponent'} (${m.date || 'Match Day'})\n\n${formatTeamLineupBlock(team)}`;
 };
+
+export const formatPhoneInput = (raw: string): string => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const hasLeadingPlus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10) {
+    return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  }
+  if (digits.length === 11 && digits.startsWith('1')) {
+    return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`;
+  }
+  if (hasLeadingPlus && digits.length >= 7 && digits.length <= 15) {
+    return `+${digits}`;
+  }
+  return trimmed.slice(0, 32);
+};
+
+export const sanitizeSmsNumber = (phone: string): string => {
+  const trimmed = String(phone || '').trim();
+  if (!trimmed) return '';
+  const hasPlus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 3) return '';
+  return `${hasPlus ? '+' : ''}${digits}`.slice(0, 16);
+};
+
+export const buildPersonalizedCheckInMessage = (tpl: string, team: Team, playerName?: string): string => {
+  const base = applyTemplateTags(tpl, team);
+  const cleanName = String(playerName || '').trim();
+  if (!cleanName) return base;
+  const firstName = cleanName.split(/\s+/)[0] || cleanName;
+  return base.replace(/\[<First Name\/>\]|\[First Name\]|\{FirstName\}/gi, firstName);
+};
+
+export const buildSmsHref = (phones: string[], body: string): string => {
+  const seen = new Set<string>();
+  const cleanPhones: string[] = [];
+  phones.forEach((raw) => {
+    const cleaned = sanitizeSmsNumber(raw);
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      cleanPhones.push(cleaned);
+    }
+  });
+
+  const recipients = cleanPhones.join(',');
+  const encodedBody = encodeURIComponent(body || '');
+  const isIOS =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+  if (isIOS) {
+    if (cleanPhones.length > 1) {
+      return `sms:/open?addresses=${recipients}&body=${encodedBody}`;
+    }
+    return `sms:${recipients}&body=${encodedBody}`;
+  }
+  return `sms:${recipients}?body=${encodedBody}`;
+};

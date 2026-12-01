@@ -129,13 +129,17 @@ export const computeAllTeamSignatures = (teams: Team[]): Map<string, string> => 
   return map;
 };
 
-const sanitizePlayer = (p: Player): Player => ({
-  id: sanitizeFirestoreId(p.id, 'p'),
-  name: clampStr(p.name, 100) || 'Player',
-  gender: clampStr(p.gender, 16),
-  status: p.status === 'in' || p.status === 'out' || p.status === 'pending' ? p.status : 'pending',
-  available: p.status === 'in'
-});
+const sanitizePlayer = (p: Player): Player => {
+  const parentPhone = clampStr(p.parentPhone, 32);
+  return {
+    id: sanitizeFirestoreId(p.id, 'p'),
+    name: clampStr(p.name, 100) || 'Player',
+    gender: clampStr(p.gender, 16),
+    ...(parentPhone ? { parentPhone } : {}),
+    status: p.status === 'in' || p.status === 'out' || p.status === 'pending' ? p.status : 'pending',
+    available: p.status === 'in'
+  };
+};
 
 const sanitizeCourt = (c: Court): Court => ({
   id: sanitizeFirestoreId(c.id, 'crt'),

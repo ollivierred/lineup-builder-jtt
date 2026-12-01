@@ -17,6 +17,7 @@ export interface Player {
   id: string;
   name: string;
   gender: string;
+  parentPhone?: string;
   status: PlayerStatus;
   available: boolean;
 }

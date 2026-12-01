@@ -32,6 +32,7 @@ import type {
   ExportSubTab,
   HomeNudge,
   LocalSnapshot,
+  MatchHistoryEntry,
   MatchInfo,
   PlayerStatus,
   RosterFilter,
@@ -58,6 +59,7 @@ import {
   buildCoachTextMessage,
   buildMatchHistoryEntry,
   computePlayerStats,
+  formatPhoneInput,
   computeScorecardTotals,
   computeSeasonRecord,
   getAvailabilityCounts,
@@ -1207,6 +1209,15 @@ export default function App() {
     showToast('Match removed');
   };
 
+  const updateLoggedMatch = (updated: MatchHistoryEntry) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      history: t.history.map((m) => (m.id === updated.id ? updated : m))
+    }));
+    showToast('Match updated');
+  };
+
   const copyPlainText = async (text: string, label = 'Text') => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -1256,11 +1267,19 @@ export default function App() {
         .filter(Boolean);
       const parsed: Team['players'] = [];
       lines.forEach((line, idx) => {
-        const [rawName, rawGender] = line.split(',').map((s) => (s || '').trim());
+        const [rawName, rawGender, rawPhone] = line.split(',').map((s) => (s || '').trim());
         if (!rawName) return;
         if (idx === 0 && /^name$/i.test(rawName)) return;
         const g = /^f/i.test(rawGender || '') ? 'F' : /^m/i.test(rawGender || '') ? 'M' : '';
-        parsed.push({ id: uid('p'), name: rawName, gender: g, status: 'pending', available: false });
+        const parentPhone = formatPhoneInput(rawPhone || '');
+        parsed.push({
+          id: uid('p'),
+          name: rawName,
+          gender: g,
+          ...(parentPhone ? { parentPhone } : {}),
+          status: 'pending',
+          available: false
+        });
       });
       if (parsed.length === 0) {
         showToast('No valid rows found in CSV');
@@ -1424,10 +1443,9 @@ export default function App() {
     };
   }
 
-  const activeCheckInMessage = applyTemplateTags(
-    checkInTextMode === 'followup' ? appState.templates.followup : appState.templates.availability,
-    activeTeam
-  );
+  const activeCheckInTemplate =
+    checkInTextMode === 'followup' ? appState.templates.followup : appState.templates.availability;
+  const activeCheckInMessage = applyTemplateTags(activeCheckInTemplate, activeTeam);
   const lineupTextMessage = applyTemplateTags(appState.templates.lineup, activeTeam);
   const coachTextMessage = buildCoachTextMessage(activeTeam);
 
@@ -1597,6 +1615,7 @@ export default function App() {
             pendingCount={pendingCount}
             outCount={outCount}
             activeCheckInMessage={activeCheckInMessage}
+            activeCheckInTemplate={activeCheckInTemplate}
             updateMatchInfo={updateMatchInfo}
             updateMatchDate={updateMatchDate}
             setPlayerStatus={setPlayerStatus}
@@ -1660,6 +1679,7 @@ export default function App() {
             setSelectedLogTeamIds={setSelectedLogTeamIds}
             confirmLogSelectedTeams={confirmLogSelectedTeams}
             deleteLoggedMatch={deleteLoggedMatch}
+            updateLoggedMatch={updateLoggedMatch}
             lineupTextMessage={lineupTextMessage}
             coachTextMessage={coachTextMessage}
             copyPlainText={copyPlainText}
