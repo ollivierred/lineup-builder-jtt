@@ -447,11 +447,7 @@ export function HomeTab({
         <div className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
           <div className="min-w-0 truncate">
             <span className={subtleText}>Subs: </span>
-            <span className="font-extrabold">
-              {subs.length > 0
-                ? `${subs.length} (${subs[0].name}${subs.length > 1 ? ` +${subs.length - 1}` : ''})`
-                : 'None'}
-            </span>
+            <span className="font-extrabold tabular-nums">{subs.length}</span>
           </div>
           <button
             type="button"

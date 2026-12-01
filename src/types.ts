@@ -10,7 +10,7 @@ export type ExportSubTab = 'scorecard' | 'history' | 'messages';
 export type ExportMessageMode = 'lineup' | 'coach';
 export type CheckInTextMode = 'initial' | 'followup';
 export type RosterFilter = 'all' | PlayerStatus;
-export type SettingsTab = 'roster' | 'templates' | 'teams' | 'sync';
+export type SettingsTab = 'hub' | 'roster' | 'templates' | 'teams' | 'theme' | 'sync' | 'backup';
 export type TemplateKey = 'availability' | 'followup' | 'lineup';
 
 export interface Player {
@@ -120,7 +120,10 @@ export interface HomeNudge {
   logNow?: boolean;
 }
 
+export type ThemeId = 'modern-club';
+
 export interface AppTheme {
+  id: ThemeId;
   name: string;
   subtitle: string;
   dark950: string;

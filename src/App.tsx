@@ -12,6 +12,8 @@ import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal 
 import { SettingsModal } from './components/SettingsModal';
 import {
   ACTIVE_WORKSPACE_KEY,
+  APP_THEMES,
+  COLOR_THEME_KEY,
   DARK_MODE_KEY,
   DEFAULT_AVAILABILITY_TEMPLATE,
   DEFAULT_FOLLOWUP_TEMPLATE,
@@ -40,7 +42,8 @@ import type {
   SlotRef,
   StepId,
   Team,
-  TemplateKey
+  TemplateKey,
+  ThemeId
 } from './types';
 import {
   applyCourtScoreDrafts,
@@ -104,6 +107,10 @@ export default function App() {
   const [checkInTextMode, setCheckInTextMode] = useState<CheckInTextMode>('initial');
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => readStorage<string>(DARK_MODE_KEY, '0') === '1');
+  const [themeId] = useState<ThemeId>(() => {
+    const saved = readStorage<string>(COLOR_THEME_KEY, 'modern-club');
+    return (APP_THEMES.some((t) => t.id === saved) ? saved : 'modern-club') as ThemeId;
+  });
   const [isHomeCourtPeekOpen, setIsHomeCourtPeekOpen] = useState(false);
   const [isTeamDropdownOpen, setIsTeamDropdownOpen] = useState(false);
   const [openCourtMenuId, setOpenCourtMenuId] = useState<string | null>(null);
@@ -112,7 +119,7 @@ export default function App() {
   const [activeScorecardCourtId, setActiveScorecardCourtId] = useState<string | null>(null);
   const [isQuickScoreMode, setIsQuickScoreMode] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('roster');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('hub');
   const [settingsTemplateTab, setSettingsTemplateTab] = useState<TemplateKey>('availability');
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
@@ -164,7 +171,7 @@ export default function App() {
   const autoSwitchedSharedRef = useRef(false);
   const invitesLoadedRef = useRef(false);
 
-  const theme = THEME;
+  const theme = APP_THEMES.find((t) => t.id === themeId) || THEME;
   const ui = getUiStyles(isDarkMode, theme);
 
   const activeTeamIdx = Math.max(
@@ -201,6 +208,9 @@ export default function App() {
     writeStorage(DARK_MODE_KEY, isDarkMode ? '1' : '0');
     document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
+  useEffect(() => {
+    writeStorage(COLOR_THEME_KEY, themeId);
+  }, [themeId]);
   useEffect(() => {
     writeStorage(VIEW_ONLY_KEY, isViewOnlyMode ? '1' : '0');
     if (isViewOnlyMode) {
@@ -1254,7 +1264,7 @@ export default function App() {
     document.body.removeChild(ta);
   };
 
-  const openSettingsModal = (tab: SettingsTab = 'roster') => {
+  const openSettingsModal = (tab: SettingsTab = 'hub') => {
     setSettingsTab(tab);
     setPendingDeletePlayerId(null);
     setPendingDeleteTeamId(null);
@@ -1563,7 +1573,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => openSettingsModal('roster')}
+              onClick={() => openSettingsModal('hub')}
               aria-label="Settings"
               className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center transition"
               style={{ color: theme.accent400 }}
@@ -1837,6 +1847,8 @@ export default function App() {
           showToast={showToast}
           onClose={() => setIsSettingsOpen(false)}
           isDarkMode={isDarkMode}
+          setIsDarkMode={setIsDarkMode}
+          themeId={themeId}
           theme={theme}
           ui={ui}
         />

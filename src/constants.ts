@@ -4,19 +4,25 @@ export const STORAGE_KEY = 'jtt_lineup_builder_v1';
 export const SCORECARD_DRAFTS_KEY = 'jtt_scorecard_drafts_v1';
 export const SNAPSHOTS_KEY = 'jtt_lineup_snapshots_v1';
 export const DARK_MODE_KEY = 'jtt_lineup_dark_mode_v1';
+export const COLOR_THEME_KEY = 'jtt_lineup_color_theme_v1';
 export const VIEW_ONLY_KEY = 'jtt_lineup_view_only_v1';
 export const ACTIVE_WORKSPACE_KEY = 'jtt_active_workspace_v1';
 export const DEFAULT_SYNC_CODE = 'jtt-rushncrush-2026';
 
-export const THEME: AppTheme = {
-  name: 'Modern Club (Default)',
-  subtitle: 'Clubhouse Navy & Optic Lime',
-  dark950: '#071122',
-  dark900: '#0B192C',
-  accent400: '#C4E62D',
-  accentText: '#0B192C',
-  bg: '#F3F5F8'
-};
+export const APP_THEMES: AppTheme[] = [
+  {
+    id: 'modern-club',
+    name: 'Modern Club',
+    subtitle: 'Clubhouse Navy & Optic Lime',
+    dark950: '#071122',
+    dark900: '#0B192C',
+    accent400: '#C4E62D',
+    accentText: '#0B192C',
+    bg: '#F3F5F8'
+  }
+];
+
+export const THEME: AppTheme = APP_THEMES[0];
 
 export const DEFAULT_AVAILABILITY_TEMPLATE = [
   'JTT Availability — [<First Name/>]',
