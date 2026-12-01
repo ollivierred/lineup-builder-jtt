@@ -17,7 +17,7 @@ import type {
 } from '../types';
 import { getPlayerName } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { ChevronRight, Copy, Info, Trash, X, Zap } from './Icons';
+import { ArrowRight, ChevronRight, Copy, Info, Trash, X, Zap } from './Icons';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -653,8 +653,8 @@ export function ExportTab({
   ];
 
   const messageModes: Array<[ExportMessageMode, string]> = [
-    ['lineup', 'Lineup Text'],
-    ['coach', 'Coach Text']
+    ['lineup', 'Lineup'],
+    ['coach', 'Coach']
   ];
 
   return (
@@ -888,6 +888,17 @@ export function ExportTab({
         )
       )}
 
+      {exportSubTab === 'scorecard' && (
+        <button
+          type="button"
+          onClick={() => setExportSubTab('history')}
+          {...btnProps('primary', 'lg', 'w-full shadow-md')}
+        >
+          <span>Next: History</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      )}
+
       {/* SUB-TAB: HISTORY */}
       {exportSubTab === 'history' && (
         <div className="space-y-3.5">
@@ -999,7 +1010,7 @@ export function ExportTab({
       {/* SUB-TAB: MESSAGES */}
       {exportSubTab === 'messages' && (
         <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
-          <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <h2 className="text-base font-extrabold">Match Messages</h2>
               <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
@@ -1008,34 +1019,18 @@ export function ExportTab({
                   : 'Clean court matchups to text the opposing coach'}
               </p>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {exportMessageMode === 'lineup' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSettingsTemplateTab('lineup');
-                    openSettingsModal('templates');
-                  }}
-                  {...btnProps('secondary', 'sm')}
-                >
-                  Edit
-                </button>
-              )}
+            {exportMessageMode === 'lineup' && (
               <button
                 type="button"
-                onClick={() =>
-                  copyPlainText(
-                    exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage,
-                    exportMessageMode === 'lineup' ? 'Lineup text' : 'Coach text'
-                  )
-                }
-                aria-label="Copy message"
-                {...btnProps('primary', 'sm', 'shrink-0')}
+                onClick={() => {
+                  setSettingsTemplateTab('lineup');
+                  openSettingsModal('templates');
+                }}
+                {...btnProps('secondary', 'sm', 'shrink-0')}
               >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy</span>
+                Edit Template
               </button>
-            </div>
+            )}
           </div>
 
           <div
@@ -1066,7 +1061,35 @@ export function ExportTab({
           <pre className={`p-3.5 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
             {exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage}
           </pre>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() =>
+                copyPlainText(
+                  exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage,
+                  exportMessageMode === 'lineup' ? 'Lineup text' : 'Coach text'
+                )
+              }
+              aria-label="Copy message"
+              {...btnProps('secondary', 'sm', 'shrink-0')}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>Copy Message</span>
+            </button>
+          </div>
         </section>
+      )}
+
+      {exportSubTab === 'messages' && (
+        <button
+          type="button"
+          onClick={() => setExportSubTab((m.homeAway || 'Home') === 'Away' ? 'history' : 'scorecard')}
+          {...btnProps('primary', 'lg', 'w-full shadow-md')}
+        >
+          <span>{(m.homeAway || 'Home') === 'Away' ? 'Next: History' : 'Next: Scorecard'}</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
       )}
 
       {editingMatch && (

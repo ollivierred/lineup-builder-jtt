@@ -19,7 +19,7 @@ import {
   formatTimeInput,
   sanitizeSmsNumber
 } from '../utils/teamHelpers';
-import { ArrowRight, Copy, MessageSquare, Phone } from './Icons';
+import { ArrowRight, Check, Copy, MessageSquare, Phone } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
 
 interface TimeInputProps {
@@ -177,6 +177,21 @@ export function CheckInTab({
   const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
   const doublesTimeRef = useRef<HTMLInputElement | null>(null);
   const singlesTimeRef = useRef<HTMLInputElement | null>(null);
+  const [textedKeys, setTextedKeys] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setTextedKeys(new Set());
+  }, [activeTeam.id]);
+
+  const markPlayerTexted = (playerId: string) => {
+    const key = `${checkInTextMode}:${playerId}`;
+    setTextedKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
 
   const subTabs: Array<[CheckInSubTab, string]> = [
     ['details', 'Details'],
@@ -343,6 +358,17 @@ export function CheckInTab({
         </section>
       )}
 
+      {checkInSubTab === 'details' && (
+        <button
+          type="button"
+          onClick={() => setCheckInSubTab('messages')}
+          {...btnProps('primary', 'lg', 'w-full shadow-md')}
+        >
+          <span>Next: Messages</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      )}
+
       {/* SUB-TAB 2: MESSAGES */}
       {checkInSubTab === 'messages' && (() => {
         const targetPlayers =
@@ -350,56 +376,32 @@ export function CheckInTab({
             ? activeTeam.players.filter((p) => p.status === 'pending')
             : activeTeam.players;
         const targetPlayersWithPhone = targetPlayers.filter((p) => Boolean(sanitizeSmsNumber(p.parentPhone || '')));
-        const targetPhones = targetPlayersWithPhone.map((p) => p.parentPhone || '');
         const missingPhoneCount = Math.max(0, targetPlayers.length - targetPlayersWithPhone.length);
-        const groupSmsHref = buildSmsHref(targetPhones, activeCheckInMessage);
-        const groupLabel =
-          targetPhones.length > 0
-            ? checkInTextMode === 'followup'
-              ? `Text Pending (${targetPhones.length})`
-              : `Text All (${targetPhones.length})`
-            : 'Open SMS';
 
         return (
           <div className="space-y-3.5">
             <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
-              <div className="min-w-0">
-                <h2 className="text-base font-extrabold">Check-In Messages</h2>
-                <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-                  {checkInTextMode === 'initial'
-                    ? 'Initial availability SMS for players & parents'
-                    : `Follow-up reminder for ${pendingCount} pending player${pendingCount === 1 ? '' : 's'}`}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <a
-                  href={groupSmsHref}
-                  aria-label={groupLabel}
-                  {...btnProps('primary', 'sm')}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>{groupLabel}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
-                  aria-label="Copy message"
-                  {...btnProps('secondary', 'sm')}
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy</span>
-                </button>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold">Check-In Messages</h2>
+                  <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
+                    {checkInTextMode === 'initial'
+                      ? 'Availability check-in text for parents'
+                      : `Follow-up reminder for ${pendingCount} pending player${pendingCount === 1 ? '' : 's'}`}
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     setSettingsTemplateTab(checkInTextMode === 'followup' ? 'followup' : 'availability');
                     openSettingsModal('templates');
                   }}
-                  {...btnProps('secondary', 'sm')}
+                  {...btnProps('secondary', 'sm', 'shrink-0')}
                 >
-                  Edit
+                  Edit Template
                 </button>
               </div>
+
               <div
                 role="tablist"
                 aria-label="Check-in message type"
@@ -418,7 +420,7 @@ export function CheckInTab({
                         : 'font-semibold text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Initial SMS
+                  Availability
                 </button>
                 <button
                   type="button"
@@ -436,29 +438,42 @@ export function CheckInTab({
                   Follow-Up ({pendingCount})
                 </button>
               </div>
+
               <pre className={`p-3.5 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
                 {activeCheckInMessage}
               </pre>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
+                  aria-label="Copy message"
+                  {...btnProps('secondary', 'sm')}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Message</span>
+                </button>
+              </div>
             </section>
 
             <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h3 className="text-sm font-extrabold">
-                    {checkInTextMode === 'followup' ? 'Text Pending Parents' : 'Text Individual Parents'}
-                  </h3>
+                  <h3 className="text-sm font-extrabold">Text Parent</h3>
                   <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-                    Opens Messages pre-filled with each player&apos;s first name
+                    Opens an individual text pre-filled with each player&apos;s first name
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openSettingsModal('roster')}
-                  {...btnProps('secondary', 'sm', 'shrink-0')}
-                >
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>Phones</span>
-                </button>
+                {targetPlayersWithPhone.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openSettingsModal('roster')}
+                    {...btnProps('secondary', 'sm', 'shrink-0')}
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Edit Phones</span>
+                  </button>
+                )}
               </div>
 
               {targetPlayers.length === 0 ? (
@@ -470,7 +485,7 @@ export function CheckInTab({
               ) : targetPlayersWithPhone.length === 0 ? (
                 <div className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
                   <p className={`text-xs leading-snug ${subtleText}`}>
-                    Add parent phone numbers in Roster to text parents in 1 tap.
+                    Add parent phone numbers in Roster to send 1-on-1 texts in one tap.
                   </p>
                   <button
                     type="button"
@@ -490,6 +505,7 @@ export function CheckInTab({
                         p.name
                       );
                       const smsHref = buildSmsHref([p.parentPhone || ''], personalMsg);
+                      const wasSent = textedKeys.has(`${checkInTextMode}:${p.id}`);
                       return (
                         <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
                           <div className="min-w-0">
@@ -498,11 +514,30 @@ export function CheckInTab({
                           </div>
                           <a
                             href={smsHref}
+                            onClick={() => markPlayerTexted(p.id)}
                             aria-label={`Text ${p.name}'s parent`}
-                            {...btnProps('primary', 'sm', 'shrink-0')}
+                            {...btnProps('secondary', 'sm', 'shrink-0')}
+                            className={
+                              wasSent
+                                ? `inline-flex items-center justify-center gap-1.5 rounded-full font-extrabold text-xs px-3 py-1.5 border shrink-0 transition ${
+                                    isDarkMode
+                                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                                      : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                  }`
+                                : btnProps('secondary', 'sm', 'shrink-0').className
+                            }
                           >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                            <span>Text</span>
+                            {wasSent ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Sent</span>
+                              </>
+                            ) : (
+                              <>
+                                <MessageSquare className="w-3.5 h-3.5" />
+                                <span>Text</span>
+                              </>
+                            )}
                           </a>
                         </div>
                       );
@@ -518,13 +553,22 @@ export function CheckInTab({
                         onClick={() => openSettingsModal('roster')}
                         className="font-bold underline underline-offset-2"
                       >
-                        Add
+                        Add Phones
                       </button>
                     </div>
                   )}
                 </>
               )}
             </section>
+
+            <button
+              type="button"
+              onClick={() => setCheckInSubTab('players')}
+              {...btnProps('primary', 'lg', 'w-full shadow-md')}
+            >
+              <span>Next: Players</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         );
       })()}
@@ -674,7 +718,7 @@ export function CheckInTab({
           onClick={() => navigateStep(2)}
           {...btnProps('primary', 'lg', 'w-full shadow-md')}
         >
-          <span>Build Lineup ({inCount} Available)</span>
+          <span>Next: Lineup</span>
           <ArrowRight className="w-4 h-4" />
         </button>
       )}

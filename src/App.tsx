@@ -760,12 +760,23 @@ export default function App() {
     });
   };
 
+  const scrollPageToTop = () => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  };
+
+  useEffect(() => {
+    scrollPageToTop();
+  }, [currentStep, checkInSubTab, exportSubTab]);
+
   const navigateStep = (step: StepId) => {
     setCurrentStep(step);
     setIsTeamDropdownOpen(false);
     setIsSquadSheetOpen(false);
     setOpenCourtMenuId(null);
     setSwapSource(null);
+    scrollPageToTop();
   };
 
   const selectTeam = (teamId: string) => {

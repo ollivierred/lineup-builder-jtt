@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react';
 import type {
   AppTheme,
   CheckInSubTab,
@@ -13,7 +12,7 @@ import type {
   UiStyles
 } from '../types';
 import { getAvailabilityCounts, getPlayerName } from '../utils/teamHelpers';
-import { ArrowRight, ChevronDown, MoreHorizontal, RotateCcw } from './Icons';
+import { ArrowRight, ChevronDown, RotateCcw } from './Icons';
 
 interface HomeTabProps {
   teams: Team[];
@@ -160,32 +159,8 @@ export function HomeTab({
   theme,
   ui
 }: HomeTabProps) {
-  const [isTeamsMenuOpen, setIsTeamsMenuOpen] = useState(false);
-  const teamsMenuRef = useRef<HTMLDivElement | null>(null);
   const m = activeTeam.matchInfo;
   const { cardSurface, subtleText, btnProps } = ui;
-
-  useEffect(() => {
-    setIsTeamsMenuOpen(false);
-  }, [activeTeam.id]);
-
-  useEffect(() => {
-    if (!isTeamsMenuOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (teamsMenuRef.current && !teamsMenuRef.current.contains(e.target as Node)) {
-        setIsTeamsMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsTeamsMenuOpen(false);
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isTeamsMenuOpen]);
 
   const teamStatuses = teams.map((t) => getTeamDashboardStatus(t, sessionLoggedTeamIds));
   const activeStatus =
@@ -287,41 +262,19 @@ export function HomeTab({
             >
               {readySquadsCount}/{teams.length} Ready
             </span>
-            <div ref={teamsMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setIsTeamsMenuOpen((o) => !o)}
-                aria-label="Team dashboard actions"
-                aria-haspopup="menu"
-                aria-expanded={isTeamsMenuOpen}
-                className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
-                  isDarkMode
-                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
-                }`}
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
-              {isTeamsMenuOpen && (
-                <div
-                  role="menu"
-                  className={`absolute right-0 top-8 w-48 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsTeamsMenuOpen(false);
-                      openResetConfirmModal();
-                    }}
-                    className="w-full px-3.5 py-2.5 text-left text-sm font-bold text-rose-500 hover:bg-rose-500/10 flex items-center gap-2 transition"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                    <span>Reset for next week…</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={openResetConfirmModal}
+              aria-label="Reset for next week"
+              title="Reset for next week"
+              className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
+                isDarkMode
+                  ? 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/10'
+                  : 'text-slate-500 hover:text-rose-600 hover:bg-rose-500/10'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 

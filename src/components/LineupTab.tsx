@@ -322,7 +322,7 @@ export function LineupTab({
         onClick={() => navigateStep(3)}
         {...btnProps('primary', 'lg', 'w-full shadow-md')}
       >
-        <span>Messages &amp; Scorecard</span>
+        <span>Next: Export</span>
         <ArrowRight className="w-4 h-4" />
       </button>
     </div>
