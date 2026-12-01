@@ -9,6 +9,7 @@ import type {
   TemplateKey,
   UiStyles
 } from '../types';
+import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
 import { useDialogFocus } from '../utils/uiHelpers';
 import { ChevronDown, Download, RotateCcw, Upload, X } from './Icons';
@@ -33,9 +34,20 @@ interface SettingsModalProps {
   cloudUser: User | null;
   isAuthReady: boolean;
   isCloudBusy: boolean;
+  isWorkspaceOwner: boolean;
+  effectiveWorkspaceOwnerId: string | null;
+  activeSharedOwnerName: string;
+  outgoingInvites: CoachInviteRecord[];
+  incomingInvites: CoachInviteRecord[];
+  newCoachEmail: string;
+  setNewCoachEmail: (email: string) => void;
   onCloudSignIn: () => void;
   onCloudSignOut: () => void;
   onPushLocalToCloud: () => void;
+  onSwitchWorkspace: (ownerId: string) => void;
+  onInviteCoCoach: () => void;
+  onRemoveCoCoach: (invite: CoachInviteRecord) => void;
+  onLeaveSharedWorkspace: (invite: CoachInviteRecord) => void;
   localSnapshots: LocalSnapshot[];
   setLocalSnapshots: React.Dispatch<React.SetStateAction<LocalSnapshot[]>>;
   pendingDeletePlayerId: string | null;
@@ -82,9 +94,20 @@ export function SettingsModal({
   cloudUser,
   isAuthReady,
   isCloudBusy,
+  isWorkspaceOwner,
+  effectiveWorkspaceOwnerId,
+  activeSharedOwnerName,
+  outgoingInvites,
+  incomingInvites,
+  newCoachEmail,
+  setNewCoachEmail,
   onCloudSignIn,
   onCloudSignOut,
   onPushLocalToCloud,
+  onSwitchWorkspace,
+  onInviteCoCoach,
+  onRemoveCoCoach,
+  onLeaveSharedWorkspace,
   localSnapshots,
   setLocalSnapshots,
   pendingDeletePlayerId,
@@ -500,7 +523,8 @@ export function SettingsModal({
                             </span>
                           )}
 
-                          {appState.teams.length > 1 &&
+                          {isWorkspaceOwner &&
+                            appState.teams.length > 1 &&
                             (isPending ? (
                               <>
                                 <button
@@ -602,33 +626,152 @@ export function SettingsModal({
                   </p>
                 </div>
                 {cloudUser ? (
-                  <div className={`rounded-2xl border p-3.5 space-y-3 ${mutedSurface}`}>
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold truncate">
-                        {cloudUser.displayName || 'Google Account'}
+                  <div className="space-y-3">
+                    <div className={`rounded-2xl border p-3.5 space-y-3 ${mutedSurface}`}>
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold truncate">
+                          {cloudUser.displayName || 'Google Account'}
+                        </div>
+                        {cloudUser.email && (
+                          <div className={`text-xs truncate ${subtleText}`}>{cloudUser.email}</div>
+                        )}
                       </div>
-                      {cloudUser.email && (
-                        <div className={`text-xs truncate ${subtleText}`}>{cloudUser.email}</div>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isCloudBusy}
+                          onClick={onPushLocalToCloud}
+                          {...btnProps('secondary', 'sm', 'disabled:opacity-50')}
+                        >
+                          {isCloudBusy ? 'Syncing...' : 'Sync Now'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isCloudBusy}
+                          onClick={onCloudSignOut}
+                          {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
+                        >
+                          Sign Out
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isCloudBusy}
-                        onClick={onPushLocalToCloud}
-                        {...btnProps('secondary', 'sm', 'disabled:opacity-50')}
-                      >
-                        {isCloudBusy ? 'Syncing...' : 'Sync Now'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isCloudBusy}
-                        onClick={onCloudSignOut}
-                        {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
-                      >
-                        Sign Out
-                      </button>
-                    </div>
+
+                    {(incomingInvites.length > 0 || !isWorkspaceOwner) && (
+                      <div className="space-y-2">
+                        <h4 className="text-sm font-extrabold">Workspaces</h4>
+                        <div className="rounded-2xl border border-slate-200/30 divide-y divide-slate-200/30 overflow-hidden">
+                          <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold truncate">My Teams</div>
+                              <div className={`text-xs truncate ${subtleText}`}>Your own workspace</div>
+                            </div>
+                            {isWorkspaceOwner ? (
+                              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 text-xs font-bold shrink-0">
+                                Active
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isCloudBusy}
+                                onClick={() => onSwitchWorkspace(cloudUser.uid)}
+                                {...btnProps('secondary', 'sm', 'shrink-0 disabled:opacity-50')}
+                              >
+                                Switch
+                              </button>
+                            )}
+                          </div>
+
+                          {incomingInvites.map((inv) => {
+                            const isCurrent = effectiveWorkspaceOwnerId === inv.workspaceOwnerId;
+                            return (
+                              <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-sm font-bold truncate">{inv.ownerName}</div>
+                                  <div className={`text-xs truncate ${subtleText}`}>Shared co-coach teams</div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {isCurrent ? (
+                                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 text-xs font-bold">
+                                      Active
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={isCloudBusy}
+                                      onClick={() => onSwitchWorkspace(inv.workspaceOwnerId)}
+                                      {...btnProps('primary', 'sm', 'disabled:opacity-50')}
+                                    >
+                                      Open
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={isCloudBusy}
+                                    onClick={() => onLeaveSharedWorkspace(inv)}
+                                    {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
+                                  >
+                                    Leave
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {isWorkspaceOwner ? (
+                      <div className="space-y-2 pt-1">
+                        <div>
+                          <h4 className="text-sm font-extrabold">Share With Co-Coaches</h4>
+                          <p className={`text-xs leading-snug mt-0.5 ${subtleText}`}>
+                            Add a co-coach&apos;s Google email so they can view and edit your teams across devices.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="email"
+                            aria-label="Co-coach Google email"
+                            value={newCoachEmail}
+                            onChange={(e) => setNewCoachEmail(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') onInviteCoCoach();
+                            }}
+                            placeholder="co-coach@gmail.com"
+                            className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+                          />
+                          <button
+                            type="button"
+                            disabled={isCloudBusy || !newCoachEmail.trim()}
+                            onClick={onInviteCoCoach}
+                            {...btnProps('primary', 'md', 'shrink-0 disabled:opacity-50')}
+                          >
+                            Invite
+                          </button>
+                        </div>
+                        {outgoingInvites.length > 0 && (
+                          <div className="rounded-2xl border border-slate-200/30 divide-y divide-slate-200/30 overflow-hidden">
+                            {outgoingInvites.map((inv) => (
+                              <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                                <span className="text-sm font-semibold truncate">{inv.coachEmail}</span>
+                                <button
+                                  type="button"
+                                  disabled={isCloudBusy}
+                                  onClick={() => onRemoveCoCoach(inv)}
+                                  {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className={`rounded-2xl border p-3 text-xs leading-snug ${mutedSurface} ${subtleText}`}>
+                        Viewing shared teams from <strong className="font-bold">{activeSharedOwnerName || 'your co-coach'}</strong>. Any players, lineups, scores, or matches you add sync live across all devices.
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className={`rounded-2xl border p-3.5 space-y-2.5 ${mutedSurface}`}>

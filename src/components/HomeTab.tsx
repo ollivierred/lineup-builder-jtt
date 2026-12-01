@@ -193,7 +193,15 @@ export function HomeTab({
     getTeamDashboardStatus(activeTeam, sessionLoggedTeamIds);
 
   const readySquadsCount = teamStatuses.filter((s) => s.isReady || s.isLogged).length;
-  const lastMatch = activeTeam.history[0] || null;
+  const scoredMatches = seasonRecord.wins + seasonRecord.losses + seasonRecord.ties;
+  const seasonSummary =
+    scoredMatches > 0
+      ? seasonRecord.ties > 0
+        ? `${seasonRecord.wins}-${seasonRecord.losses}-${seasonRecord.ties}`
+        : `${seasonRecord.wins}-${seasonRecord.losses}`
+      : seasonRecord.total > 0
+        ? `${seasonRecord.total} logged`
+        : '0-0';
 
   const coverageSummary = activeStatus.isShortPlayers
     ? `Short ${activeStatus.minPlayersNeeded - inCount} player${activeStatus.minPlayersNeeded - inCount === 1 ? '' : 's'} (need ${activeStatus.minPlayersNeeded} IN)`
@@ -482,7 +490,7 @@ export function HomeTab({
           )}
         </section>
 
-        {/* ATTACHED SUBS & LAST MATCH STRIP */}
+        {/* ATTACHED SUBS & SEASON RECORD STRIP */}
         <div className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
           <div className="min-w-0 truncate">
             <span className={subtleText}>Subs: </span>
@@ -500,12 +508,8 @@ export function HomeTab({
             }}
             className="min-w-0 truncate text-right hover:opacity-80 shrink-0 max-w-[55%]"
           >
-            <span className={subtleText}>{lastMatch ? 'Last: ' : 'Season: '}</span>
-            <span className="font-extrabold">
-              {lastMatch
-                ? [lastMatch.result, lastMatch.scoreSummary || lastMatch.opponent].filter(Boolean).join(' ')
-                : `${seasonRecord.wins}-${seasonRecord.losses}`}
-            </span>
+            <span className={subtleText}>Season: </span>
+            <span className="font-extrabold">{seasonSummary}</span>
           </button>
         </div>
       </div>

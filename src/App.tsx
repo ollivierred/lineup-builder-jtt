@@ -11,6 +11,7 @@ import { LineupTab } from './components/LineupTab';
 import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal } from './components/Modals';
 import { SettingsModal } from './components/SettingsModal';
 import {
+  ACTIVE_WORKSPACE_KEY,
   DARK_MODE_KEY,
   DEFAULT_AVAILABILITY_TEMPLATE,
   DEFAULT_FOLLOWUP_TEMPLATE,
@@ -65,9 +66,17 @@ import {
 import {
   bootstrapCloudWorkspace,
   computeStateSignature,
+  computeTeamSignature,
+  computeWorkspaceMetaSignature,
+  inviteCoCoach,
+  leaveSharedWorkspaceInvite,
+  normalizeEmail,
   pushStateToCloud,
-  subscribeToCloudWorkspace
+  removeCoCoach,
+  subscribeToCloudWorkspace,
+  subscribeToCoachInvites
 } from './utils/cloudSync';
+import type { CoachInviteRecord } from './utils/cloudSync';
 import { getUiStyles } from './utils/uiHelpers';
 
 interface HeaderSwipeState {
@@ -107,6 +116,12 @@ export default function App() {
   const [isAuthReady, setIsAuthReady] = useState(false);
   const [isCloudBusy, setIsCloudBusy] = useState(false);
   const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
+  const [activeWorkspaceOwnerId, setActiveWorkspaceOwnerId] = useState<string | null>(
+    () => readStorage<string>(ACTIVE_WORKSPACE_KEY, '') || null
+  );
+  const [outgoingInvites, setOutgoingInvites] = useState<CoachInviteRecord[]>([]);
+  const [incomingInvites, setIncomingInvites] = useState<CoachInviteRecord[]>([]);
+  const [newCoachEmail, setNewCoachEmail] = useState('');
   const [localSnapshots, setLocalSnapshots] = useState<LocalSnapshot[]>(() => readStorage(SNAPSHOTS_KEY, [], true));
   const [pendingDeletePlayerId, setPendingDeletePlayerId] = useState<string | null>(null);
   const [pendingDeleteTeamId, setPendingDeleteTeamId] = useState<string | null>(null);
@@ -137,9 +152,15 @@ export default function App() {
   const cloudReadyRef = useRef(false);
   const workspaceExistsRef = useRef(false);
   const cloudTeamIdsRef = useRef<Set<string>>(new Set());
-  const lastCloudSigRef = useRef<string>('');
+  const editorEmailsRef = useRef<string[]>([]);
+  const lastWorkspaceSigRef = useRef<string>('');
+  const lastTeamSigsRef = useRef<Map<string, string>>(new Map());
   const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isPushingToCloudRef = useRef(false);
+  const pendingPushAfterFlightRef = useRef(false);
   const forceImmediatePushRef = useRef(false);
+  const autoSwitchedSharedRef = useRef(false);
+  const invitesLoadedRef = useRef(false);
 
   const theme = THEME;
   const ui = getUiStyles(isDarkMode, theme);
@@ -265,6 +286,17 @@ export default function App() {
     showToast('Cloud sync paused — changes saved locally');
   };
 
+  const effectiveWorkspaceOwnerId = cloudUser ? activeWorkspaceOwnerId || cloudUser.uid : null;
+  const isWorkspaceOwner = Boolean(!cloudUser || !effectiveWorkspaceOwnerId || effectiveWorkspaceOwnerId === cloudUser.uid);
+  const activeSharedInvite =
+    !isWorkspaceOwner && effectiveWorkspaceOwnerId
+      ? incomingInvites.find((inv) => inv.workspaceOwnerId === effectiveWorkspaceOwnerId) || null
+      : null;
+
+  useEffect(() => {
+    writeStorage(ACTIVE_WORKSPACE_KEY, activeWorkspaceOwnerId || '');
+  }, [activeWorkspaceOwnerId]);
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setCloudUser(user);
@@ -274,12 +306,63 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!isAuthReady || !cloudUser || !cloudUser.emailVerified) {
+      setOutgoingInvites([]);
+      setIncomingInvites([]);
+      invitesLoadedRef.current = false;
+      autoSwitchedSharedRef.current = false;
+      return;
+    }
+
+    const emailLower = normalizeEmail(cloudUser.email);
+    if (!emailLower) return;
+
+    const unsubInvites = subscribeToCoachInvites(cloudUser.uid, emailLower, {
+      onOutgoing: (invites) => {
+        setOutgoingInvites(invites);
+      },
+      onIncoming: (invites) => {
+        setIncomingInvites(invites);
+        invitesLoadedRef.current = true;
+
+        if (
+          activeWorkspaceOwnerId &&
+          activeWorkspaceOwnerId !== cloudUser.uid &&
+          !invites.some((inv) => inv.workspaceOwnerId === activeWorkspaceOwnerId)
+        ) {
+          setActiveWorkspaceOwnerId(cloudUser.uid);
+          showToast('Shared access ended — switched to your teams');
+          return;
+        }
+
+        if (!autoSwitchedSharedRef.current && !activeWorkspaceOwnerId && invites.length > 0) {
+          const cur = appStateRef.current;
+          const isBlankLocal =
+            cur.teams.length <= 1 && cur.teams[0].players.length === 0 && cur.teams[0].history.length === 0;
+          if (isBlankLocal) {
+            autoSwitchedSharedRef.current = true;
+            setActiveWorkspaceOwnerId(invites[0].workspaceOwnerId);
+            showToast(`Opened shared teams from ${invites[0].ownerName}`);
+          }
+        }
+      },
+      onError: (err) => {
+        reportCloudError(err);
+      }
+    });
+
+    return () => unsubInvites();
+  }, [isAuthReady, cloudUser?.uid, cloudUser?.email, cloudUser?.emailVerified, activeWorkspaceOwnerId]);
+
+  useEffect(() => {
     if (!isAuthReady) return;
     if (!cloudUser) {
       cloudReadyRef.current = false;
       workspaceExistsRef.current = false;
       cloudTeamIdsRef.current = new Set();
-      lastCloudSigRef.current = '';
+      editorEmailsRef.current = [];
+      lastWorkspaceSigRef.current = '';
+      lastTeamSigsRef.current = new Map();
       if (cloudSyncTimerRef.current) {
         clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = null;
@@ -291,53 +374,92 @@ export default function App() {
       return;
     }
 
+    const actorUid = cloudUser.uid;
+    const actorEmailLower = normalizeEmail(cloudUser.email);
+    const targetOwnerId = activeWorkspaceOwnerId || actorUid;
+    const targetIsOwner = targetOwnerId === actorUid;
+
     let cancelled = false;
     let unsubCloud: (() => void) | null = null;
-    const uidForSync = cloudUser.uid;
 
     cloudReadyRef.current = false;
+    workspaceExistsRef.current = false;
+    cloudTeamIdsRef.current = new Set();
+    editorEmailsRef.current = [];
+    lastWorkspaceSigRef.current = '';
+    lastTeamSigsRef.current = new Map();
     setIsCloudBusy(true);
 
     (async () => {
       try {
-        const result = await bootstrapCloudWorkspace(uidForSync, appStateRef.current);
+        const result = await bootstrapCloudWorkspace(targetOwnerId, actorUid, actorEmailLower, appStateRef.current);
         if (cancelled) return;
+
+        if (result.mode === 'missing_shared') {
+          setActiveWorkspaceOwnerId(actorUid);
+          showToast('Shared workspace unavailable — switched to your teams');
+          return;
+        }
 
         workspaceExistsRef.current = result.workspaceExists;
         cloudTeamIdsRef.current = result.cloudTeamIds;
+        editorEmailsRef.current = result.editorEmails;
 
         let hasHydratedFromCloud = result.mode === 'uploaded';
         if (result.mode === 'uploaded') {
-          const uploadedSig = computeStateSignature(result.sanitizedState);
-          lastCloudSigRef.current = uploadedSig;
-          if (uploadedSig !== computeStateSignature(appStateRef.current)) {
+          lastWorkspaceSigRef.current = result.workspaceSig;
+          lastTeamSigsRef.current = result.teamSigs;
+          if (computeStateSignature(result.sanitizedState) !== computeStateSignature(appStateRef.current)) {
             setAppState(result.sanitizedState);
           }
           cloudReadyRef.current = true;
           showToast('Cloud sync enabled — local data uploaded');
         }
 
-        unsubCloud = subscribeToCloudWorkspace(uidForSync, {
-          onState: (nextState, nextIds, fromLocalPendingWrite) => {
+        unsubCloud = subscribeToCloudWorkspace(targetOwnerId, actorUid, actorEmailLower, {
+          onState: ({ nextState, cloudTeamIds, editorEmails, workspaceSig, teamSigs, fromLocalPendingWrite }) => {
             if (cancelled) return;
             workspaceExistsRef.current = true;
-            cloudTeamIdsRef.current = nextIds;
+            cloudTeamIdsRef.current = cloudTeamIds;
+            editorEmailsRef.current = editorEmails;
             if (fromLocalPendingWrite) return;
 
-            const incomingSig = computeStateSignature(nextState);
-            const localSig = computeStateSignature(appStateRef.current);
-            const alreadyMatchedLast = incomingSig === lastCloudSigRef.current;
-            lastCloudSigRef.current = incomingSig;
+            if (hasHydratedFromCloud && (cloudSyncTimerRef.current !== null || isPushingToCloudRef.current)) {
+              return;
+            }
 
-            if (!alreadyMatchedLast && incomingSig !== localSig) {
+            const currentLocal = appStateRef.current;
+            const preservedActiveId =
+              hasHydratedFromCloud && nextState.teams.some((t) => t.id === currentLocal.activeTeamId)
+                ? currentLocal.activeTeamId
+                : nextState.activeTeamId;
+            const mergedIncoming: AppState = {
+              ...nextState,
+              activeTeamId: preservedActiveId
+            };
+
+            const nextFullSig = computeStateSignature(mergedIncoming);
+            const localFullSig = computeStateSignature(currentLocal);
+
+            lastWorkspaceSigRef.current = targetIsOwner
+              ? computeWorkspaceMetaSignature(mergedIncoming, true)
+              : workspaceSig;
+            lastTeamSigsRef.current = teamSigs;
+
+            if (nextFullSig !== localFullSig) {
               clearAllScoreDrafts();
-              setAppState(nextState);
+              setAppState(mergedIncoming);
               if (!hasHydratedFromCloud) {
-                showToast('Synced data from cloud');
+                showToast(targetIsOwner ? 'Synced data from cloud' : 'Loaded shared teams');
               }
             }
             hasHydratedFromCloud = true;
             cloudReadyRef.current = true;
+          },
+          onAccessRevoked: () => {
+            if (cancelled) return;
+            setActiveWorkspaceOwnerId(actorUid);
+            showToast('Shared access ended — switched to your teams');
           },
           onError: (err) => {
             if (!cancelled) reportCloudError(err);
@@ -359,40 +481,82 @@ export default function App() {
       }
       if (unsubCloud) unsubCloud();
     };
-  }, [isAuthReady, cloudUser?.uid, cloudUser?.emailVerified]);
+  }, [isAuthReady, cloudUser?.uid, cloudUser?.email, cloudUser?.emailVerified, activeWorkspaceOwnerId]);
 
   useEffect(() => {
-    if (!cloudUser || !cloudUser.emailVerified || !cloudReadyRef.current) return;
-    const currentSig = computeStateSignature(appState);
-    if (currentSig === lastCloudSigRef.current) return;
+    if (!cloudUser || !cloudUser.emailVerified || !effectiveWorkspaceOwnerId || !cloudReadyRef.current) return;
+
+    const nextWorkspaceSig = computeWorkspaceMetaSignature(appState, isWorkspaceOwner);
+    let hasChanges = nextWorkspaceSig !== lastWorkspaceSigRef.current;
+
+    if (!hasChanges) {
+      for (let idx = 0; idx < appState.teams.length; idx++) {
+        const t = appState.teams[idx];
+        if (lastTeamSigsRef.current.get(t.id) !== computeTeamSignature(t, idx)) {
+          hasChanges = true;
+          break;
+        }
+      }
+    }
+
+    if (!hasChanges && isWorkspaceOwner) {
+      const localIds = new Set(appState.teams.map((t) => t.id));
+      for (const cloudId of cloudTeamIdsRef.current) {
+        if (!localIds.has(cloudId)) {
+          hasChanges = true;
+          break;
+        }
+      }
+    }
+
+    if (!hasChanges) return;
 
     if (cloudSyncTimerRef.current) {
       clearTimeout(cloudSyncTimerRef.current);
     }
 
-    const delay = forceImmediatePushRef.current ? 0 : 450;
+    const delay = forceImmediatePushRef.current ? 0 : 700;
     forceImmediatePushRef.current = false;
-    const uidForSync = cloudUser.uid;
+    const actorUid = cloudUser.uid;
+    const targetOwnerId = effectiveWorkspaceOwnerId;
+    const targetIsOwner = isWorkspaceOwner;
+
+    const runPush = async () => {
+      if (isPushingToCloudRef.current) {
+        pendingPushAfterFlightRef.current = true;
+        return;
+      }
+      isPushingToCloudRef.current = true;
+      try {
+        do {
+          pendingPushAfterFlightRef.current = false;
+          const pushed = await pushStateToCloud(appStateRef.current, {
+            workspaceOwnerId: targetOwnerId,
+            actorUid,
+            isOwner: targetIsOwner,
+            editorEmails: editorEmailsRef.current,
+            knownWorkspaceExists: workspaceExistsRef.current,
+            knownCloudTeamIds: cloudTeamIdsRef.current,
+            lastSyncedWorkspaceSig: lastWorkspaceSigRef.current,
+            lastSyncedTeamSigs: lastTeamSigsRef.current
+          });
+          workspaceExistsRef.current = pushed.workspaceExists;
+          cloudTeamIdsRef.current = pushed.cloudTeamIds;
+          lastWorkspaceSigRef.current = pushed.workspaceSig;
+          lastTeamSigsRef.current = pushed.teamSigs;
+        } while (pendingPushAfterFlightRef.current);
+      } catch (err) {
+        reportCloudError(err);
+      } finally {
+        isPushingToCloudRef.current = false;
+      }
+    };
 
     cloudSyncTimerRef.current = setTimeout(() => {
       cloudSyncTimerRef.current = null;
-      void (async () => {
-        try {
-          const pushed = await pushStateToCloud(
-            uidForSync,
-            appStateRef.current,
-            workspaceExistsRef.current,
-            cloudTeamIdsRef.current
-          );
-          workspaceExistsRef.current = pushed.workspaceExists;
-          cloudTeamIdsRef.current = pushed.cloudTeamIds;
-          lastCloudSigRef.current = computeStateSignature(pushed.sanitizedState);
-        } catch (err) {
-          reportCloudError(err);
-        }
-      })();
+      void runPush();
     }, delay);
-  }, [appState, cloudUser]);
+  }, [appState, cloudUser, effectiveWorkspaceOwnerId, isWorkspaceOwner]);
 
   const handleCloudSignIn = async () => {
     if (!isAuthReady || isCloudBusy) return;
@@ -424,6 +588,7 @@ export default function App() {
     setIsCloudBusy(true);
     try {
       await signOutUser();
+      setActiveWorkspaceOwnerId(null);
       showToast('Signed out — local copy kept on this device');
     } catch {
       showToast('Could not sign out');
@@ -434,20 +599,126 @@ export default function App() {
 
   const handlePushLocalToCloud = async () => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    if (!cloudUser || !cloudUser.emailVerified) return showToast('Sign in with Google first');
+    if (!cloudUser || !cloudUser.emailVerified || !effectiveWorkspaceOwnerId) return showToast('Sign in with Google first');
     if (isCloudBusy) return;
     setIsCloudBusy(true);
     try {
-      const pushed = await pushStateToCloud(
-        cloudUser.uid,
-        appStateRef.current,
-        workspaceExistsRef.current,
-        cloudTeamIdsRef.current
-      );
+      const pushed = await pushStateToCloud(appStateRef.current, {
+        workspaceOwnerId: effectiveWorkspaceOwnerId,
+        actorUid: cloudUser.uid,
+        isOwner: isWorkspaceOwner,
+        editorEmails: editorEmailsRef.current,
+        knownWorkspaceExists: workspaceExistsRef.current,
+        knownCloudTeamIds: cloudTeamIdsRef.current,
+        lastSyncedWorkspaceSig: lastWorkspaceSigRef.current,
+        lastSyncedTeamSigs: lastTeamSigsRef.current,
+        forceAll: true
+      });
       workspaceExistsRef.current = pushed.workspaceExists;
       cloudTeamIdsRef.current = pushed.cloudTeamIds;
-      lastCloudSigRef.current = computeStateSignature(pushed.sanitizedState);
-      showToast('Local data synced to cloud');
+      lastWorkspaceSigRef.current = pushed.workspaceSig;
+      lastTeamSigsRef.current = pushed.teamSigs;
+      showToast('Synced to cloud');
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleSwitchWorkspace = (ownerId: string) => {
+    if (!cloudUser || isCloudBusy) return;
+    if (ownerId === effectiveWorkspaceOwnerId) return;
+    setActiveWorkspaceOwnerId(ownerId);
+    setSessionLoggedTeamIds(new Set());
+    setSwapSource(null);
+    setActiveSlotPicker(null);
+    setActiveScorecardCourtId(null);
+    setOpenCourtMenuId(null);
+  };
+
+  const handleInviteCoCoach = async () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
+    if (isCloudBusy) return;
+
+    const ownerEmailLower = normalizeEmail(cloudUser.email);
+    setIsCloudBusy(true);
+    try {
+      if (!workspaceExistsRef.current) {
+        const pushed = await pushStateToCloud(appStateRef.current, {
+          workspaceOwnerId: cloudUser.uid,
+          actorUid: cloudUser.uid,
+          isOwner: true,
+          editorEmails: editorEmailsRef.current,
+          knownWorkspaceExists: false,
+          knownCloudTeamIds: cloudTeamIdsRef.current,
+          lastSyncedWorkspaceSig: lastWorkspaceSigRef.current,
+          lastSyncedTeamSigs: lastTeamSigsRef.current,
+          forceAll: true
+        });
+        workspaceExistsRef.current = pushed.workspaceExists;
+        cloudTeamIdsRef.current = pushed.cloudTeamIds;
+        lastWorkspaceSigRef.current = pushed.workspaceSig;
+        lastTeamSigsRef.current = pushed.teamSigs;
+      }
+
+      const nextEditors = await inviteCoCoach({
+        ownerUid: cloudUser.uid,
+        ownerName: cloudUser.displayName || ownerEmailLower,
+        ownerEmailLower,
+        rawCoachEmail: newCoachEmail,
+        currentEditorEmails: editorEmailsRef.current
+      });
+      editorEmailsRef.current = nextEditors;
+      setNewCoachEmail('');
+      showToast('Co-coach added — they can now sign in to edit');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not add co-coach';
+      if (
+        msg.includes('Quota exceeded') ||
+        msg.includes('Missing or insufficient permissions') ||
+        msg.includes('permission-denied')
+      ) {
+        reportCloudError(err);
+      } else {
+        showToast(msg);
+      }
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleRemoveCoCoach = async (invite: CoachInviteRecord) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
+    if (isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const nextEditors = await removeCoCoach({
+        ownerUid: cloudUser.uid,
+        inviteId: invite.id,
+        coachEmailLower: invite.coachEmail,
+        currentEditorEmails: editorEmailsRef.current
+      });
+      editorEmailsRef.current = nextEditors;
+      showToast(`Removed ${invite.coachEmail}`);
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleLeaveSharedWorkspace = async (invite: CoachInviteRecord) => {
+    if (!cloudUser || isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      await leaveSharedWorkspaceInvite(invite.id);
+      if (effectiveWorkspaceOwnerId === invite.workspaceOwnerId) {
+        setActiveWorkspaceOwnerId(cloudUser.uid);
+      }
+      showToast(`Left ${invite.ownerName}'s shared teams`);
     } catch (err) {
       reportCloudError(err);
     } finally {
@@ -514,6 +785,7 @@ export default function App() {
 
   const deleteTeam = (teamId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (cloudUser && !isWorkspaceOwner) return showToast('Only the workspace owner can remove teams');
     if (appState.teams.length <= 1) return;
     setAppState((prev) => {
       const remaining = prev.teams.filter((tm) => tm.id !== teamId);
@@ -1062,7 +1334,24 @@ export default function App() {
           setSettingsFileError('Invalid .json backup file. Missing teams data.');
           return;
         }
-        const next = normalizeState(parsed);
+        const uploaded = normalizeState(parsed);
+        let next = uploaded;
+        if (cloudUser && !isWorkspaceOwner) {
+          const uploadedById = new Map(uploaded.teams.map((t) => [t.id, t]));
+          const mergedTeams = appStateRef.current.teams.map((t) => uploadedById.get(t.id) || t);
+          uploaded.teams.forEach((t) => {
+            if (!mergedTeams.some((existing) => existing.id === t.id)) {
+              mergedTeams.push(t);
+            }
+          });
+          next = {
+            ...uploaded,
+            teams: mergedTeams,
+            activeTeamId: mergedTeams.some((t) => t.id === uploaded.activeTeamId)
+              ? uploaded.activeTeamId
+              : mergedTeams[0].id
+          };
+        }
         clearAllScoreDrafts();
         forceImmediatePushRef.current = true;
         setAppState(next);
@@ -1481,9 +1770,20 @@ export default function App() {
           cloudUser={cloudUser}
           isAuthReady={isAuthReady}
           isCloudBusy={isCloudBusy}
+          isWorkspaceOwner={isWorkspaceOwner}
+          effectiveWorkspaceOwnerId={effectiveWorkspaceOwnerId}
+          activeSharedOwnerName={activeSharedInvite?.ownerName || ''}
+          outgoingInvites={outgoingInvites}
+          incomingInvites={incomingInvites}
+          newCoachEmail={newCoachEmail}
+          setNewCoachEmail={setNewCoachEmail}
           onCloudSignIn={handleCloudSignIn}
           onCloudSignOut={handleCloudSignOut}
           onPushLocalToCloud={handlePushLocalToCloud}
+          onSwitchWorkspace={handleSwitchWorkspace}
+          onInviteCoCoach={handleInviteCoCoach}
+          onRemoveCoCoach={handleRemoveCoCoach}
+          onLeaveSharedWorkspace={handleLeaveSharedWorkspace}
           localSnapshots={localSnapshots}
           setLocalSnapshots={setLocalSnapshots}
           pendingDeletePlayerId={pendingDeletePlayerId}

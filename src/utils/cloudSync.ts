@@ -9,7 +9,8 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
-  where
+  where,
+  writeBatch
 } from 'firebase/firestore';
 import {
   DEFAULT_AVAILABILITY_TEMPLATE,
@@ -27,10 +28,36 @@ const MAX_TEMPLATE_LEN = 5000;
 const MAX_PLAYERS = 100;
 const MAX_COURTS = 30;
 const MAX_HISTORY = 200;
+const MAX_EDITOR_EMAILS = 10;
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const clampStr = (val: unknown, maxLen: number): string => {
   if (typeof val !== 'string') return '';
   return val.slice(0, maxLen);
+};
+
+export const normalizeEmail = (email: unknown): string => {
+  if (typeof email !== 'string') return '';
+  return email.trim().toLowerCase().slice(0, 254);
+};
+
+export const isValidCoachEmail = (email: string): boolean =>
+  email.length >= 3 && email.length <= 254 && EMAIL_REGEX.test(email);
+
+export const sanitizeEditorEmails = (emails: unknown): string[] => {
+  if (!Array.isArray(emails)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of emails) {
+    const clean = normalizeEmail(item);
+    if (isValidCoachEmail(clean) && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+      if (out.length >= MAX_EDITOR_EMAILS) break;
+    }
+  }
+  return out;
 };
 
 export interface CloudWorkspaceDoc {
@@ -38,20 +65,54 @@ export interface CloudWorkspaceDoc {
   activeTeamId: string;
   syncCode: string;
   templates: Templates;
+  editorEmails: string[];
 }
 
 export interface CloudTeamDoc extends Team {
   ownerId: string;
   order: number;
+  editorEmails: string[];
 }
+
+export interface CoachInviteRecord {
+  id: string;
+  workspaceOwnerId: string;
+  ownerName: string;
+  coachEmail: string;
+}
+
+export const computeWorkspaceMetaSignature = (state: AppState, isOwner: boolean): string =>
+  JSON.stringify(
+    isOwner
+      ? {
+          activeTeamId: state.activeTeamId,
+          syncCode: state.syncCode,
+          templates: state.templates
+        }
+      : {
+          templates: state.templates
+        }
+  );
+
+export const computeTeamSignature = (team: Team, order: number): string =>
+  JSON.stringify({
+    id: team.id,
+    name: team.name,
+    order,
+    matchInfo: team.matchInfo,
+    players: team.players,
+    courts: team.courts,
+    history: team.history
+  });
 
 export const computeStateSignature = (state: AppState): string =>
   JSON.stringify({
     activeTeamId: state.activeTeamId,
     syncCode: state.syncCode,
     templates: state.templates,
-    teams: state.teams.map((t) => ({
+    teams: state.teams.map((t, idx) => ({
       id: t.id,
+      order: idx,
       name: t.name,
       matchInfo: t.matchInfo,
       players: t.players,
@@ -59,6 +120,14 @@ export const computeStateSignature = (state: AppState): string =>
       history: t.history
     }))
   });
+
+export const computeAllTeamSignatures = (teams: Team[]): Map<string, string> => {
+  const map = new Map<string, string>();
+  teams.forEach((t, idx) => {
+    map.set(t.id, computeTeamSignature(t, idx));
+  });
+  return map;
+};
 
 const sanitizePlayer = (p: Player): Player => ({
   id: sanitizeFirestoreId(p.id, 'p'),
@@ -139,23 +208,34 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
   };
 };
 
+export interface PushCloudOptions {
+  workspaceOwnerId: string;
+  actorUid: string;
+  isOwner: boolean;
+  editorEmails: string[];
+  knownWorkspaceExists: boolean;
+  knownCloudTeamIds: Set<string>;
+  lastSyncedWorkspaceSig: string;
+  lastSyncedTeamSigs: Map<string, string>;
+  forceAll?: boolean;
+}
+
 export interface PushCloudResult {
   workspaceExists: boolean;
   cloudTeamIds: Set<string>;
   sanitizedState: AppState;
+  workspaceSig: string;
+  teamSigs: Map<string, string>;
 }
 
-export async function pushStateToCloud(
-  userId: string,
-  state: AppState,
-  knownWorkspaceExists: boolean,
-  knownCloudTeamIds: Set<string>
-): Promise<PushCloudResult> {
+export async function pushStateToCloud(state: AppState, options: PushCloudOptions): Promise<PushCloudResult> {
+  const { workspaceOwnerId, actorUid, isOwner, knownCloudTeamIds, forceAll } = options;
   const clean = sanitizeStateForCloud(state);
-  const workspacePath = `users/${userId}`;
-  const workspaceRef = doc(db, 'users', userId);
+  const cleanEditors = sanitizeEditorEmails(options.editorEmails);
+  const workspacePath = `users/${workspaceOwnerId}`;
+  const workspaceRef = doc(db, 'users', workspaceOwnerId);
 
-  let workspaceExists = knownWorkspaceExists;
+  let workspaceExists = options.knownWorkspaceExists;
   if (!workspaceExists) {
     try {
       const existingSnap = await getDoc(workspaceRef);
@@ -165,24 +245,20 @@ export async function pushStateToCloud(
     }
   }
 
-  if (workspaceExists) {
-    try {
-      await updateDoc(workspaceRef, {
-        activeTeamId: clean.activeTeamId,
-        syncCode: clean.syncCode,
-        templates: clean.templates,
-        updatedAt: serverTimestamp()
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, workspacePath);
+  const nextWorkspaceSig = computeWorkspaceMetaSignature(clean, isOwner);
+
+  if (!workspaceExists) {
+    if (!isOwner) {
+      throw new Error('Shared workspace no longer exists.');
     }
-  } else {
     try {
       await setDoc(workspaceRef, {
-        ownerId: userId,
+        ownerId: workspaceOwnerId,
         activeTeamId: clean.activeTeamId,
         syncCode: clean.syncCode,
         templates: clean.templates,
+        editorEmails: cleanEditors,
+        updatedByUid: actorUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
@@ -190,96 +266,194 @@ export async function pushStateToCloud(
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, workspacePath);
     }
+  } else if (forceAll || nextWorkspaceSig !== options.lastSyncedWorkspaceSig) {
+    try {
+      if (isOwner) {
+        await updateDoc(workspaceRef, {
+          activeTeamId: clean.activeTeamId,
+          syncCode: clean.syncCode,
+          templates: clean.templates,
+          editorEmails: cleanEditors,
+          updatedByUid: actorUid,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await updateDoc(workspaceRef, {
+          templates: clean.templates,
+          updatedByUid: actorUid,
+          updatedAt: serverTimestamp()
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, workspacePath);
+    }
   }
 
   const nextCloudIds = new Set<string>();
+  const nextTeamSigs = new Map<string, string>(options.lastSyncedTeamSigs);
 
   for (let idx = 0; idx < clean.teams.length; idx++) {
     const team = clean.teams[idx];
-    const teamPath = `users/${userId}/teams/${team.id}`;
-    const teamRef = doc(db, 'users', userId, 'teams', team.id);
+    const teamPath = `users/${workspaceOwnerId}/teams/${team.id}`;
+    const teamRef = doc(db, 'users', workspaceOwnerId, 'teams', team.id);
+    const teamSig = computeTeamSignature(team, idx);
     nextCloudIds.add(team.id);
 
     if (knownCloudTeamIds.has(team.id)) {
-      try {
-        await updateDoc(teamRef, {
-          name: team.name,
-          order: idx,
-          matchInfo: team.matchInfo,
-          players: team.players,
-          courts: team.courts,
-          history: team.history,
-          updatedAt: serverTimestamp()
-        });
-      } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, teamPath);
+      if (forceAll || options.lastSyncedTeamSigs.get(team.id) !== teamSig) {
+        try {
+          if (isOwner) {
+            await updateDoc(teamRef, {
+              name: team.name,
+              order: idx,
+              matchInfo: team.matchInfo,
+              players: team.players,
+              courts: team.courts,
+              history: team.history,
+              editorEmails: cleanEditors,
+              updatedByUid: actorUid,
+              updatedAt: serverTimestamp()
+            });
+          } else {
+            await updateDoc(teamRef, {
+              name: team.name,
+              order: idx,
+              matchInfo: team.matchInfo,
+              players: team.players,
+              courts: team.courts,
+              history: team.history,
+              updatedByUid: actorUid,
+              updatedAt: serverTimestamp()
+            });
+          }
+          nextTeamSigs.set(team.id, teamSig);
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, teamPath);
+        }
       }
     } else {
       try {
         await setDoc(teamRef, {
           id: team.id,
-          ownerId: userId,
+          ownerId: workspaceOwnerId,
           name: team.name,
           order: idx,
           matchInfo: team.matchInfo,
           players: team.players,
           courts: team.courts,
           history: team.history,
+          editorEmails: cleanEditors,
+          updatedByUid: actorUid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         });
+        nextTeamSigs.set(team.id, teamSig);
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, teamPath);
       }
     }
   }
 
-  for (const oldId of knownCloudTeamIds) {
-    if (!nextCloudIds.has(oldId)) {
-      const oldPath = `users/${userId}/teams/${oldId}`;
-      try {
-        await deleteDoc(doc(db, 'users', userId, 'teams', oldId));
-      } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, oldPath);
+  if (isOwner) {
+    for (const oldId of knownCloudTeamIds) {
+      if (!nextCloudIds.has(oldId)) {
+        const oldPath = `users/${workspaceOwnerId}/teams/${oldId}`;
+        try {
+          await deleteDoc(doc(db, 'users', workspaceOwnerId, 'teams', oldId));
+          nextTeamSigs.delete(oldId);
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, oldPath);
+        }
       }
+    }
+  } else {
+    for (const existingId of knownCloudTeamIds) {
+      nextCloudIds.add(existingId);
     }
   }
 
   return {
     workspaceExists,
     cloudTeamIds: nextCloudIds,
-    sanitizedState: clean
+    sanitizedState: clean,
+    workspaceSig: nextWorkspaceSig,
+    teamSigs: nextTeamSigs
   };
 }
 
 export async function bootstrapCloudWorkspace(
-  userId: string,
+  workspaceOwnerId: string,
+  actorUid: string,
+  actorEmailLower: string,
   localState: AppState
 ): Promise<{
-  mode: 'uploaded' | 'loaded';
+  mode: 'uploaded' | 'loaded' | 'missing_shared';
   workspaceExists: boolean;
   cloudTeamIds: Set<string>;
+  editorEmails: string[];
   sanitizedState: AppState;
+  workspaceSig: string;
+  teamSigs: Map<string, string>;
 }> {
-  const workspacePath = `users/${userId}`;
-  const workspaceRef = doc(db, 'users', userId);
+  const isOwner = workspaceOwnerId === actorUid;
+  const workspacePath = `users/${workspaceOwnerId}`;
+  const workspaceRef = doc(db, 'users', workspaceOwnerId);
   let snap;
   try {
     snap = await getDoc(workspaceRef);
   } catch (error) {
+    if (!isOwner) {
+      return {
+        mode: 'missing_shared',
+        workspaceExists: false,
+        cloudTeamIds: new Set(),
+        editorEmails: [],
+        sanitizedState: sanitizeStateForCloud(localState),
+        workspaceSig: '',
+        teamSigs: new Map()
+      };
+    }
     handleFirestoreError(error, OperationType.GET, workspacePath);
   }
 
   if (!snap.exists()) {
-    const pushed = await pushStateToCloud(userId, localState, false, new Set());
+    if (!isOwner) {
+      return {
+        mode: 'missing_shared',
+        workspaceExists: false,
+        cloudTeamIds: new Set(),
+        editorEmails: [],
+        sanitizedState: sanitizeStateForCloud(localState),
+        workspaceSig: '',
+        teamSigs: new Map()
+      };
+    }
+    const pushed = await pushStateToCloud(localState, {
+      workspaceOwnerId,
+      actorUid,
+      isOwner: true,
+      editorEmails: [],
+      knownWorkspaceExists: false,
+      knownCloudTeamIds: new Set(),
+      lastSyncedWorkspaceSig: '',
+      lastSyncedTeamSigs: new Map(),
+      forceAll: true
+    });
     return {
       mode: 'uploaded',
+      editorEmails: [],
       ...pushed
     };
   }
 
-  const teamsPath = `users/${userId}/teams`;
-  const teamsQuery = query(collection(db, 'users', userId, 'teams'), where('ownerId', '==', userId));
+  const workspaceData = snap.data() as Partial<CloudWorkspaceDoc>;
+  const editorEmails = sanitizeEditorEmails(workspaceData.editorEmails);
+
+  const teamsPath = `users/${workspaceOwnerId}/teams`;
+  const teamsQuery = isOwner
+    ? query(collection(db, 'users', workspaceOwnerId, 'teams'), where('ownerId', '==', workspaceOwnerId))
+    : query(collection(db, 'users', workspaceOwnerId, 'teams'), where('editorEmails', 'array-contains', actorEmailLower));
+
   let teamsSnap;
   try {
     teamsSnap = await getDocs(teamsQuery);
@@ -290,10 +464,21 @@ export async function bootstrapCloudWorkspace(
   const existingIds = new Set<string>();
   teamsSnap.forEach((d) => existingIds.add(d.id));
 
-  if (existingIds.size === 0) {
-    const pushed = await pushStateToCloud(userId, localState, true, existingIds);
+  if (existingIds.size === 0 && isOwner) {
+    const pushed = await pushStateToCloud(localState, {
+      workspaceOwnerId,
+      actorUid,
+      isOwner: true,
+      editorEmails,
+      knownWorkspaceExists: true,
+      knownCloudTeamIds: existingIds,
+      lastSyncedWorkspaceSig: '',
+      lastSyncedTeamSigs: new Map(),
+      forceAll: true
+    });
     return {
       mode: 'uploaded',
+      editorEmails,
       ...pushed
     };
   }
@@ -302,19 +487,33 @@ export async function bootstrapCloudWorkspace(
     mode: 'loaded',
     workspaceExists: true,
     cloudTeamIds: existingIds,
-    sanitizedState: sanitizeStateForCloud(localState)
+    editorEmails,
+    sanitizedState: sanitizeStateForCloud(localState),
+    workspaceSig: '',
+    teamSigs: new Map()
   };
 }
 
 export function subscribeToCloudWorkspace(
-  userId: string,
+  workspaceOwnerId: string,
+  actorUid: string,
+  actorEmailLower: string,
   callbacks: {
-    onState: (nextState: AppState, cloudTeamIds: Set<string>, fromLocalPendingWrite: boolean) => void;
+    onState: (payload: {
+      nextState: AppState;
+      cloudTeamIds: Set<string>;
+      editorEmails: string[];
+      workspaceSig: string;
+      teamSigs: Map<string, string>;
+      fromLocalPendingWrite: boolean;
+    }) => void;
+    onAccessRevoked?: () => void;
     onError: (error: unknown) => void;
   }
 ): () => void {
-  const workspacePath = `users/${userId}`;
-  const teamsPath = `users/${userId}/teams`;
+  const isOwner = workspaceOwnerId === actorUid;
+  const workspacePath = `users/${workspaceOwnerId}`;
+  const teamsPath = `users/${workspaceOwnerId}/teams`;
 
   let latestWorkspace: CloudWorkspaceDoc | null = null;
   let latestTeams: CloudTeamDoc[] | null = null;
@@ -329,18 +528,34 @@ export function subscribeToCloudWorkspace(
       templates: latestWorkspace.templates,
       teams: orderedTeams
     });
-    callbacks.onState(reconstructed, new Set(latestTeamIds), fromLocalPendingWrite);
+    callbacks.onState({
+      nextState: reconstructed,
+      cloudTeamIds: new Set(latestTeamIds),
+      editorEmails: latestWorkspace.editorEmails,
+      workspaceSig: computeWorkspaceMetaSignature(reconstructed, isOwner),
+      teamSigs: computeAllTeamSignatures(reconstructed.teams),
+      fromLocalPendingWrite
+    });
   };
 
   const unsubWorkspace = onSnapshot(
-    doc(db, 'users', userId),
+    doc(db, 'users', workspaceOwnerId),
     (snapshot) => {
-      if (!snapshot.exists()) return;
+      if (!snapshot.exists()) {
+        if (!isOwner) callbacks.onAccessRevoked?.();
+        return;
+      }
       const data = snapshot.data() as Partial<CloudWorkspaceDoc>;
+      const editorEmails = sanitizeEditorEmails(data.editorEmails);
+      if (!isOwner && !editorEmails.includes(actorEmailLower)) {
+        callbacks.onAccessRevoked?.();
+        return;
+      }
       latestWorkspace = {
-        ownerId: data.ownerId || userId,
+        ownerId: data.ownerId || workspaceOwnerId,
         activeTeamId: data.activeTeamId || '',
         syncCode: data.syncCode || DEFAULT_SYNC_CODE,
+        editorEmails,
         templates: {
           availability: data.templates?.availability || DEFAULT_AVAILABILITY_TEMPLATE,
           followup: data.templates?.followup || DEFAULT_FOLLOWUP_TEMPLATE,
@@ -350,6 +565,13 @@ export function subscribeToCloudWorkspace(
       emitIfReady(snapshot.metadata.hasPendingWrites);
     },
     (error) => {
+      if (!isOwner) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+          callbacks.onAccessRevoked?.();
+          return;
+        }
+      }
       try {
         handleFirestoreError(error, OperationType.GET, workspacePath);
       } catch (wrapped) {
@@ -358,7 +580,10 @@ export function subscribeToCloudWorkspace(
     }
   );
 
-  const teamsQuery = query(collection(db, 'users', userId, 'teams'), where('ownerId', '==', userId));
+  const teamsQuery = isOwner
+    ? query(collection(db, 'users', workspaceOwnerId, 'teams'), where('ownerId', '==', workspaceOwnerId))
+    : query(collection(db, 'users', workspaceOwnerId, 'teams'), where('editorEmails', 'array-contains', actorEmailLower));
+
   const unsubTeams = onSnapshot(
     teamsQuery,
     (snapshot) => {
@@ -369,8 +594,9 @@ export function subscribeToCloudWorkspace(
         ids.add(docSnap.id);
         nextTeams.push({
           id: docSnap.id,
-          ownerId: d.ownerId || userId,
+          ownerId: d.ownerId || workspaceOwnerId,
           order: typeof d.order === 'number' ? d.order : nextTeams.length,
+          editorEmails: sanitizeEditorEmails(d.editorEmails),
           name: d.name || 'My JTT Team',
           matchInfo: d.matchInfo || {
             date: '',
@@ -391,6 +617,13 @@ export function subscribeToCloudWorkspace(
       emitIfReady(snapshot.metadata.hasPendingWrites);
     },
     (error) => {
+      if (!isOwner) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+          callbacks.onAccessRevoked?.();
+          return;
+        }
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, teamsPath);
       } catch (wrapped) {
@@ -403,4 +636,191 @@ export function subscribeToCloudWorkspace(
     unsubWorkspace();
     unsubTeams();
   };
+}
+
+export function subscribeToCoachInvites(
+  userUid: string,
+  userEmailLower: string,
+  callbacks: {
+    onOutgoing: (invites: CoachInviteRecord[]) => void;
+    onIncoming: (invites: CoachInviteRecord[]) => void;
+    onError: (error: unknown) => void;
+  }
+): () => void {
+  const outgoingQuery = query(collection(db, 'coachInvites'), where('workspaceOwnerId', '==', userUid));
+  const incomingQuery = query(collection(db, 'coachInvites'), where('coachEmail', '==', userEmailLower));
+
+  const mapSnap = (snapshot: { forEach: (cb: (docSnap: { id: string; data: () => Record<string, unknown> }) => void) => void }) => {
+    const list: CoachInviteRecord[] = [];
+    snapshot.forEach((docSnap) => {
+      const d = docSnap.data();
+      list.push({
+        id: docSnap.id,
+        workspaceOwnerId: typeof d.workspaceOwnerId === 'string' ? d.workspaceOwnerId : '',
+        ownerName: typeof d.ownerName === 'string' && d.ownerName ? d.ownerName : 'Coach',
+        coachEmail: normalizeEmail(d.coachEmail)
+      });
+    });
+    return list;
+  };
+
+  const unsubOut = onSnapshot(
+    outgoingQuery,
+    (snapshot) => {
+      callbacks.onOutgoing(mapSnap(snapshot));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'coachInvites');
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    }
+  );
+
+  const unsubIn = onSnapshot(
+    incomingQuery,
+    (snapshot) => {
+      callbacks.onIncoming(mapSnap(snapshot));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'coachInvites');
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    }
+  );
+
+  return () => {
+    unsubOut();
+    unsubIn();
+  };
+}
+
+const buildInviteId = (ownerUid: string, coachEmailLower: string): string => {
+  let hash = 0;
+  for (let i = 0; i < coachEmailLower.length; i++) {
+    hash = (hash * 31 + coachEmailLower.charCodeAt(i)) >>> 0;
+  }
+  const cleanOwner = sanitizeFirestoreId(ownerUid, 'usr').slice(0, 48);
+  return `inv_${cleanOwner}_${hash.toString(36)}`;
+};
+
+export async function inviteCoCoach(params: {
+  ownerUid: string;
+  ownerName: string;
+  ownerEmailLower: string;
+  rawCoachEmail: string;
+  currentEditorEmails: string[];
+}): Promise<string[]> {
+  const coachEmail = normalizeEmail(params.rawCoachEmail);
+  if (!isValidCoachEmail(coachEmail)) {
+    throw new Error('Enter a valid Google email address.');
+  }
+  if (coachEmail === params.ownerEmailLower) {
+    throw new Error('You already own this workspace.');
+  }
+  const currentClean = sanitizeEditorEmails(params.currentEditorEmails);
+  if (currentClean.includes(coachEmail)) {
+    throw new Error('That coach already has access.');
+  }
+  if (currentClean.length >= MAX_EDITOR_EMAILS) {
+    throw new Error(`You can share with up to ${MAX_EDITOR_EMAILS} co-coaches.`);
+  }
+
+  const nextEditors = [...currentClean, coachEmail];
+  const ownerName = clampStr(params.ownerName.trim() || params.ownerEmailLower, 120) || 'Coach';
+  const inviteId = buildInviteId(params.ownerUid, coachEmail);
+
+  const teamsQuery = query(collection(db, 'users', params.ownerUid, 'teams'), where('ownerId', '==', params.ownerUid));
+  let teamsSnap;
+  try {
+    teamsSnap = await getDocs(teamsQuery);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${params.ownerUid}/teams`);
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', params.ownerUid), {
+    editorEmails: nextEditors,
+    updatedByUid: params.ownerUid,
+    updatedAt: serverTimestamp()
+  });
+
+  teamsSnap.forEach((teamDoc) => {
+    batch.update(doc(db, 'users', params.ownerUid, 'teams', teamDoc.id), {
+      editorEmails: nextEditors,
+      updatedByUid: params.ownerUid,
+      updatedAt: serverTimestamp()
+    });
+  });
+
+  batch.set(doc(db, 'coachInvites', inviteId), {
+    id: inviteId,
+    workspaceOwnerId: params.ownerUid,
+    ownerName,
+    coachEmail,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `coachInvites/${inviteId}`);
+  }
+
+  return nextEditors;
+}
+
+export async function removeCoCoach(params: {
+  ownerUid: string;
+  inviteId: string;
+  coachEmailLower: string;
+  currentEditorEmails: string[];
+}): Promise<string[]> {
+  const targetEmail = normalizeEmail(params.coachEmailLower);
+  const nextEditors = sanitizeEditorEmails(params.currentEditorEmails).filter((e) => e !== targetEmail);
+
+  const teamsQuery = query(collection(db, 'users', params.ownerUid, 'teams'), where('ownerId', '==', params.ownerUid));
+  let teamsSnap;
+  try {
+    teamsSnap = await getDocs(teamsQuery);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${params.ownerUid}/teams`);
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', params.ownerUid), {
+    editorEmails: nextEditors,
+    updatedByUid: params.ownerUid,
+    updatedAt: serverTimestamp()
+  });
+
+  teamsSnap.forEach((teamDoc) => {
+    batch.update(doc(db, 'users', params.ownerUid, 'teams', teamDoc.id), {
+      editorEmails: nextEditors,
+      updatedByUid: params.ownerUid,
+      updatedAt: serverTimestamp()
+    });
+  });
+
+  batch.delete(doc(db, 'coachInvites', params.inviteId));
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `coachInvites/${params.inviteId}`);
+  }
+
+  return nextEditors;
+}
+
+export async function leaveSharedWorkspaceInvite(inviteId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'coachInvites', inviteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `coachInvites/${inviteId}`);
+  }
 }

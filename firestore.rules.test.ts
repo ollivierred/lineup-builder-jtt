@@ -1,12 +1,13 @@
-// Security test suite specification for the "Dirty Dozen" adversarial payloads.
-// Execute against the Firestore Emulator with @firebase/rules-unit-testing.
-
+/**
+ * Phase 0 Security Rules TDD Specification — Dirty Dozen Denial Suite
+ * Covers Owner + Invited Co-Coach RBAC on /users/{userId}, /users/{userId}/teams/{teamId}, and /coachInvites/{inviteId}.
+ */
 export interface DirtyDozenCase {
   id: number;
   name: string;
+  actor: { uid: string; email: string; emailVerified: boolean };
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
   path: string;
-  auth: { uid: string; email_verified: boolean } | null;
   payload?: Record<string, unknown>;
   expected: 'PERMISSION_DENIED';
 }
@@ -14,146 +15,114 @@ export interface DirtyDozenCase {
 export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
   {
     id: 1,
-    name: 'Unauthenticated read on workspace',
+    name: 'Unverified Email Spoofing on Workspace Read',
+    actor: { uid: 'spoofUid', email: 'coach2@gmail.com', emailVerified: false },
     operation: 'get',
-    path: '/users/uid_alice',
-    auth: null,
+    path: '/users/owner1',
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 2,
-    name: 'Unverified email workspace creation',
-    operation: 'create',
-    path: '/users/uid_alice',
-    auth: { uid: 'uid_alice', email_verified: false },
-    payload: {
-      ownerId: 'uid_alice',
-      activeTeamId: 'team_1',
-      syncCode: 'code',
-      templates: { availability: 'a', followup: 'b', lineup: 'c' }
-    },
+    name: 'Uninvited Stranger Listing Owner Teams',
+    actor: { uid: 'strangerUid', email: 'stranger@gmail.com', emailVerified: true },
+    operation: 'list',
+    path: '/users/owner1/teams',
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 3,
-    name: 'Cross-tenant read on another user team',
-    operation: 'get',
-    path: '/users/uid_alice/teams/team_1',
-    auth: { uid: 'uid_bob', email_verified: true },
+    name: 'Co-Coach Privilege Escalation Modifying Workspace editorEmails',
+    actor: { uid: 'coach2Uid', email: 'coach2@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/users/owner1',
+    payload: { editorEmails: ['coach2@gmail.com', 'evil@gmail.com'], updatedByUid: 'coach2Uid' },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 4,
-    name: 'Identity spoofing ownerId on team create',
-    operation: 'create',
-    path: '/users/uid_alice/teams/team_1',
-    auth: { uid: 'uid_alice', email_verified: true },
-    payload: {
-      id: 'team_1',
-      ownerId: 'uid_bob',
-      name: 'Spoofed Squad',
-      order: 0,
-      matchInfo: { date: '', opponent: '', location: '', homeAway: 'Home', checkInTime: '', doublesTime: '', singlesTime: '' },
-      players: [],
-      courts: [],
-      history: []
-    },
+    name: 'Co-Coach Privilege Escalation Modifying Team editorEmails',
+    actor: { uid: 'coach2Uid', email: 'coach2@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/users/owner1/teams/team_1',
+    payload: { editorEmails: ['coach2@gmail.com', 'evil@gmail.com'], updatedByUid: 'coach2Uid' },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 5,
-    name: 'Shadow ghost field injection on workspace',
-    operation: 'update',
-    path: '/users/uid_alice',
-    auth: { uid: 'uid_alice', email_verified: true },
-    payload: {
-      isAdmin: true
-    },
+    name: 'Co-Coach Unauthorized Team Deletion',
+    actor: { uid: 'coach2Uid', email: 'coach2@gmail.com', emailVerified: true },
+    operation: 'delete',
+    path: '/users/owner1/teams/team_1',
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 6,
-    name: 'Client-forged createdAt timestamp',
+    name: 'Co-Coach Forging Invite Under Owner Workspace',
+    actor: { uid: 'coach2Uid', email: 'coach2@gmail.com', emailVerified: true },
     operation: 'create',
-    path: '/users/uid_alice',
-    auth: { uid: 'uid_alice', email_verified: true },
+    path: '/coachInvites/inv_forged',
     payload: {
-      ownerId: 'uid_alice',
-      activeTeamId: 'team_1',
-      syncCode: 'code',
-      templates: { availability: 'a', followup: 'b', lineup: 'c' },
-      createdAt: '2020-01-01T00:00:00Z',
-      updatedAt: '2020-01-01T00:00:00Z'
+      id: 'inv_forged',
+      workspaceOwnerId: 'owner1',
+      ownerName: 'Spoof',
+      coachEmail: 'evil@gmail.com'
     },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 7,
-    name: 'Immutable ownerId tampering on update',
+    name: 'Shadow Field Injection on Team Update',
+    actor: { uid: 'owner1', email: 'owner@gmail.com', emailVerified: true },
     operation: 'update',
-    path: '/users/uid_alice/teams/team_1',
-    auth: { uid: 'uid_alice', email_verified: true },
-    payload: {
-      ownerId: 'uid_bob'
-    },
+    path: '/users/owner1/teams/team_1',
+    payload: { isAdmin: true, updatedByUid: 'owner1' },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 8,
-    name: 'Invalid document ID poisoning with spaces',
-    operation: 'create',
-    path: '/users/uid_alice/teams/bad id!@#',
-    auth: { uid: 'uid_alice', email_verified: true },
-    payload: {
-      id: 'bad id!@#',
-      ownerId: 'uid_alice',
-      name: 'Bad ID Squad',
-      order: 0
-    },
+    name: 'Writer Identity Spoofing via updatedByUid',
+    actor: { uid: 'coach2Uid', email: 'coach2@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/users/owner1/teams/team_1',
+    payload: { name: '14U Blue', updatedByUid: 'owner1' },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 9,
-    name: 'Orphaned team write without parent workspace document',
-    operation: 'create',
-    path: '/users/uid_new/teams/team_1',
-    auth: { uid: 'uid_new', email_verified: true },
-    payload: {
-      id: 'team_1',
-      ownerId: 'uid_new',
-      name: 'Orphan Squad',
-      order: 0
-    },
+    name: 'Immutable ownerId Reassignment on Team Update',
+    actor: { uid: 'owner1', email: 'owner@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/users/owner1/teams/team_1',
+    payload: { ownerId: 'attackerUid', updatedByUid: 'owner1' },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 10,
-    name: 'Value poisoning oversized team name (>120 chars)',
+    name: 'Denial-of-Wallet Oversized editorEmails Array (>10)',
+    actor: { uid: 'owner1', email: 'owner@gmail.com', emailVerified: true },
     operation: 'update',
-    path: '/users/uid_alice/teams/team_1',
-    auth: { uid: 'uid_alice', email_verified: true },
+    path: '/users/owner1',
     payload: {
-      name: 'X'.repeat(500)
+      editorEmails: Array.from({ length: 11 }, (_, i) => `c${i}@gmail.com`),
+      updatedByUid: 'owner1'
     },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 11,
-    name: 'Array exhaustion (>100 players) or invalid element type',
+    name: 'Backdated Timestamp Forgery',
+    actor: { uid: 'owner1', email: 'owner@gmail.com', emailVerified: true },
     operation: 'update',
-    path: '/users/uid_alice/teams/team_1',
-    auth: { uid: 'uid_alice', email_verified: true },
-    payload: {
-      players: [12345]
-    },
+    path: '/users/owner1/teams/team_1',
+    payload: { updatedAt: '2020-01-01T00:00:00Z', updatedByUid: 'owner1' },
     expected: 'PERMISSION_DENIED'
   },
   {
     id: 12,
-    name: 'Unscoped root users collection list scrape',
+    name: 'Unrelated User Listing Coach Invites (PII Leak)',
+    actor: { uid: 'strangerUid', email: 'stranger@gmail.com', emailVerified: true },
     operation: 'list',
-    path: '/users',
-    auth: { uid: 'uid_alice', email_verified: true },
+    path: '/coachInvites',
     expected: 'PERMISSION_DENIED'
   }
 ];

@@ -6,6 +6,57 @@ export const getPlayerName = (team: Team, playerId: string): string => {
   return team.players.find((p) => p.id === playerId)?.name || '';
 };
 
+export const formatTimeInput = (raw: string): string => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+
+  const match = trimmed.match(/^(\d{1,4})(?:[:.](\d{1,2}))?\s*(a|am|p|pm)?\.?$/i);
+  if (!match) return trimmed;
+
+  const first = match[1];
+  const explicitMin = match[2];
+  const rawMeridiem = match[3]?.toLowerCase() || '';
+
+  let hours = 0;
+  let minutes = 0;
+
+  if (explicitMin !== undefined) {
+    if (first.length > 2) return trimmed;
+    hours = parseInt(first, 10);
+    minutes = parseInt(explicitMin, 10);
+  } else if (first.length <= 2) {
+    hours = parseInt(first, 10);
+    minutes = 0;
+  } else if (first.length === 3) {
+    hours = parseInt(first.slice(0, 1), 10);
+    minutes = parseInt(first.slice(1), 10);
+  } else {
+    hours = parseInt(first.slice(0, 2), 10);
+    minutes = parseInt(first.slice(2), 10);
+  }
+
+  if (Number.isNaN(hours) || Number.isNaN(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return trimmed;
+  }
+
+  let meridiem: 'AM' | 'PM';
+  if (hours === 0) {
+    hours = 12;
+    meridiem = 'AM';
+  } else if (hours >= 13) {
+    if (rawMeridiem.startsWith('a')) return trimmed;
+    hours -= 12;
+    meridiem = 'PM';
+  } else if (rawMeridiem) {
+    meridiem = rawMeridiem.startsWith('a') ? 'AM' : 'PM';
+  } else {
+    meridiem = hours >= 7 && hours <= 11 ? 'AM' : 'PM';
+  }
+
+  const mm = String(minutes).padStart(2, '0');
+  return `${hours}:${mm} ${meridiem}`;
+};
+
 export const getAvailabilityCounts = (team: Team) => {
   let inCount = 0;
   let pendingCount = 0;

@@ -12,7 +12,15 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 254;
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
     }
 
     function isOwner(userId) {
@@ -21,6 +29,25 @@ service cloud.firestore {
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(val) {
+      return val is string
+        && val.size() >= 3
+        && val.size() <= 254
+        && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isValidEditorEmails(listVal) {
+      return listVal is list
+        && listVal.size() <= 10
+        && (listVal.size() == 0 || isValidEmail(listVal[0]));
+    }
+
+    function isListedEditor(data) {
+      return 'editorEmails' in data
+        && data.editorEmails is list
+        && authEmail() in data.editorEmails;
     }
 
     function incoming() {
@@ -61,26 +88,27 @@ service cloud.firestore {
 
     function isValidUserWorkspace(data, userId) {
       return data is map
-        && data.keys().hasAll(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && isValidId(data.activeTeamId)
         && data.syncCode is string && data.syncCode.size() <= 128
         && isValidTemplates(data.templates)
+        && isValidEditorEmails(data.editorEmails)
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidTeamDocument(data, userId, teamId) {
       return data is map
-        && data.keys().hasAll(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.id == teamId
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.order is number && data.order >= 0 && data.order <= 100
@@ -88,15 +116,37 @@ service cloud.firestore {
         && isBoundedMapList(data.players, 100)
         && isBoundedMapList(data.courts, 30)
         && isBoundedMapList(data.history, 200)
+        && isValidEditorEmails(data.editorEmails)
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachInvite(data, inviteId) {
+      return data is map
+        && data.keys().hasAll(['id', 'workspaceOwnerId', 'ownerName', 'coachEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'workspaceOwnerId', 'ownerName', 'coachEmail', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == inviteId
+        && isValidId(data.workspaceOwnerId)
+        && data.workspaceOwnerId == request.auth.uid
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
+        && isValidEmail(data.coachEmail)
+        && data.coachEmail == data.coachEmail.lower()
+        && data.coachEmail != authEmail()
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     // --- Collection: /users/{userId} (Workspace Root) ---
     match /users/{userId} {
-      allow get: if isOwner(userId)
+      allow get: if isVerified()
         && isValidId(userId)
-        && (resource == null || existing().ownerId == request.auth.uid);
+        && (
+          (request.auth.uid == userId && (resource == null || existing().ownerId == request.auth.uid))
+          || (resource != null && existing().ownerId == userId && isListedEditor(existing()))
+        );
 
       allow list: if false;
 
@@ -106,16 +156,25 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isOwner(userId)
+      allow update: if isVerified()
         && isValidId(userId)
         && isValidUserWorkspace(incoming(), userId)
-        && existing().ownerId == request.auth.uid
+        && existing().ownerId == userId
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Update workspace settings (active team, templates, sync code)
-          incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'updatedAt'])
+          // Tier 1 (Owner): Update workspace settings and co-coach editorEmails
+          (
+            request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'updatedAt'])
+          ) ||
+          // Tier 2 (Invited Co-Coach): Update shared activeTeamId/templates only (cannot modify editorEmails or syncCode)
+          (
+            isListedEditor(existing())
+            && incoming().editorEmails == existing().editorEmails
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'templates', 'updatedByUid', 'updatedAt'])
+          )
         );
 
       allow delete: if isOwner(userId)
@@ -124,50 +183,109 @@ service cloud.firestore {
 
       // --- Subcollection: /users/{userId}/teams/{teamId} ---
       match /teams/{teamId} {
-        function parentOwned() {
-          return exists(/databases/$(database)/documents/users/$(userId))
-            && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+        function parentDoc() {
+          return get(/databases/$(database)/documents/users/$(userId)).data;
         }
 
-        allow get: if isOwner(userId)
+        function parentExists() {
+          return exists(/databases/$(database)/documents/users/$(userId));
+        }
+
+        allow get: if isVerified()
           && isValidId(userId)
           && isValidId(teamId)
-          && (resource == null || existing().ownerId == request.auth.uid)
-          && parentOwned();
+          && parentExists()
+          && (
+            (request.auth.uid == userId && parentDoc().ownerId == request.auth.uid && (resource == null || existing().ownerId == request.auth.uid))
+            || (parentDoc().ownerId == userId && isListedEditor(parentDoc()) && (resource == null || (existing().ownerId == userId && isListedEditor(existing()))))
+          );
 
-        allow list: if isOwner(userId)
+        allow list: if isVerified()
           && isValidId(userId)
-          && resource.data.ownerId == request.auth.uid;
+          && (
+            (request.auth.uid == userId && resource.data.ownerId == request.auth.uid)
+            || (authEmail() in resource.data.editorEmails)
+          );
 
-        allow create: if isOwner(userId)
+        allow create: if isVerified()
           && isValidId(userId)
           && isValidId(teamId)
           && isValidTeamDocument(incoming(), userId, teamId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && parentOwned();
+          && parentExists()
+          && (
+            // Tier 1 (Owner): Create team in own workspace
+            (
+              request.auth.uid == userId
+              && parentDoc().ownerId == request.auth.uid
+            ) ||
+            // Tier 2 (Invited Co-Coach): Add team to shared workspace preserving parent editorEmails
+            (
+              parentDoc().ownerId == userId
+              && isListedEditor(parentDoc())
+              && incoming().editorEmails == parentDoc().editorEmails
+            )
+          );
 
-        allow update: if isOwner(userId)
+        allow update: if isVerified()
           && isValidId(userId)
           && isValidId(teamId)
           && isValidTeamDocument(incoming(), userId, teamId)
-          && existing().ownerId == request.auth.uid
+          && existing().ownerId == userId
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && parentOwned()
+          && parentExists()
           && (
-            // Action: Update team roster, courts, scores, match info, or history
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'updatedAt'])
+            // Tier 1 (Owner): Update team data or sync co-coach editorEmails
+            (
+              request.auth.uid == userId
+              && parentDoc().ownerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'updatedAt'])
+            ) ||
+            // Tier 2 (Invited Co-Coach): Update team roster, lineups, scores, match info, or history
+            (
+              parentDoc().ownerId == userId
+              && isListedEditor(parentDoc())
+              && isListedEditor(existing())
+              && incoming().editorEmails == existing().editorEmails
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'updatedByUid', 'updatedAt'])
+            )
           );
 
         allow delete: if isOwner(userId)
           && isValidId(userId)
           && isValidId(teamId)
           && existing().ownerId == request.auth.uid
-          && parentOwned();
+          && parentExists()
+          && parentDoc().ownerId == request.auth.uid;
       }
+    }
+
+    // --- Collection: /coachInvites/{inviteId} ---
+    match /coachInvites/{inviteId} {
+      allow get: if isVerified()
+        && isValidId(inviteId)
+        && resource != null
+        && (existing().workspaceOwnerId == request.auth.uid || existing().coachEmail == authEmail());
+
+      allow list: if isVerified()
+        && (resource.data.workspaceOwnerId == request.auth.uid || resource.data.coachEmail == authEmail());
+
+      allow create: if isVerified()
+        && isValidId(inviteId)
+        && isValidCoachInvite(incoming(), inviteId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if false;
+
+      allow delete: if isVerified()
+        && isValidId(inviteId)
+        && (existing().workspaceOwnerId == request.auth.uid || existing().coachEmail == authEmail());
     }
   }
 }

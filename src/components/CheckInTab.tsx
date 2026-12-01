@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 import type {
   AppTheme,
   CheckInSubTab,
@@ -11,8 +13,107 @@ import type {
   TemplateKey,
   UiStyles
 } from '../types';
+import { formatTimeInput } from '../utils/teamHelpers';
 import { ArrowRight, Copy } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
+
+interface TimeInputProps {
+  inputRef?: RefObject<HTMLInputElement | null>;
+  label: string;
+  value: string;
+  placeholder: string;
+  enterKeyHint: 'next' | 'done';
+  nextInputRef?: RefObject<HTMLInputElement | null>;
+  onCommit: (formatted: string) => void;
+  inputSurface: string;
+  subtleText: string;
+}
+
+function TimeInput({
+  inputRef,
+  label,
+  value,
+  placeholder,
+  enterKeyHint,
+  nextInputRef,
+  onCommit,
+  inputSurface,
+  subtleText
+}: TimeInputProps) {
+  const [draft, setDraft] = useState(value);
+  const isFocusedRef = useRef(false);
+  const draftRef = useRef(draft);
+  const valueRef = useRef(value);
+  const onCommitRef = useRef(onCommit);
+  draftRef.current = draft;
+  valueRef.current = value;
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if (!isFocusedRef.current) {
+      setDraft(value);
+    }
+  }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (isFocusedRef.current) {
+        const formatted = formatTimeInput(draftRef.current);
+        if (formatted !== valueRef.current) {
+          onCommitRef.current(formatted);
+        }
+      }
+    };
+  }, []);
+
+  const commitDraft = () => {
+    const formatted = formatTimeInput(draftRef.current);
+    draftRef.current = formatted;
+    setDraft(formatted);
+    if (formatted !== valueRef.current) {
+      valueRef.current = formatted;
+      onCommitRef.current(formatted);
+    }
+  };
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    isFocusedRef.current = false;
+    commitDraft();
+    if (nextInputRef?.current) {
+      nextInputRef.current.focus();
+    } else {
+      e.currentTarget.blur();
+    }
+  };
+
+  return (
+    <label className="block min-w-0">
+      <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>{label}</span>
+      <input
+        ref={inputRef}
+        type="text"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint={enterKeyHint}
+        value={draft}
+        placeholder={placeholder}
+        onFocus={() => {
+          isFocusedRef.current = true;
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          isFocusedRef.current = false;
+          commitDraft();
+        }}
+        onKeyDown={handleKeyDown}
+        className={`mt-1.5 h-[42px] w-full rounded-xl border px-2 sm:px-2.5 text-base sm:text-sm font-semibold ${inputSurface}`}
+      />
+    </label>
+  );
+}
 
 interface CheckInTabProps {
   activeTeam: Team;
@@ -67,6 +168,8 @@ export function CheckInTab({
 }: CheckInTabProps) {
   const m = activeTeam.matchInfo;
   const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
+  const doublesTimeRef = useRef<HTMLInputElement | null>(null);
+  const singlesTimeRef = useRef<HTMLInputElement | null>(null);
 
   const subTabs: Array<[CheckInSubTab, string]> = [
     ['details', 'Details'],
@@ -179,7 +282,7 @@ export function CheckInTab({
                   value={m.opponent}
                   placeholder="Opponent Team"
                   onChange={(e) => updateMatchInfo('opponent', e.target.value)}
-                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-sm font-semibold ${inputSurface}`}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
                 />
               </label>
               <label className="block min-w-0">
@@ -189,41 +292,45 @@ export function CheckInTab({
                   value={m.location}
                   placeholder="Club / Courts"
                   onChange={(e) => updateMatchInfo('location', e.target.value)}
-                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-sm font-semibold ${inputSurface}`}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
                 />
               </label>
             </div>
             <div className="grid grid-cols-3 gap-2.5 items-start">
-              <label className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Check-In</span>
-                <input
-                  type="text"
-                  value={m.checkInTime}
-                  placeholder="3:45 PM"
-                  onChange={(e) => updateMatchInfo('checkInTime', e.target.value)}
-                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-2.5 text-sm font-semibold ${inputSurface}`}
-                />
-              </label>
-              <label className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Doubles</span>
-                <input
-                  type="text"
-                  value={m.doublesTime}
-                  placeholder="4:00 PM"
-                  onChange={(e) => updateMatchInfo('doublesTime', e.target.value)}
-                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-2.5 text-sm font-semibold ${inputSurface}`}
-                />
-              </label>
-              <label className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Singles</span>
-                <input
-                  type="text"
-                  value={m.singlesTime}
-                  placeholder="5:00 PM"
-                  onChange={(e) => updateMatchInfo('singlesTime', e.target.value)}
-                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-2.5 text-sm font-semibold ${inputSurface}`}
-                />
-              </label>
+              <TimeInput
+                key={`${activeTeam.id}-checkInTime`}
+                label="Check-In"
+                value={m.checkInTime}
+                placeholder="3:45 PM"
+                enterKeyHint="next"
+                nextInputRef={doublesTimeRef}
+                onCommit={(val) => updateMatchInfo('checkInTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+              <TimeInput
+                key={`${activeTeam.id}-doublesTime`}
+                inputRef={doublesTimeRef}
+                label="Doubles"
+                value={m.doublesTime}
+                placeholder="4:00 PM"
+                enterKeyHint="next"
+                nextInputRef={singlesTimeRef}
+                onCommit={(val) => updateMatchInfo('doublesTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+              <TimeInput
+                key={`${activeTeam.id}-singlesTime`}
+                inputRef={singlesTimeRef}
+                label="Singles"
+                value={m.singlesTime}
+                placeholder="5:00 PM"
+                enterKeyHint="done"
+                onCommit={(val) => updateMatchInfo('singlesTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
             </div>
           </div>
         </section>

@@ -1,23 +1,26 @@
-# Firestore Security Specification
+# Security Specification — JTT Lineup Builder (Co-Coach Shared Sync)
 
 ## 1. Data Invariants
-1. **Strict Owner Isolation**: A user can only read, create, update, or delete their own `/users/{userId}` workspace document and `/users/{userId}/teams/{teamId}` documents when `request.auth.uid == userId` and `request.auth.token.email_verified == true`.
-2. **Master Gate**: Every single-document operation (`get`, `create`, `update`, `delete`) on `/users/{userId}/teams/{teamId}` verifies the parent workspace `/users/{userId}` exists and has `ownerId == request.auth.uid`.
-3. **Secure List Queries**: `allow list` on `/users/{userId}/teams/{teamId}` explicitly checks `resource.data.ownerId == request.auth.uid` without calling `get()` or `exists()`.
-4. **Strict Key Allowlists & No Shadow Fields**: Both `create` (`hasAll` + `hasOnly`) and `update` (`affectedKeys().hasOnly(...)`) reject any unapproved or ghost fields.
-5. **Immutable Identity & Temporal Integrity**: `ownerId`, `id`, and `createdAt` cannot be modified after creation. `createdAt` (on create) and `updatedAt` (on create and update) must strictly equal `request.time`.
-6. **Path Variable & Volumetric Bounds**: All document IDs (`userId`, `teamId`, `activeTeamId`) must match `^[a-zA-Z0-9_\-]+$` with length `1..128`. Every string field has a strict `.size()` ceiling, and every array (`players <= 100`, `courts <= 30`, `history <= 200`) is bounded with first-element type validation.
+1. **Default Deny**: All unspecified Firestore paths deny read and write (`allow read, write: if false`).
+2. **Verified Email Requirement**: Every read and write requires an authenticated user with `request.auth.token.email_verified == true` and a valid `request.auth.token.email`.
+3. **Two-Tier Workspace RBAC**:
+   - **Tier 1 (Workspace Owner)**: `request.auth.uid == userId` owns `/users/{userId}` and `/users/{userId}/teams/{teamId}`. Only the Owner may create/delete the workspace, delete teams, modify `editorEmails`, or issue `/coachInvites/{inviteId}`.
+   - **Tier 2 (Invited Co-Coach)**: A verified user whose lowercase email is listed in `/users/{userId}.editorEmails` (max 10 emails) may read `/users/{userId}`, update shared `activeTeamId`/`templates`, and read/create/update teams inside `/users/{userId}/teams/{teamId}`. Co-coaches CANNOT modify `editorEmails`, CANNOT invite others, and CANNOT delete teams or the workspace.
+4. **Master Gate Synchronous Revocation**: Every single-document operation (`get`, `create`, `update`, `delete`) on `/users/{userId}/teams/{teamId}` verifies live membership against the parent `/users/{userId}` document via `get()`. Removing a co-coach from `/users/{userId}.editorEmails` immediately revokes subcollection access.
+5. **Identity Integrity & Immutability**: Every write stamps `updatedByUid == request.auth.uid`. `ownerId`, `id`, and `createdAt` are immutable after creation; `createdAt`/`updatedAt` strictly equal `request.time`.
+6. **PII Isolation & Query Enforcement**: `/coachInvites/{inviteId}` is readable/listable ONLY where `workspaceOwnerId == request.auth.uid` or `coachEmail == request.auth.token.email.lower()`. No `get()`/`exists()` calls exist inside any `allow list` block.
+7. **Strict Schema & Bounds**: All IDs match `^[a-zA-Z0-9_\-]+$` (1..128 chars), `editorEmails <= 10`, `players <= 100`, `courts <= 30`, `history <= 200`, templates `<= 5000` chars, and zero undeclared shadow fields are permitted.
 
-## 2. The "Dirty Dozen" Adversarial Payloads
-1. **Unauthenticated Read/Write**: Reading `/users/uid_alice` with `auth == null` -> `PERMISSION_DENIED`.
-2. **Unverified Email Write**: Creating `/users/uid_alice` with `email_verified: false` -> `PERMISSION_DENIED`.
-3. **Cross-Tenant Read**: Authenticated user `uid_bob` reading `/users/uid_alice/teams/team_1` -> `PERMISSION_DENIED`.
-4. **Identity Spoofing on Create**: `uid_alice` creating `/users/uid_alice/teams/team_1` with `ownerId: "uid_bob"` -> `PERMISSION_DENIED`.
-5. **Shadow / Ghost Field Injection**: Creating or updating `/users/uid_alice` with extra field `isAdmin: true` -> `PERMISSION_DENIED`.
-6. **Client-Forged Timestamp**: Creating `/users/uid_alice` with `createdAt: Timestamp.fromDate(new Date(0))` instead of `request.time` -> `PERMISSION_DENIED`.
-7. **Immutable Field Tampering**: Updating `/users/uid_alice/teams/team_1` to alter `createdAt`, `ownerId`, or `id` -> `PERMISSION_DENIED`.
-8. **ID Poisoning**: Creating `/users/uid_alice/teams/bad id with spaces!` or a 200-character ID -> `PERMISSION_DENIED`.
-9. **Orphaned Subcollection Write**: Creating `/users/uid_alice/teams/team_1` before `/users/uid_alice` workspace doc exists -> `PERMISSION_DENIED`.
-10. **Value Poisoning (Type/Size Overflow)**: Updating `name` on a team with a 500-character string or non-string number -> `PERMISSION_DENIED`.
-11. **Array Exhaustion / Invalid Element Type**: Updating `players` with 101 items or `[123]` (non-map element) -> `PERMISSION_DENIED`.
-12. **Unscoped Collection List**: Attempting `list` on `/users` (no `allow list` on root `/users`) or listing `/users/uid_alice/teams` as `uid_bob` -> `PERMISSION_DENIED`.
+## 2. The "Dirty Dozen" Adversarial Payloads (All Must Return `PERMISSION_DENIED`)
+1. **Unverified Email Spoofing**: User with `email: "coach2@gmail.com"` and `email_verified: false` attempts to read `/users/owner1`.
+2. **Uninvited Stranger Read**: Verified user `stranger@gmail.com` attempts to read `/users/owner1` or list `/users/owner1/teams`.
+3. **Co-Coach Privilege Escalation (`editorEmails` tamper on workspace)**: Invited co-coach attempts to update `/users/owner1` to add `friend@gmail.com` to `editorEmails`.
+4. **Co-Coach Privilege Escalation (`editorEmails` tamper on team)**: Invited co-coach attempts to update `/users/owner1/teams/t1` to change `editorEmails`.
+5. **Co-Coach Unauthorized Team Delete**: Invited co-coach attempts to `delete` `/users/owner1/teams/t1`.
+6. **Co-Coach Unauthorized Invite Creation**: Invited co-coach attempts to create a `/coachInvites/inv1` with `workspaceOwnerId: "owner1"`.
+7. **Shadow Field Injection**: Owner attempts to update `/users/owner1/teams/t1` with undeclared key `isAdmin: true`.
+8. **Writer Identity Spoofing**: Co-coach updates `/users/owner1/teams/t1` with `updatedByUid: "owner1"` instead of their own UID.
+9. **Owner Transfer Attempt**: Owner or co-coach attempts to update `/users/owner1/teams/t1` with `ownerId: "attacker"`.
+10. **Denial-of-Wallet Oversized `editorEmails`**: Owner attempts to write 11 emails into `editorEmails`.
+11. **Backdated Timestamp Tampering**: Coach creates/updates a team with a client-forged `updatedAt` timestamp instead of `request.time`.
+12. **PII Invite Scraping**: Unrelated verified user attempts `list` on `/coachInvites` without matching `workspaceOwnerId` or `coachEmail`.

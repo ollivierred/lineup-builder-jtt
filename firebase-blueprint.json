@@ -1,42 +1,53 @@
 {
   "entities": {
     "UserWorkspace": {
-      "title": "UserWorkspace",
-      "description": "Private workspace configuration for a signed-in coach including active team selection and custom SMS templates.",
+      "title": "User Workspace",
+      "description": "Root coaching workspace document holding active team selection, message templates, and bounded list of invited co-coach emails.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
           "description": "Firebase Auth UID of the workspace owner."
         },
         "activeTeamId": {
           "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Currently selected team document ID."
+          "description": "ID of the last selected active team."
         },
         "syncCode": {
           "type": "string",
           "maxLength": 128,
-          "description": "Optional workspace label or sync identifier."
+          "description": "Legacy room code string preserved for JSON backup compatibility."
         },
         "templates": {
           "type": "object",
-          "description": "Custom SMS message templates (availability, followup, lineup), each max 5000 chars."
+          "description": "Message templates map containing availability, followup, and lineup strings (each maxLength 5000)."
+        },
+        "editorEmails": {
+          "type": "array",
+          "description": "Bounded list (max 10) of lowercase verified Google email addresses invited as co-coaches."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user who last created or updated the workspace."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when workspace was created."
+          "description": "Server timestamp when the workspace was created."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when workspace was last updated."
+          "description": "Server timestamp when the workspace was last updated."
         }
       },
       "required": [
@@ -44,64 +55,77 @@
         "activeTeamId",
         "syncCode",
         "templates",
+        "editorEmails",
+        "updatedByUid",
         "createdAt",
         "updatedAt"
       ]
     },
     "TeamDocument": {
-      "title": "TeamDocument",
-      "description": "A Junior Team Tennis squad with match info, roster availability, court assignments, scores, and logged match history.",
+      "title": "JTT Team",
+      "description": "Individual JTT team document containing match details, roster, courts/scores, and season history.",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Unique team identifier matching the document ID."
+          "description": "Team document identifier matching the Firestore document ID."
         },
         "ownerId": {
           "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the owning coach."
+          "description": "Firebase Auth UID of the parent workspace owner."
         },
         "name": {
           "type": "string",
           "minLength": 1,
           "maxLength": 120,
-          "description": "Display name of the team."
+          "description": "Display name of the JTT squad."
         },
         "order": {
           "type": "number",
-          "description": "Zero-based display ordering index (0..100)."
+          "description": "Zero-based display order of the team in the workspace (0..100)."
         },
         "matchInfo": {
           "type": "object",
-          "description": "Current match details map (date, opponent, location, homeAway, checkInTime, doublesTime, singlesTime)."
+          "description": "Current week match metadata (date, opponent, location, homeAway, checkInTime, doublesTime, singlesTime)."
         },
         "players": {
           "type": "array",
-          "description": "Bounded roster list (max 100 player maps)."
+          "description": "Bounded list (max 100) of team players and availability statuses."
         },
         "courts": {
           "type": "array",
-          "description": "Bounded court list (max 30 court maps)."
+          "description": "Bounded list (max 30) of match courts, assigned player slots, and live scores."
         },
         "history": {
           "type": "array",
-          "description": "Bounded logged match history list (max 200 match maps)."
+          "description": "Bounded list (max 200) of logged season match history entries."
+        },
+        "editorEmails": {
+          "type": "array",
+          "description": "Bounded list (max 10) of lowercase co-coach emails synchronized from parent workspace."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the coach who last wrote this team document."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when team was created."
+          "description": "Server timestamp when the team was created."
         },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when team was last updated."
+          "description": "Server timestamp when the team was last updated."
         }
       },
       "required": [
@@ -113,6 +137,60 @@
         "players",
         "courts",
         "history",
+        "editorEmails",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoachInvite": {
+      "title": "Co-Coach Invite",
+      "description": "Discovery record allowing an invited co-coach to automatically locate a shared coaching workspace by verified email.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Invite document ID matching the Firestore document ID."
+        },
+        "workspaceOwnerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the workspace owner who issued the invite."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the workspace owner shown in the co-coach switcher."
+        },
+        "coachEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Lowercase Google email address of the invited co-coach."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invite was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invite was created."
+        }
+      },
+      "required": [
+        "id",
+        "workspaceOwnerId",
+        "ownerName",
+        "coachEmail",
         "createdAt",
         "updatedAt"
       ]
@@ -123,13 +201,19 @@
       "schema": {
         "$ref": "#/entities/UserWorkspace"
       },
-      "description": "Root workspace document owned exclusively by the authenticated user."
+      "description": "Workspace root readable and editable by the owner and invited co-coaches; only the owner may manage co-coach access."
     },
     "/users/{userId}/teams/{teamId}": {
       "schema": {
         "$ref": "#/entities/TeamDocument"
       },
-      "description": "Subcollection of JTT teams belonging to the workspace owner."
+      "description": "Teams subcollection readable and editable by the owner and invited co-coaches; only the owner may delete teams or change editorEmails."
+    },
+    "/coachInvites/{inviteId}": {
+      "schema": {
+        "$ref": "#/entities/CoachInvite"
+      },
+      "description": "Private co-coach invite records readable only by the workspace owner and the specifically invited verified email."
     }
   }
 }
