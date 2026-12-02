@@ -249,13 +249,13 @@ export function HomeTab({
     <div className="space-y-3">
       {/* ACTIVE MATCH HERO CARD (PRIMARY MATCH-DAY ANCHOR) */}
       <div className={`rounded-3xl border shadow-md overflow-hidden ${cardSurface}`}>
-        <section className="text-white p-4 space-y-3" style={{ backgroundColor: theme.dark900 }}>
+        <section className="text-white p-3.5 space-y-2.5" style={{ backgroundColor: theme.dark900 }}>
           {/* Tappable Match Header -> Jumps to Check-In Details */}
           <button
             type="button"
             onClick={goMatchDetails}
             aria-label={`Open match details for ${activeTeam.name}`}
-            className="w-full text-left rounded-2xl -m-1.5 p-1.5 space-y-2 hover:bg-white/5 active:bg-white/10 transition"
+            className="block w-full text-left rounded-2xl p-3 space-y-2 hover:bg-white/5 active:bg-white/10 transition"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
