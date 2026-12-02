@@ -63,7 +63,7 @@ export function BottomDock({
   return (
     <nav
       aria-label="Main navigation"
-      className={`fixed bottom-0 inset-x-0 z-30 border-t shadow-lg ${
+      className={`fixed bottom-0 inset-x-0 z-30 border-t shadow-lg pb-[env(safe-area-inset-bottom)] ${
         isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200/90'
       }`}
     >

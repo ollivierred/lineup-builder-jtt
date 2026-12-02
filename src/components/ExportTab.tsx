@@ -15,9 +15,10 @@ import type {
   TemplateKey,
   UiStyles
 } from '../types';
+import { shareOrDownloadScorecardImage } from '../utils/scorecardImage';
 import { getPlayerName } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { ChevronRight, Copy, Info, Trash, X } from './Icons';
+import { Check, ChevronRight, Copy, Info, Share, Trash, X } from './Icons';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -68,8 +69,6 @@ function SwipeableHistoryRow({
     }
   }, [isOpen, isDragging]);
 
-  const getFullDeleteThreshold = (width: number) => Math.max(150, Math.min(220, width * 0.52));
-
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const width = rowRef.current?.offsetWidth || 320;
@@ -109,7 +108,7 @@ function SwipeableHistoryRow({
 
     if (st.locked !== 'x') return;
     const rawOffset = st.baseOffset + dx;
-    const clamped = Math.min(0, Math.max(-st.width * 0.72, rawOffset));
+    const clamped = Math.min(0, Math.max(-SWIPE_REVEAL_PX - 24, rawOffset));
     offsetRef.current = clamped;
     setOffsetX(clamped);
   };
@@ -126,14 +125,6 @@ function SwipeableHistoryRow({
 
     setIsDragging(false);
     const finalOffset = offsetRef.current;
-    const fullThreshold = getFullDeleteThreshold(st.width);
-    if (finalOffset <= -fullThreshold) {
-      offsetRef.current = -st.width;
-      setOffsetX(-st.width);
-      onClose();
-      onDelete(match.id);
-      return;
-    }
 
     if (finalOffset <= -SWIPE_OPEN_THRESHOLD) {
       offsetRef.current = -SWIPE_REVEAL_PX;
@@ -146,15 +137,13 @@ function SwipeableHistoryRow({
     }
   };
 
-  const willFullDelete = isDragging && offsetX <= -getFullDeleteThreshold(dragRef.current?.width || 320);
-
   return (
     <div ref={rowRef} className="relative overflow-hidden select-none">
       {/* REVEALED DELETE BACKDROP */}
       <div
-        className={`absolute inset-0 flex items-center justify-end transition-colors ${
-          willFullDelete ? 'bg-rose-600' : 'bg-rose-500'
-        } ${offsetX < 0 || isOpen || isDragging ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+        className={`absolute inset-0 flex items-center justify-end bg-rose-500 transition-opacity ${
+          offsetX < 0 || isOpen || isDragging ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
       >
         <button
           type="button"
@@ -177,7 +166,7 @@ function SwipeableHistoryRow({
           style={{ minWidth: `${SWIPE_REVEAL_PX}px` }}
         >
           <Trash className="w-4 h-4" />
-          <span>{willFullDelete ? 'Release' : 'Delete'}</span>
+          <span>Delete</span>
         </button>
       </div>
 
@@ -235,8 +224,8 @@ function SwipeableHistoryRow({
             )}
             <span className="text-sm font-extrabold break-words">vs {match.opponent || 'Opponent'}</span>
           </div>
-          <div className={`text-xs mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {match.date} • {match.homeAway || 'Home'} •{' '}
+          <div className={`text-xs mt-0.5 tabular-nums ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            {match.date} · {match.homeAway || 'Home'} ·{' '}
             {(() => {
               const uniqueCount = new Set(
                 (match.entries || []).map((e) => e.playerId).filter(Boolean)
@@ -270,7 +259,7 @@ function EditMatchModal({
   theme,
   ui
 }: EditMatchModalProps) {
-  const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
+  const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus();
 
   const [opponent, setOpponent] = useState(match.opponent || '');
@@ -376,7 +365,7 @@ function EditMatchModal({
         tabIndex={-1}
         className={`relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-3xl border shadow-2xl flex flex-col overflow-hidden outline-none ${cardSurface}`}
       >
-        <div className="px-4 py-3.5 border-b border-slate-200/30 flex items-center justify-between gap-2 shrink-0">
+        <div className={`px-4 py-3.5 border-b flex items-center justify-between gap-2 shrink-0 ${borderLineClass}`}>
           <h2 id="edit-match-modal-title" className="text-base font-extrabold">
             Edit Logged Match
           </h2>
@@ -506,7 +495,7 @@ function EditMatchModal({
                 Tap D (Doubles), S (Singles), or Mx (Mixed) — updates Season Roster Summary
               </p>
             </div>
-            <div className="rounded-2xl border border-slate-200/30 divide-y divide-slate-200/30">
+            <div className={`rounded-2xl border divide-y ${borderLineClass} ${dividerClass}`}>
               {players.length === 0 ? (
                 <div className={`p-4 text-center text-xs ${subtleText}`}>No players on roster.</div>
               ) : (
@@ -515,7 +504,7 @@ function EditMatchModal({
                   return (
                     <div key={p.id} className="px-3 py-2.5 flex items-center justify-between gap-2">
                       <span className="text-sm font-bold truncate">{p.name}</span>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         {formatButtons.map(({ fmt, short }) => {
                           const isOn = activeSet.has(fmt);
                           return (
@@ -525,7 +514,7 @@ function EditMatchModal({
                               aria-label={`${p.name} played ${fmt}`}
                               aria-pressed={isOn}
                               onClick={() => toggleFormat(p.id, fmt)}
-                              className={`min-w-[34px] h-8 px-2 rounded-lg text-xs font-extrabold border transition ${
+                              className={`min-w-[38px] h-9 px-2.5 rounded-lg text-xs font-extrabold border transition ${
                                 isOn ? 'border-transparent shadow-sm' : mutedSurface
                               }`}
                               style={
@@ -547,7 +536,7 @@ function EditMatchModal({
           </div>
         </div>
 
-        <div className="px-4 py-3 border-t border-slate-200/30 grid grid-cols-2 gap-2 shrink-0">
+        <div className={`px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t grid grid-cols-2 gap-2 shrink-0 ${borderLineClass}`}>
           <button type="button" onClick={onClose} {...btnProps('secondary', 'md', 'w-full')}>
             Cancel
           </button>
@@ -582,12 +571,17 @@ interface ExportTabProps {
   setSelectedLogTeamIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   confirmLogSelectedTeams: () => void;
   deleteLoggedMatch: (matchId: string) => void;
+  lastDeletedMatch: { teamId: string; match: MatchHistoryEntry } | null;
+  onUndoDeleteMatch: () => void;
+  onDismissDeletedMatch: () => void;
   updateLoggedMatch: (updated: MatchHistoryEntry) => void;
   lineupTextMessage: string;
   coachTextMessage: string;
   copyPlainText: (text: string, label?: string) => void;
   setSettingsTemplateTab: (tab: TemplateKey) => void;
   openSettingsModal: (tab?: SettingsTab) => void;
+  isTeamLogged: boolean;
+  logActiveTeamFromScorecard: () => void;
   isViewOnlyMode: boolean;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -617,12 +611,17 @@ export function ExportTab({
   setSelectedLogTeamIds,
   confirmLogSelectedTeams,
   deleteLoggedMatch,
+  lastDeletedMatch,
+  onUndoDeleteMatch,
+  onDismissDeletedMatch,
   updateLoggedMatch,
   lineupTextMessage,
   coachTextMessage,
   copyPlainText,
   setSettingsTemplateTab,
   openSettingsModal,
+  isTeamLogged,
+  logActiveTeamFromScorecard,
   isViewOnlyMode,
   showToast,
   isDarkMode,
@@ -630,9 +629,10 @@ export function ExportTab({
   ui
 }: ExportTabProps) {
   const m = activeTeam.matchInfo;
-  const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
+  const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
   const [openSwipeMatchId, setOpenSwipeMatchId] = useState<string | null>(null);
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
+  const [isExportingImage, setIsExportingImage] = useState(false);
   useEffect(() => {
     setOpenSwipeMatchId(null);
     setEditingMatchId(null);
@@ -641,6 +641,29 @@ export function ExportTab({
     ? activeTeam.history.find((h) => h.id === editingMatchId) || null
     : null;
   let flatQuickScoreIdx = 0;
+
+  const handleShareScorecardImage = async () => {
+    if (isExportingImage) return;
+    setIsExportingImage(true);
+    try {
+      const outcome = await shareOrDownloadScorecardImage({
+        team: activeTeam,
+        doublesCourts,
+        singlesCourts,
+        subs,
+        ourGames,
+        oppGames,
+        theme
+      });
+      if (outcome === 'downloaded') {
+        showToast('Scorecard image saved');
+      }
+    } catch {
+      showToast('Could not create scorecard image');
+    } finally {
+      setIsExportingImage(false);
+    }
+  };
 
   const subTabs: Array<[ExportSubTab, string]> = [
     ['messages', 'Messages'],
@@ -658,7 +681,7 @@ export function ExportTab({
       <div
         role="tablist"
         aria-label="Export sections"
-        className={`grid grid-cols-3 p-1 rounded-2xl border shadow-sm gap-1 ${cardSurface}`}
+        className={`max-w-lg mx-auto w-full grid grid-cols-3 p-1 rounded-2xl border shadow-sm gap-1 ${cardSurface}`}
       >
         {subTabs.map(([id, lbl]) => (
           <button
@@ -682,9 +705,9 @@ export function ExportTab({
       {/* SUB-TAB: SCORECARD */}
       {exportSubTab === 'scorecard' && (
         (m.homeAway || 'Home') === 'Away' ? (
-          <section className={`rounded-2xl border shadow-sm p-5 text-center space-y-3 ${cardSurface}`}>
+          <section className={`max-w-2xl mx-auto w-full rounded-2xl border shadow-sm p-5 text-center space-y-3 ${cardSurface}`}>
             {teams.length > 1 && (
-              <div className="pb-2 border-b border-slate-200/30 text-center">
+              <div className={`pb-2 border-b text-center ${borderLineClass}`}>
                 <div className="text-sm font-extrabold break-words">{activeTeam.name}</div>
                 <div className={`text-xs font-semibold ${subtleText}`}>Away Match</div>
               </div>
@@ -713,7 +736,21 @@ export function ExportTab({
             </div>
           </section>
         ) : (
-          <section className="space-y-3">
+          <section className="max-w-2xl mx-auto w-full space-y-3">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className={`text-xs font-semibold truncate ${subtleText}`}>
+                Tap any court for opponents &amp; tiebreaks
+              </span>
+              <button
+                type="button"
+                disabled={isExportingImage}
+                onClick={handleShareScorecardImage}
+                {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap')}
+              >
+                <Share className="w-3.5 h-3.5" />
+                <span>{isExportingImage ? 'Creating...' : 'Share Image'}</span>
+              </button>
+            </div>
             <div className={`rounded-2xl border shadow-sm overflow-hidden ${cardSurface}`}>
               <div className={`border-b px-3.5 py-3.5 text-center space-y-1.5 ${mutedSurface}`}>
                 <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
@@ -726,18 +763,18 @@ export function ExportTab({
                   <span className="break-words text-left">{m.opponent.trim() || 'Opponent'}</span>
                 </div>
 
-                <div className="flex items-center justify-center gap-3 text-3xl font-black leading-none pt-1">
+                <div className="flex items-center justify-center gap-3 text-3xl font-black leading-none pt-1 tabular-nums">
                   <span className={ourGames > oppGames ? 'text-emerald-600 dark:text-emerald-400' : ''}>{ourGames}</span>
                   <span className="text-slate-400 font-bold" aria-hidden="true">-</span>
                   <span className={oppGames > ourGames ? 'text-emerald-600 dark:text-emerald-400' : ''}>{oppGames}</span>
                 </div>
 
-                <div className={`pt-1 text-xs font-medium ${subtleText}`}>
-                  {m.date || 'Match Day'} • {m.location.trim() || '—'}
+                <div className={`pt-1 text-xs font-medium tabular-nums ${subtleText}`}>
+                  {m.date || 'Match Day'} · {m.location.trim() || '—'}
                 </div>
               </div>
 
-              <div className="divide-y divide-slate-200/30">
+              <div className={`divide-y ${dividerClass}`}>
                 {[
                   { title: `${m.doublesTime || 'Time TBD'} - Doubles`, courts: doublesCourts },
                   { title: `${m.singlesTime || 'Time TBD'} - Singles`, courts: singlesCourts }
@@ -745,10 +782,10 @@ export function ExportTab({
                   .filter((sec) => sec.courts.length > 0)
                   .map((sec) => (
                     <div key={sec.title}>
-                      <div className={`px-3.5 py-2.5 border-b border-slate-200/30 text-xs font-extrabold uppercase tracking-wide ${subtleText} ${mutedSurface}`}>
+                      <div className={`px-3.5 py-2.5 border-b text-xs font-extrabold uppercase tracking-wide ${borderLineClass} ${subtleText} ${mutedSurface}`}>
                         {sec.title}
                       </div>
-                      <div className="divide-y divide-slate-200/30">
+                      <div className={`divide-y ${dividerClass}`}>
                         {sec.courts.map((c) => {
                           const ourNames = c.slots.map((pid) => getPlayerName(activeTeam, pid) || 'Open');
                           const oppNames = (c.oppNames || []).filter(Boolean);
@@ -851,9 +888,41 @@ export function ExportTab({
               </div>
 
               {subs.length > 0 && (
-                <div className={`px-3.5 py-3 border-t border-slate-200/30 text-xs leading-relaxed ${mutedSurface}`}>
+                <div className={`px-3.5 py-3 border-t text-xs leading-relaxed ${borderLineClass} ${mutedSurface}`}>
                   <span className="font-extrabold">Matchplay / Subs:</span> {subs.map((s) => s.name).join(', ')}
                 </div>
+              )}
+            </div>
+
+            <div className={`rounded-2xl border shadow-sm px-3.5 py-3 flex items-center justify-between gap-2.5 ${cardSurface}`}>
+              {isTeamLogged ? (
+                <>
+                  <div className="min-w-0 flex items-center gap-1.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Match logged to History</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExportSubTab('history')}
+                    {...btnProps('secondary', 'sm', 'shrink-0')}
+                  >
+                    View History
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className={`text-sm font-bold leading-snug ${subtleText}`}>
+                    Done scoring? Save to Season History
+                  </span>
+                  <button
+                    type="button"
+                    onClick={logActiveTeamFromScorecard}
+                    {...btnProps('primary', 'sm', 'shrink-0 whitespace-nowrap')}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Log Match</span>
+                  </button>
+                </>
               )}
             </div>
           </section>
@@ -862,14 +931,14 @@ export function ExportTab({
 
       {/* SUB-TAB: HISTORY */}
       {exportSubTab === 'history' && (
-        <div className="space-y-3.5">
-          <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 items-start">
+          <section className={`lg:col-span-7 min-w-0 rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-extrabold">Match Log</h2>
-                <p className={`text-xs mt-0.5 ${subtleText}`}>
+                <p className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
                   {activeTeam.history.length} match{activeTeam.history.length === 1 ? '' : 'es'} recorded
-                  {activeTeam.history.length > 0 ? ' • Tap to edit • Swipe to delete' : ''}
+                  {activeTeam.history.length > 0 ? ' · Tap to edit · Swipe to delete' : ''}
                 </p>
               </div>
               {!isLogTeamPickerOpen && (
@@ -927,7 +996,43 @@ export function ExportTab({
               </div>
             )}
 
-            <div className="divide-y divide-slate-200/30">
+            {lastDeletedMatch && lastDeletedMatch.teamId === activeTeam.id && (
+              <div
+                role="status"
+                className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2.5 ${
+                  isDarkMode
+                    ? 'bg-amber-500/15 border-amber-400/40 text-amber-100'
+                    : 'bg-amber-50 border-amber-300 text-amber-950'
+                }`}
+              >
+                <span className="text-xs font-semibold leading-snug min-w-0 break-words">
+                  Removed vs {lastDeletedMatch.match.opponent || 'Opponent'} ({lastDeletedMatch.match.date})
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onUndoDeleteMatch}
+                    {...btnProps('primary', 'sm', 'min-h-[36px] px-3')}
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onDismissDeletedMatch}
+                    aria-label="Dismiss undo notice"
+                    className={`min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg transition-colors ${
+                      isDarkMode
+                        ? 'text-amber-200/80 hover:bg-amber-400/20'
+                        : 'text-amber-800/80 hover:bg-amber-200/60'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className={`divide-y ${dividerClass}`}>
               {activeTeam.history.length === 0 ? (
                 <p className={`py-4 text-center text-sm ${subtleText}`}>No matches logged yet.</p>
               ) : (
@@ -949,16 +1054,16 @@ export function ExportTab({
             </div>
           </section>
 
-          <section className={`rounded-2xl border shadow-sm p-4 space-y-2.5 ${cardSurface}`}>
+          <section className={`lg:col-span-5 min-w-0 rounded-2xl border shadow-sm p-4 space-y-2.5 ${cardSurface}`}>
             <h2 className="text-base font-extrabold">Season Roster Summary</h2>
-            <div className="divide-y divide-slate-200/30">
+            <div className={`divide-y ${dividerClass}`}>
               {activeTeam.players.map((p) => {
                 const st = playerStats[p.id] || { totalPlayed: 0, doubles: 0, singles: 0, timesOut: 0 };
                 return (
                   <div key={p.id} className="py-2.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                     <span className="text-sm font-bold break-words">{p.name}</span>
-                    <span className={`text-xs font-semibold shrink-0 ${subtleText}`}>
-                      Played {st.totalPlayed} ({st.doubles}D / {st.singles}S) • Out {st.timesOut}
+                    <span className={`text-xs font-semibold shrink-0 tabular-nums ${subtleText}`}>
+                      Played {st.totalPlayed} ({st.doubles}D / {st.singles}S) · Out {st.timesOut}
                     </span>
                   </div>
                 );
@@ -970,7 +1075,7 @@ export function ExportTab({
 
       {/* SUB-TAB: MESSAGES */}
       {exportSubTab === 'messages' && (
-        <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+        <section className={`max-w-2xl mx-auto w-full rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <h2 className="text-base font-extrabold">Match Messages</h2>
@@ -997,7 +1102,7 @@ export function ExportTab({
           <div
             role="tablist"
             aria-label="Export message type"
-            className={`grid grid-cols-2 p-1 rounded-xl ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+            className={`grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
           >
             {messageModes.map(([id, lbl]) => (
               <button
@@ -1006,13 +1111,7 @@ export function ExportTab({
                 role="tab"
                 aria-selected={exportMessageMode === id}
                 onClick={() => setExportMessageMode(id)}
-                className={`min-h-[36px] py-2 rounded-lg text-sm transition ${
-                  exportMessageMode === id
-                    ? 'bg-white text-slate-900 font-bold shadow-sm'
-                    : isDarkMode
-                      ? 'font-semibold text-slate-300 hover:text-white'
-                      : 'font-semibold text-slate-600 hover:text-slate-900'
-                }`}
+                {...segmentedTabProps(exportMessageMode === id, 'py-2 text-sm')}
               >
                 {lbl}
               </button>

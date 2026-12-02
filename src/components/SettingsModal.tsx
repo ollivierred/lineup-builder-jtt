@@ -32,6 +32,7 @@ import {
   Users,
   X
 } from './Icons';
+import { PWAInstallButton } from './PWAControls';
 
 interface SettingsModalProps {
   appState: AppState;
@@ -160,7 +161,7 @@ export function SettingsModal({
   theme,
   ui
 }: SettingsModalProps) {
-  const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
+  const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
   const dialogRef = useDialogFocus();
   const [newPlayerPhone, setNewPlayerPhone] = useState('');
   const [editingPhonePlayerId, setEditingPhonePlayerId] = useState<string | null>(null);
@@ -179,7 +180,7 @@ export function SettingsModal({
     ? 'bg-slate-950 text-slate-100 border-slate-800'
     : 'text-slate-900 border-slate-200/80';
   const groupCardBg = `border shadow-sm ${cardSurface}`;
-  const groupDivide = isDarkMode ? 'divide-slate-800' : 'divide-slate-200/70';
+  const groupDivide = dividerClass;
   const rowInteractive = isDarkMode
     ? 'hover:bg-slate-800/60 active:bg-slate-800'
     : 'hover:bg-slate-50 active:bg-slate-100/80';
@@ -289,7 +290,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
@@ -340,9 +341,9 @@ export function SettingsModal({
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* 0. SETTINGS HUB */}
           {isHub && (
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-6 space-y-3">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-3.5">
               {/* Block 1: Account / Cloud Sync Profile Card -> Opens Co-Coaches & Workspaces */}
-              <div className={`rounded-3xl overflow-hidden ${groupCardBg}`}>
+              <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
                 <button
                   type="button"
                   onClick={() => navigateSection('sync')}
@@ -408,7 +409,7 @@ export function SettingsModal({
               )}
 
               {/* Block 3: Unified Grouped Settings Menu List */}
-              <div className={`rounded-3xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
+              <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
                 <button
                   type="button"
                   onClick={() => navigateSection('roster')}
@@ -419,6 +420,7 @@ export function SettingsModal({
                   <span className={`text-sm font-medium tabular-nums shrink-0 ${rowMetaTone}`}>
                     {totalPlayers}
                   </span>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
                 <button
@@ -429,6 +431,7 @@ export function SettingsModal({
                   <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Message Templates</span>
                   <span className={`text-sm font-medium tabular-nums shrink-0 ${rowMetaTone}`}>3</span>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
                 <button
@@ -438,9 +441,10 @@ export function SettingsModal({
                 >
                   <LayoutGrid className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Teams</span>
-                  <span className={`text-sm font-medium truncate max-w-[140px] shrink-0 ${rowMetaTone}`}>
+                  <span className={`text-sm font-medium truncate max-w-[125px] shrink-0 ${rowMetaTone}`}>
                     {activeTeam.name}
                   </span>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
                 <button
@@ -451,6 +455,7 @@ export function SettingsModal({
                   <Download className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Backups &amp; Restore</span>
                   <span className={`text-sm font-medium shrink-0 ${rowMetaTone}`}>.json</span>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
                 <button
@@ -526,10 +531,16 @@ export function SettingsModal({
                     />
                   </span>
                 </button>
+                <PWAInstallButton
+                  theme={theme}
+                  isDarkMode={isDarkMode}
+                  variant="settings-row"
+                  onInstalled={() => showToast('App installed!')}
+                />
               </div>
 
               {/* Block 4: Separated Destructive Action Card */}
-              <div className={`rounded-3xl overflow-hidden ${groupCardBg}`}>
+              <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -778,7 +789,7 @@ export function SettingsModal({
                   </div>
                 )}
 
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 pb-4">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
                   <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
                     {activeTeam.players.length === 0 ? (
                       <div className={`p-6 text-center text-sm ${rowMetaTone}`}>
@@ -901,13 +912,11 @@ export function SettingsModal({
 
           {/* 2. TEMPLATES DETAIL VIEW */}
           {settingsTab === 'templates' && (
-            <div className="p-4 flex-1 min-h-0 flex flex-col space-y-3">
+            <div className="p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] flex-1 min-h-0 flex flex-col space-y-3.5">
               <div
                 role="tablist"
                 aria-label="Template types"
-                className={`grid grid-cols-3 p-1 rounded-xl shrink-0 ${
-                  isDarkMode ? 'bg-slate-900 border border-slate-800' : 'bg-slate-200/75'
-                }`}
+                className={`grid grid-cols-3 p-1 rounded-xl gap-1 shrink-0 ${segmentedTrack}`}
               >
                 {templateTabs.map(([id, lbl]) => (
                   <button
@@ -916,13 +925,7 @@ export function SettingsModal({
                     role="tab"
                     aria-selected={settingsTemplateTab === id}
                     onClick={() => setSettingsTemplateTab(id)}
-                    className={`py-2 px-1 rounded-lg text-xs transition truncate ${
-                      settingsTemplateTab === id
-                        ? 'bg-white text-slate-900 font-bold shadow-sm'
-                        : isDarkMode
-                          ? 'font-semibold text-slate-300 hover:text-white'
-                          : 'font-semibold text-slate-600 hover:text-slate-900'
-                    }`}
+                    {...segmentedTabProps(settingsTemplateTab === id, 'py-2 px-1 text-xs truncate')}
                   >
                     {lbl}
                   </button>
@@ -1010,7 +1013,7 @@ export function SettingsModal({
 
           {/* 3. TEAMS DETAIL VIEW */}
           {settingsTab === 'teams' && (
-            <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4">
+            <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
               <div className={`rounded-2xl p-4 space-y-2 ${groupCardBg}`}>
                 <label htmlFor="active-team-name-input" className="block text-sm font-extrabold">
                   Active Team Name
@@ -1029,7 +1032,7 @@ export function SettingsModal({
               </div>
 
               <div className="space-y-2">
-                <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
+                <div className={`px-1 text-xs font-bold uppercase tracking-wider tabular-nums ${rowMetaTone}`}>
                   Teams ({appState.teams.length})
                 </div>
                 <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
@@ -1039,7 +1042,7 @@ export function SettingsModal({
                       <div key={t.id} className="px-4 py-3 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-sm font-extrabold truncate">{t.name}</div>
-                          <div className={`text-xs ${rowMetaTone}`}>
+                          <div className={`text-xs tabular-nums ${rowMetaTone}`}>
                             {t.players.length} {t.players.length === 1 ? 'player' : 'players'}
                           </div>
                         </div>
@@ -1127,7 +1130,7 @@ export function SettingsModal({
 
           {/* 4. CO-COACHES & SYNC DETAIL VIEW */}
           {settingsTab === 'sync' && (
-            <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4">
+            <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
               {cloudUser ? (
                 <>
                   <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
@@ -1316,7 +1319,7 @@ export function SettingsModal({
 
           {/* 5. BACKUPS & RESTORE DETAIL VIEW (Backup File) */}
           {settingsTab === 'backup' && (
-            <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4">
+            <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
               <div className="space-y-2">
                 <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
                   Backup File (.json)

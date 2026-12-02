@@ -26,6 +26,28 @@ export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
     ? 'bg-slate-950 border-slate-700 text-slate-100'
     : 'bg-white border-slate-200 text-slate-900';
   const subtleText = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+  const dividerClass = isDarkMode ? 'divide-slate-800' : 'divide-slate-200/75';
+  const borderLineClass = isDarkMode ? 'border-slate-800' : 'border-slate-200/80';
+  const segmentedTrack = isDarkMode
+    ? 'bg-slate-800/90 border border-slate-700/60'
+    : 'bg-slate-100 border border-slate-200/70';
+
+  const segmentedTabProps = (active: boolean, extraClass = '') => {
+    if (active) {
+      return {
+        className: `min-h-[36px] rounded-lg transition shadow-sm font-extrabold ${
+          isDarkMode ? 'bg-slate-950' : 'bg-white text-slate-900'
+        } ${extraClass}`.trim(),
+        style: isDarkMode ? { color: theme.accent400 } : undefined
+      };
+    }
+    return {
+      className: `min-h-[36px] rounded-lg transition font-semibold ${
+        isDarkMode ? 'text-slate-400 hover:text-slate-100' : 'text-slate-600 hover:text-slate-900'
+      } ${extraClass}`.trim(),
+      style: undefined
+    };
+  };
 
   const btnProps: BtnPropsFn = (variant: BtnVariant = 'secondary', size: BtnSize = 'md', extraClass = '') => {
     const base =
@@ -65,5 +87,15 @@ export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
     };
   };
 
-  return { cardSurface, mutedSurface, inputSurface, subtleText, btnProps };
+  return {
+    cardSurface,
+    mutedSurface,
+    inputSurface,
+    subtleText,
+    dividerClass,
+    borderLineClass,
+    segmentedTrack,
+    segmentedTabProps,
+    btnProps
+  };
 };

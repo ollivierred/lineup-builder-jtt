@@ -25,11 +25,11 @@ export function SquadSheetModal({
   theme,
   ui
 }: SquadSheetModalProps) {
-  const { cardSurface, btnProps } = ui;
+  const { cardSurface, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus();
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/55 flex items-end justify-center p-3"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="squad-sheet-title"
@@ -81,7 +81,7 @@ export function SquadSheetModal({
             );
           })}
         </div>
-        <div className="pt-1 border-t border-slate-200/30">
+        <div className={`pt-2 border-t ${borderLineClass}`}>
           <button
             type="button"
             onClick={() => {
@@ -121,7 +121,7 @@ export function ResetWeekModal({
   const dialogRef = useDialogFocus();
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="reset-modal-title"
@@ -224,14 +224,14 @@ export function SlotPickerModal({
   theme,
   ui
 }: SlotPickerModalProps) {
-  const { cardSurface, mutedSurface, subtleText, btnProps } = ui;
+  const { cardSurface, subtleText, dividerClass, btnProps } = ui;
   const dialogRef = useDialogFocus();
   const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
   const waveLabel = activeSlotCourt.timeSlot === '1st Hr' ? 'Doubles' : 'Singles';
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="slot-picker-title"
@@ -246,14 +246,14 @@ export function SlotPickerModal({
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 id="slot-picker-title" className="text-base font-black">Assign {activeSlotCourt.label}</h2>
-            <p className={`text-xs mt-0.5 ${subtleText}`}>{waveLabel} • Available (IN) Players</p>
+            <p className={`text-xs mt-0.5 ${subtleText}`}>{waveLabel} · Available (IN) Players</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close picker" {...btnProps('secondary', 'icon')}>
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="overflow-y-auto divide-y divide-slate-200/30 flex-1">
+        <div className={`overflow-y-auto divide-y flex-1 ${dividerClass}`}>
           {activeSlotCourt.slots[activeSlotPicker.slotIdx] && (
             <div className="pb-2">
               <button
@@ -284,16 +284,16 @@ export function SlotPickerModal({
                   className="w-full py-3 px-2 flex items-center justify-between gap-2 text-left hover:bg-slate-500/10 rounded-xl"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                    <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
                       <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
                       {p.gender && (
-                        <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
+                        <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
                           {p.gender}
                         </span>
                       )}
                     </div>
-                    <div className={`text-xs mt-0.5 ${subtleText}`}>
-                      Played {st.totalPlayed} • Out {st.timesOut}
+                    <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
+                      Played {st.totalPlayed} · Out {st.timesOut}
                     </div>
                   </div>
                   {p.id === currentPid ? (
@@ -353,7 +353,7 @@ export function ScorecardCourtDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="scorecard-drawer-title"

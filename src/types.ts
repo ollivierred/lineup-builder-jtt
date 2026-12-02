@@ -137,10 +137,16 @@ export interface BtnStyleProps {
 
 export type BtnPropsFn = (variant?: BtnVariant, size?: BtnSize, extraClass?: string) => BtnStyleProps;
 
+export type SegmentedTabPropsFn = (active: boolean, extraClass?: string) => BtnStyleProps;
+
 export interface UiStyles {
   cardSurface: string;
   mutedSurface: string;
   inputSurface: string;
   subtleText: string;
+  dividerClass: string;
+  borderLineClass: string;
+  segmentedTrack: string;
+  segmentedTabProps: SegmentedTabPropsFn;
   btnProps: BtnPropsFn;
 }

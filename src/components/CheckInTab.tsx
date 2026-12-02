@@ -175,7 +175,7 @@ export function CheckInTab({
   ui
 }: CheckInTabProps) {
   const m = activeTeam.matchInfo;
-  const { cardSurface, mutedSurface, inputSurface, subtleText, btnProps } = ui;
+  const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
   const doublesTimeRef = useRef<HTMLInputElement | null>(null);
   const singlesTimeRef = useRef<HTMLInputElement | null>(null);
   const [textedKeys, setTextedKeys] = useState<Set<string>>(() => new Set());
@@ -212,7 +212,7 @@ export function CheckInTab({
       <div
         role="tablist"
         aria-label="Check-in sections"
-        className={`grid grid-cols-3 p-1 rounded-2xl border shadow-sm gap-1 ${cardSurface}`}
+        className={`max-w-lg mx-auto w-full grid grid-cols-3 p-1 rounded-2xl border shadow-sm gap-1 ${cardSurface}`}
       >
         {subTabs.map(([id, lbl]) => (
           <button
@@ -235,12 +235,12 @@ export function CheckInTab({
 
       {/* SUB-TAB 1: DETAILS */}
       {checkInSubTab === 'details' && (
-        <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+        <section className={`max-w-2xl mx-auto w-full rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
           <div className="flex items-start justify-between gap-2.5">
             <div className="min-w-0">
-              <h2 className="text-base font-extrabold truncate">{activeTeam.name}</h2>
+              <h2 className="text-base font-extrabold">Match Details</h2>
               <p className={`text-xs font-semibold mt-0.5 leading-snug ${subtleText}`}>
-                {isDetailsLocked ? 'Match Details · Locked' : 'Match Details'}
+                {isDetailsLocked ? 'Locked · Tap Unlock to edit' : 'Date, opponent, location & court times'}
               </p>
             </div>
             <button
@@ -447,8 +447,8 @@ export function CheckInTab({
         const missingPhoneCount = Math.max(0, targetPlayers.length - targetPlayersWithPhone.length);
 
         return (
-          <div className="space-y-3.5">
-            <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 items-start">
+            <section className={`lg:col-span-6 min-w-0 rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="text-base font-extrabold">Check-In Messages</h2>
@@ -473,20 +473,14 @@ export function CheckInTab({
               <div
                 role="tablist"
                 aria-label="Check-in message type"
-                className={`grid grid-cols-2 p-1 rounded-xl ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+                className={`grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={checkInTextMode === 'initial'}
                   onClick={() => setCheckInTextMode('initial')}
-                  className={`py-2 rounded-lg text-sm transition ${
-                    checkInTextMode === 'initial'
-                      ? 'bg-white text-slate-900 font-bold shadow-sm'
-                      : isDarkMode
-                        ? 'font-semibold text-slate-300 hover:text-white'
-                        : 'font-semibold text-slate-600 hover:text-slate-900'
-                  }`}
+                  {...segmentedTabProps(checkInTextMode === 'initial', 'py-2 text-sm')}
                 >
                   Availability
                 </button>
@@ -495,13 +489,7 @@ export function CheckInTab({
                   role="tab"
                   aria-selected={checkInTextMode === 'followup'}
                   onClick={() => setCheckInTextMode('followup')}
-                  className={`py-2 rounded-lg text-sm transition ${
-                    checkInTextMode === 'followup'
-                      ? 'bg-white text-slate-900 font-bold shadow-sm'
-                      : isDarkMode
-                        ? 'font-semibold text-slate-300 hover:text-white'
-                        : 'font-semibold text-slate-600 hover:text-slate-900'
-                  }`}
+                  {...segmentedTabProps(checkInTextMode === 'followup', 'py-2 text-sm tabular-nums')}
                 >
                   Follow-Up ({pendingCount})
                 </button>
@@ -524,7 +512,7 @@ export function CheckInTab({
               </div>
             </section>
 
-            <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+            <section className={`lg:col-span-6 min-w-0 rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h3 className="text-sm font-extrabold">Text Parent</h3>
@@ -565,7 +553,7 @@ export function CheckInTab({
                 </div>
               ) : (
                 <>
-                  <div className="divide-y divide-slate-200/30">
+                  <div className={`divide-y ${dividerClass}`}>
                     {targetPlayersWithPhone.map((p) => {
                       const personalMsg = buildPersonalizedCheckInMessage(
                         activeCheckInTemplate,
@@ -634,12 +622,12 @@ export function CheckInTab({
 
       {/* SUB-TAB 3: PLAYERS */}
       {checkInSubTab === 'players' && (
-        <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
+        <section className={`max-w-2xl mx-auto w-full rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-extrabold">Player Availability</h2>
-              <p className={`text-xs mt-0.5 ${subtleText}`}>
-                {inCount} IN • {pendingCount} Pending • {outCount} OUT
+              <p className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
+                {inCount} IN · {pendingCount} Pending · {outCount} OUT
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -655,7 +643,7 @@ export function CheckInTab({
           <div
             role="group"
             aria-label="Filter players by availability"
-            className={`grid grid-cols-4 p-1 rounded-xl gap-1 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+            className={`grid grid-cols-4 p-1 rounded-xl gap-1 ${segmentedTrack}`}
           >
             {filterTabs.map(([id, lbl]) => (
               <button
@@ -663,20 +651,14 @@ export function CheckInTab({
                 type="button"
                 aria-pressed={rosterFilter === id}
                 onClick={() => setRosterFilter(id)}
-                className={`py-2 px-1 rounded-lg text-xs truncate transition ${
-                  rosterFilter === id
-                    ? 'bg-white text-slate-900 font-extrabold shadow-sm'
-                    : isDarkMode
-                      ? 'font-semibold text-slate-300 hover:text-white'
-                      : 'font-semibold text-slate-600 hover:text-slate-900'
-                }`}
+                {...segmentedTabProps(rosterFilter === id, 'py-2 px-1 text-xs truncate tabular-nums')}
               >
                 {lbl}
               </button>
             ))}
           </div>
 
-          <div className="divide-y divide-slate-200/30">
+          <div className={`divide-y ${dividerClass}`}>
             {(() => {
               const filteredPlayers = activeTeam.players.filter(
                 (p) => rosterFilter === 'all' || p.status === rosterFilter
@@ -692,10 +674,10 @@ export function CheckInTab({
               }
               return filteredPlayers.map((p) => (
                 <div key={p.id} className="py-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                  <div className="min-w-0 flex items-baseline gap-1.5 flex-wrap">
                     <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
                     {p.gender && (
-                      <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
+                      <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
                         {p.gender}
                       </span>
                     )}
@@ -703,14 +685,14 @@ export function CheckInTab({
                   <div
                     role="group"
                     aria-label={`Availability for ${p.name}`}
-                    className={`inline-flex rounded-full p-0.5 shrink-0 border border-slate-200/40 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+                    className={`inline-flex rounded-full p-0.5 shrink-0 ${segmentedTrack}`}
                   >
                     <button
                       type="button"
                       aria-label={`Mark ${p.name} IN`}
                       aria-pressed={p.status === 'in'}
                       onClick={() => setPlayerStatus(p.id, 'in')}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                      className={`min-h-[36px] min-w-[40px] px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
                         p.status === 'in' ? 'bg-emerald-500 text-white shadow-sm' : subtleText
                       }`}
                     >
@@ -721,7 +703,7 @@ export function CheckInTab({
                       aria-label={`Mark ${p.name} pending`}
                       aria-pressed={p.status === 'pending'}
                       onClick={() => setPlayerStatus(p.id, 'pending')}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                      className={`min-h-[36px] min-w-[38px] px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
                         p.status === 'pending' ? 'bg-amber-400 text-slate-900 shadow-sm' : subtleText
                       }`}
                     >
@@ -732,7 +714,7 @@ export function CheckInTab({
                       aria-label={`Mark ${p.name} OUT`}
                       aria-pressed={p.status === 'out'}
                       onClick={() => setPlayerStatus(p.id, 'out')}
-                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                      className={`min-h-[36px] min-w-[44px] px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
                         p.status === 'out' ? 'bg-rose-500 text-white shadow-sm' : subtleText
                       }`}
                     >

@@ -156,7 +156,7 @@ export function HomeTab({
   ui
 }: HomeTabProps) {
   const m = activeTeam.matchInfo;
-  const { cardSurface, subtleText, btnProps } = ui;
+  const { cardSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
 
   const teamStatuses = teams.map((t) => getTeamDashboardStatus(t, sessionLoggedTeamIds));
   const activeStatus =
@@ -246,9 +246,10 @@ export function HomeTab({
           };
 
   return (
-    <div className="space-y-3">
-      {/* ACTIVE MATCH HERO CARD (PRIMARY MATCH-DAY ANCHOR) */}
-      <div className={`rounded-3xl border shadow-md overflow-hidden ${cardSurface}`}>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 items-start">
+      <div className="lg:col-span-7 space-y-3.5 min-w-0">
+        {/* ACTIVE MATCH HERO CARD (PRIMARY MATCH-DAY ANCHOR) */}
+        <div className={`rounded-3xl border shadow-md overflow-hidden ${cardSurface}`}>
         <section className="text-white p-3.5 space-y-2.5" style={{ backgroundColor: theme.dark900 }}>
           {/* Tappable Match Header -> Jumps to Check-In Details */}
           <button
@@ -264,7 +265,7 @@ export function HomeTab({
                 </h2>
                 <div className="text-xs font-extrabold uppercase tracking-wide mt-1 tabular-nums" style={{ color: theme.accent400 }}>
                   {m.date || 'Date TBD'}
-                  {m.checkInTime ? ` • ${m.checkInTime}` : ''}
+                  {m.checkInTime ? ` · ${m.checkInTime}` : ''}
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -287,10 +288,10 @@ export function HomeTab({
 
             <div className="space-y-0.5">
               <p className="text-sm font-medium text-slate-200 leading-snug">
-                vs {m.opponent || 'Opponent TBD'} • {m.location || 'Site TBD'}
+                vs {m.opponent || 'Opponent TBD'} · {m.location || 'Site TBD'}
               </p>
               <p className="text-xs font-semibold text-slate-400 tabular-nums">
-                Doubles {m.doublesTime || '—'} • Singles {m.singlesTime || '—'}
+                Doubles {m.doublesTime || '—'} · Singles {m.singlesTime || '—'}
               </p>
             </div>
           </button>
@@ -401,11 +402,11 @@ export function HomeTab({
         </section>
 
         {/* ATTACHED DETAILS STATUS & SEASON RECORD STRIP */}
-        <div className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+        <div className="px-4 py-1 flex items-center justify-between gap-3 text-xs">
           <button
             type="button"
             onClick={goMatchDetails}
-            className="inline-flex items-center gap-1.5 min-w-0 truncate hover:opacity-80 transition"
+            className="min-h-[40px] py-2 inline-flex items-center gap-1.5 min-w-0 truncate hover:opacity-80 transition"
           >
             {isDetailsLocked ? (
               <>
@@ -428,7 +429,7 @@ export function HomeTab({
               setExportSubTab('history');
               navigateStep(3);
             }}
-            className="min-w-0 truncate text-right hover:opacity-80 shrink-0 max-w-[55%] transition"
+            className="min-h-[40px] py-2 min-w-0 truncate text-right hover:opacity-80 shrink-0 max-w-[55%] transition"
           >
             <span className={subtleText}>Season: </span>
             <span className="font-extrabold tabular-nums">{seasonSummary}</span>
@@ -449,12 +450,13 @@ export function HomeTab({
           {primaryAction.icon === 'arrow' && <ArrowRight className="w-3.5 h-3.5" />}
         </button>
       </div>
+      </div>
 
       {/* MY TEAMS CARD */}
-      <div className={`rounded-2xl border shadow-sm ${cardSurface}`}>
+      <div className={`lg:col-span-5 min-w-0 rounded-2xl border shadow-sm ${cardSurface}`}>
         <div
-          className={`px-3.5 py-2.5 rounded-t-2xl border-b flex items-center justify-between gap-2 ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/80' : 'border-slate-200/80 bg-slate-50/90'
+          className={`px-3.5 py-2 rounded-t-2xl border-b flex items-center justify-between gap-2 ${borderLineClass} ${
+            isDarkMode ? 'bg-slate-900/80' : 'bg-slate-50/90'
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -467,18 +469,18 @@ export function HomeTab({
             type="button"
             onClick={openResetConfirmModal}
             aria-label="Reset teams for next week"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition ${
+            className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition ${
               isDarkMode
                 ? 'bg-slate-800 text-slate-300 hover:text-rose-300 hover:bg-rose-500/15'
                 : 'bg-slate-200/70 text-slate-700 hover:text-rose-600 hover:bg-rose-500/10'
             }`}
           >
-            <RotateCcw className="w-3 h-3" />
+            <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
           </button>
         </div>
 
-        <div className={`divide-y rounded-b-2xl overflow-hidden ${isDarkMode ? 'divide-slate-800/80' : 'divide-slate-200/70'}`}>
+        <div className={`divide-y rounded-b-2xl overflow-hidden ${dividerClass}`}>
           {teamStatuses.map((s) => {
             const isSelected = s.team.id === activeTeam.id;
             return (
@@ -509,7 +511,7 @@ export function HomeTab({
                     <div className="text-sm font-black truncate">{s.team.name}</div>
                     <div className={`text-xs font-semibold truncate tabular-nums ${subtleText}`}>
                       {s.team.matchInfo.date || 'Date TBD'}
-                      {s.team.matchInfo.checkInTime ? ` • ${s.team.matchInfo.checkInTime}` : ''} · {s.inCount}/
+                      {s.team.matchInfo.checkInTime ? ` · ${s.team.matchInfo.checkInTime}` : ''} · {s.inCount}/
                       {s.minPlayersNeeded} IN · {s.filledSlots}/{s.totalSlots} spots
                     </div>
                   </div>

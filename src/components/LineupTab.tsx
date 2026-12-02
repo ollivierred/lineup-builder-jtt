@@ -46,7 +46,7 @@ export function LineupTab({
   const subsSectionRef = useRef<HTMLElement | null>(null);
 
   const m = activeTeam.matchInfo;
-  const { cardSurface, subtleText, btnProps } = ui;
+  const { cardSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
 
   useEffect(() => {
     setSwapSource(null);
@@ -109,7 +109,7 @@ export function LineupTab({
       : null;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3.5">
       {/* TOP TOOLBAR */}
       <div className="flex items-center justify-between gap-2">
         <button type="button" onClick={smartAutoFillLineup} {...btnProps('primary', 'md', 'whitespace-nowrap shrink-0')}>
@@ -180,130 +180,132 @@ export function LineupTab({
         </div>
       )}
 
-      {/* REFINED VERTICAL MATCH CARDS */}
-      {waves.map((group) => (
-        <section key={group.wave} className="space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <h2 className={`text-xs font-extrabold uppercase tracking-wider ${subtleText}`}>{group.title}</h2>
-            {group.time && <span className={`text-xs font-bold tabular-nums ${subtleText}`}>{group.time}</span>}
-          </div>
+      {/* REFINED VERTICAL MATCH CARDS (SIDE-BY-SIDE WAVES ON WIDE SCREENS) */}
+      <div className={`grid grid-cols-1 ${waves.length > 1 ? 'lg:grid-cols-2' : 'lg:max-w-2xl lg:mx-auto lg:w-full'} gap-3.5 lg:gap-5 items-start`}>
+        {waves.map((group) => (
+          <section key={group.wave} className="space-y-2.5 min-w-0">
+            <div className="flex items-center justify-between px-1">
+              <h2 className={`text-xs font-extrabold uppercase tracking-wider ${subtleText}`}>{group.title}</h2>
+              {group.time && <span className={`text-xs font-bold tabular-nums ${subtleText}`}>{group.time}</span>}
+            </div>
 
-          {group.courts.map((court, cIdx) => (
-            <div key={court.id} className={`rounded-2xl border shadow-sm p-3.5 relative ${cardSurface}`}>
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/40 dark:border-slate-800">
-                <span
-                  className="text-xs font-black uppercase tracking-wide"
-                  style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-                >
-                  {group.title} #{cIdx + 1}
-                </span>
-
-                <div data-court-menu className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setOpenCourtMenuId((id) => (id === court.id ? null : court.id));
-                    }}
-                    aria-label={`Court options for ${court.label}`}
-                    aria-haspopup="menu"
-                    aria-expanded={openCourtMenuId === court.id}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center transition ${
-                      isDarkMode
-                        ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                        : 'text-slate-400 hover:text-slate-900 hover:bg-slate-200/70'
-                    }`}
+            {group.courts.map((court, cIdx) => (
+              <div key={court.id} className={`rounded-2xl border shadow-sm p-3.5 relative ${cardSurface}`}>
+                <div className={`flex items-center justify-between gap-2 pb-1.5 border-b ${borderLineClass}`}>
+                  <span
+                    className="text-xs font-black uppercase tracking-wide"
+                    style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
                   >
-                    <MoreHorizontal className="w-4 h-4" />
-                  </button>
-                  {openCourtMenuId === court.id && (
-                    <div role="menu" className={`absolute right-0 top-9 w-40 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => removeCourt(court.id)}
-                        className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
-                      >
-                        Remove Match
-                      </button>
-                    </div>
-                  )}
+                    {group.title} #{cIdx + 1}
+                  </span>
+
+                  <div data-court-menu className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenCourtMenuId((id) => (id === court.id ? null : court.id));
+                      }}
+                      aria-label={`Court options for ${court.label}`}
+                      aria-haspopup="menu"
+                      aria-expanded={openCourtMenuId === court.id}
+                      className={`w-10 h-10 -mr-1.5 rounded-full flex items-center justify-center transition ${
+                        isDarkMode
+                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                          : 'text-slate-400 hover:text-slate-900 hover:bg-slate-200/70'
+                      }`}
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+                    {openCourtMenuId === court.id && (
+                      <div role="menu" className={`absolute right-0 top-10 w-40 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => removeCourt(court.id)}
+                          className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
+                        >
+                          Remove Match
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className={`divide-y ${dividerClass}`}>
+                  {court.slots.map((pid, idx) => {
+                    const player = activeTeam.players.find((pl) => pl.id === pid);
+                    const pStat = player ? playerStats[player.id] || { totalPlayed: 0, timesOut: 0 } : null;
+                    const isSwapSelected =
+                      swapSource && swapSource.courtId === court.id && swapSource.slotIdx === idx;
+                    return (
+                      <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                            if (swapSource) {
+                              handleSwapTap(court.id, idx);
+                            } else {
+                              setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
+                            }
+                          }}
+                          className={`flex-1 min-w-0 min-h-[48px] px-2 -ml-2 rounded-xl text-left flex flex-col justify-center transition ${
+                            isSwapSelected
+                              ? 'bg-amber-400/20 ring-2 ring-amber-400'
+                              : isDarkMode
+                                ? 'hover:bg-slate-800/70'
+                                : 'hover:bg-slate-100/80'
+                          }`}
+                        >
+                          {player && pStat ? (
+                            <>
+                              <div className="flex items-baseline gap-1.5 min-w-0">
+                                <span className="text-[15px] font-extrabold leading-snug truncate">{player.name}</span>
+                                {player.gender && (
+                                  <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{player.gender}</span>
+                                )}
+                              </div>
+                              <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
+                                Played {pStat.totalPlayed} · Out {pStat.timesOut}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-sm font-bold text-amber-600 dark:text-amber-300">
+                              + Assign player
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSwapTap(court.id, idx)}
+                          aria-label={`Swap ${player ? player.name : 'open spot'}`}
+                          aria-pressed={Boolean(isSwapSelected)}
+                          className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition ${
+                            isSwapSelected
+                              ? 'shadow-sm'
+                              : isDarkMode
+                                ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                          }`}
+                          style={
+                            isSwapSelected
+                              ? { backgroundColor: theme.dark900, color: theme.accent400 }
+                              : undefined
+                          }
+                        >
+                          <ArrowLeftRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-
-              <div className="divide-y divide-slate-200/30 dark:divide-slate-800/70">
-                {court.slots.map((pid, idx) => {
-                  const player = activeTeam.players.find((pl) => pl.id === pid);
-                  const pStat = player ? playerStats[player.id] || { totalPlayed: 0, timesOut: 0 } : null;
-                  const isSwapSelected =
-                    swapSource && swapSource.courtId === court.id && swapSource.slotIdx === idx;
-                  return (
-                    <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                          if (swapSource) {
-                            handleSwapTap(court.id, idx);
-                          } else {
-                            setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
-                          }
-                        }}
-                        className={`flex-1 min-w-0 min-h-[48px] px-2 -ml-2 rounded-xl text-left flex flex-col justify-center transition ${
-                          isSwapSelected
-                            ? 'bg-amber-400/20 ring-2 ring-amber-400'
-                            : isDarkMode
-                              ? 'hover:bg-slate-800/70'
-                              : 'hover:bg-slate-100/80'
-                        }`}
-                      >
-                        {player && pStat ? (
-                          <>
-                            <div className="flex items-baseline gap-1.5 min-w-0">
-                              <span className="text-[15px] font-extrabold leading-snug truncate">{player.name}</span>
-                              {player.gender && (
-                                <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{player.gender}</span>
-                              )}
-                            </div>
-                            <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
-                              Played {pStat.totalPlayed} · Out {pStat.timesOut}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="text-sm font-bold text-amber-600 dark:text-amber-300">
-                            + Assign player
-                          </span>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleSwapTap(court.id, idx)}
-                        aria-label={`Swap ${player ? player.name : 'open spot'}`}
-                        aria-pressed={Boolean(isSwapSelected)}
-                        className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition ${
-                          isSwapSelected
-                            ? 'shadow-sm'
-                            : isDarkMode
-                              ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                              : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
-                        }`}
-                        style={
-                          isSwapSelected
-                            ? { backgroundColor: theme.dark900, color: theme.accent400 }
-                            : undefined
-                        }
-                      >
-                        <ArrowLeftRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </section>
-      ))}
+            ))}
+          </section>
+        ))}
+      </div>
 
       {/* SUBS SECTION BELOW SINGLES */}
       <section ref={subsSectionRef} className="space-y-2.5 scroll-mt-20">
@@ -316,7 +318,7 @@ export function LineupTab({
           )}
         </div>
 
-        <div className={`rounded-2xl border shadow-sm overflow-hidden divide-y divide-slate-200/30 dark:divide-slate-800/70 ${cardSurface}`}>
+        <div className={`rounded-2xl border shadow-sm overflow-hidden divide-y ${dividerClass} ${cardSurface}`}>
           {sortedSubs.length === 0 ? (
             <div className={`px-3.5 py-3 text-sm font-semibold ${subtleText}`}>
               All available players assigned

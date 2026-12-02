@@ -6,10 +6,12 @@ import { BottomDock } from './components/BottomDock';
 import { CheckInTab } from './components/CheckInTab';
 import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
-import { Settings } from './components/Icons';
+import { Lock, Settings } from './components/Icons';
 import { LineupTab } from './components/LineupTab';
 import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal } from './components/Modals';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { SettingsModal } from './components/SettingsModal';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   ACTIVE_WORKSPACE_KEY,
   DARK_MODE_KEY,
@@ -91,6 +93,11 @@ interface ArrowBarSwipeState extends HeaderSwipeState {
   width: number;
 }
 
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export default function App() {
   const [appState, setAppState] = useState<AppState>(() => {
     const base = applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)));
@@ -151,6 +158,12 @@ export default function App() {
   const [newPlayerName, setNewPlayerName] = useState('');
   const [newPlayerGender, setNewPlayerGender] = useState('M');
   const [toastMessage, setToastMessage] = useState('');
+  const [toastAction, setToastAction] = useState<ToastAction | null>(null);
+  const [lastDeletedMatch, setLastDeletedMatch] = useState<{
+    teamId: string;
+    index: number;
+    match: MatchHistoryEntry;
+  } | null>(null);
   const [isSquadSheetOpen, setIsSquadSheetOpen] = useState(false);
   const [arrowBarOffsetX, setArrowBarOffsetX] = useState(0);
   const [arrowBarAnim, setArrowBarAnim] = useState(false);
@@ -222,6 +235,20 @@ export default function App() {
     }
   }, [isViewOnlyMode]);
 
+  const isOnline = useOnlineStatus();
+  const wasOfflineRef = useRef(false);
+  useEffect(() => {
+    if (!isOnline) {
+      wasOfflineRef.current = true;
+    } else if (wasOfflineRef.current) {
+      wasOfflineRef.current = false;
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToastAction(null);
+      setToastMessage('Back online — syncing changes');
+      toastTimerRef.current = setTimeout(() => setToastMessage(''), 2800);
+    }
+  }, [isOnline]);
+
   useEffect(() => {
     const anyModalOpen =
       isSettingsOpen ||
@@ -264,12 +291,14 @@ export default function App() {
     };
   }, []);
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, action?: ToastAction) => {
     setToastMessage(msg);
+    setToastAction(action || null);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
       setToastMessage('');
-    }, 2600);
+      setToastAction(null);
+    }, action ? 8000 : 2600);
   };
 
   const reportCloudError = (error: unknown) => {
@@ -975,7 +1004,21 @@ export default function App() {
 
   const confirmFullReset = () => {
     if (isViewOnlyMode) return;
-    const ids = selectedResetTeamIds.size > 0 ? selectedResetTeamIds : new Set([activeTeam.id]);
+    const ids = new Set(selectedResetTeamIds.size > 0 ? selectedResetTeamIds : [activeTeam.id]);
+    const previousTeams = new Map(
+      appState.teams
+        .filter((t) => ids.has(t.id))
+        .map((t) => [
+          t.id,
+          {
+            courts: t.courts.map((c) => ({ ...c, slots: [...c.slots], oppNames: [...(c.oppNames || [])] })),
+            players: t.players.map((p) => ({ ...p })),
+            matchInfo: { ...t.matchInfo }
+          }
+        ])
+    );
+    const previousLoggedIds = new Set(sessionLoggedTeamIds);
+
     setAppState((prev) => ({
       ...prev,
       teams: prev.teams.map((t) => {
@@ -1005,7 +1048,26 @@ export default function App() {
       return next;
     });
     setIsResetModalOpen(false);
-    showToast(`Reset ${ids.size} team${ids.size > 1 ? 's' : ''} for next week`);
+    showToast(`Reset ${ids.size} team${ids.size > 1 ? 's' : ''} for next week`, {
+      label: 'Undo',
+      onClick: () => {
+        setAppState((prev) => ({
+          ...prev,
+          teams: prev.teams.map((t) => {
+            const snap = previousTeams.get(t.id);
+            if (!snap) return t;
+            return {
+              ...t,
+              courts: snap.courts,
+              players: snap.players,
+              matchInfo: snap.matchInfo
+            };
+          })
+        }));
+        setSessionLoggedTeamIds(previousLoggedIds);
+        showToast('Weekly reset undone');
+      }
+    });
   };
 
   const isActiveDetailsLocked = isViewOnlyMode || Boolean(activeTeam.matchInfo.locked);
@@ -1177,8 +1239,28 @@ export default function App() {
   const removeCourt = (courtId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.courts.length <= 1) return showToast('Keep at least one court');
+    const teamId = activeTeam.id;
+    const removedIdx = activeTeam.courts.findIndex((c) => c.id === courtId);
+    const removedCourt = removedIdx >= 0 ? activeTeam.courts[removedIdx] : null;
     updateActiveTeam((t) => ({ ...t, courts: t.courts.filter((c) => c.id !== courtId) }));
     setOpenCourtMenuId(null);
+    if (removedCourt) {
+      showToast(`Removed ${removedCourt.label}`, {
+        label: 'Undo',
+        onClick: () => {
+          setAppState((prev) => ({
+            ...prev,
+            teams: prev.teams.map((t) => {
+              if (t.id !== teamId || t.courts.some((c) => c.id === removedCourt.id)) return t;
+              const nextCourts = [...t.courts];
+              nextCourts.splice(Math.min(removedIdx, nextCourts.length), 0, removedCourt);
+              return { ...t, courts: nextCourts };
+            })
+          }));
+          showToast(`Restored ${removedCourt.label}`);
+        }
+      });
+    }
   };
 
   const handleQuickScoreInput = (courtId: string, side: 'our' | 'opp', value: string, flatIdx: number) => {
@@ -1221,10 +1303,40 @@ export default function App() {
     showToast(`Logged ${targetIds.length} match${targetIds.length === 1 ? '' : 'es'}`);
   };
 
+  const restoreLoggedMatchSnapshot = (snapshot: {
+    teamId: string;
+    index: number;
+    match: MatchHistoryEntry;
+  }) => {
+    setAppState((prev) => ({
+      ...prev,
+      teams: prev.teams.map((t) => {
+        if (t.id !== snapshot.teamId || t.history.some((m) => m.id === snapshot.match.id)) return t;
+        const nextHistory = [...t.history];
+        nextHistory.splice(Math.min(snapshot.index, nextHistory.length), 0, snapshot.match);
+        return { ...t, history: nextHistory };
+      })
+    }));
+    setLastDeletedMatch((curr) => (curr?.match.id === snapshot.match.id ? null : curr));
+    showToast('Match restored');
+  };
+
   const deleteLoggedMatch = (matchId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const teamId = activeTeam.id;
+    const removedIdx = activeTeam.history.findIndex((m) => m.id === matchId);
+    const removedMatch = removedIdx >= 0 ? activeTeam.history[removedIdx] : null;
     updateActiveTeam((t) => ({ ...t, history: t.history.filter((m) => m.id !== matchId) }));
-    showToast('Match removed');
+    if (removedMatch) {
+      const snapshot = { teamId, index: removedIdx, match: removedMatch };
+      setLastDeletedMatch(snapshot);
+      showToast('Match removed', {
+        label: 'Undo',
+        onClick: () => restoreLoggedMatchSnapshot(snapshot)
+      });
+    } else {
+      showToast('Match removed');
+    }
   };
 
   const updateLoggedMatch = (updated: MatchHistoryEntry) => {
@@ -1464,20 +1576,32 @@ export default function App() {
         className="fixed top-0 inset-x-0 z-30 border-b border-white/10 shadow-sm touch-pan-y"
         style={{ backgroundColor: theme.dark900 }}
       >
-        <div className="max-w-lg mx-auto px-3.5 h-14 flex items-center justify-between gap-2">
+        <div className="max-w-lg lg:max-w-5xl mx-auto px-3.5 lg:px-6 h-14 flex items-center justify-between gap-2">
           <h1 className="sr-only">JTT Lineup Builder</h1>
           <div className="flex-1 min-w-0 flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="w-2 h-2 rounded-full shrink-0"
-              style={{ backgroundColor: theme.accent400 }}
-            />
             <span className="text-[15px] font-extrabold text-white tracking-tight truncate">
-              {activeTeam.name}
+              {currentStep === 0 ? 'JTT Lineup' : activeTeam.name}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {isViewOnlyMode && (
+              <button
+                type="button"
+                onClick={() => openSettingsModal('hub')}
+                aria-label="View-Only Mode is active. Open Settings to unlock."
+                className="min-h-[36px] px-2.5 py-1 rounded-full bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>View-Only</span>
+              </button>
+            )}
+            <PWAInstallButton
+              theme={theme}
+              isDarkMode={isDarkMode}
+              variant="header"
+              onInstalled={() => showToast('App installed!')}
+            />
             <button
               type="button"
               onClick={() => openSettingsModal('hub')}
@@ -1494,9 +1618,12 @@ export default function App() {
       {/* MAIN CONTENT VIEWPORT */}
       <main
         className={`flex-1 pt-[68px] ${
-          appState.teams.length > 1 && currentStep !== 0 ? 'pb-36' : 'pb-24'
-        } px-3.5 max-w-lg w-full mx-auto`}
+          appState.teams.length > 1 && currentStep !== 0
+            ? 'pb-[calc(9rem+env(safe-area-inset-bottom))]'
+            : 'pb-[calc(6rem+env(safe-area-inset-bottom))]'
+        } px-3.5 lg:px-6 max-w-lg lg:max-w-5xl w-full mx-auto`}
       >
+        <OfflineIndicator isDarkMode={isDarkMode} />
         {currentStep === 0 && (
           <HomeTab
             teams={appState.teams}
@@ -1605,12 +1732,19 @@ export default function App() {
             setSelectedLogTeamIds={setSelectedLogTeamIds}
             confirmLogSelectedTeams={confirmLogSelectedTeams}
             deleteLoggedMatch={deleteLoggedMatch}
+            lastDeletedMatch={lastDeletedMatch}
+            onUndoDeleteMatch={() => {
+              if (lastDeletedMatch) restoreLoggedMatchSnapshot(lastDeletedMatch);
+            }}
+            onDismissDeletedMatch={() => setLastDeletedMatch(null)}
             updateLoggedMatch={updateLoggedMatch}
             lineupTextMessage={lineupTextMessage}
             coachTextMessage={coachTextMessage}
             copyPlainText={copyPlainText}
             setSettingsTemplateTab={setSettingsTemplateTab}
             openSettingsModal={openSettingsModal}
+            isTeamLogged={isTeamLogged}
+            logActiveTeamFromScorecard={logActiveTeamFromScorecard}
             isViewOnlyMode={isViewOnlyMode}
             showToast={showToast}
             isDarkMode={isDarkMode}
@@ -1752,18 +1886,42 @@ export default function App() {
         />
       )}
 
-      {/* TOAST NOTIFICATION */}
+      {/* TOAST NOTIFICATION (WITH OPTIONAL UNDO) */}
       {toastMessage && (
         <div
           role="status"
           aria-live="polite"
           aria-atomic="true"
           className={`fixed ${
-            appState.teams.length > 1 && currentStep !== 0 ? 'bottom-32' : 'bottom-20'
-          } left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-sm font-extrabold shadow-lg max-w-[calc(100vw-2rem)] text-center`}
-          style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
+            appState.teams.length > 1 && currentStep !== 0
+              ? 'bottom-[calc(8.5rem+env(safe-area-inset-bottom))]'
+              : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
+          } left-1/2 -translate-x-1/2 z-[60] ${
+            toastAction ? 'pl-4 pr-2 py-1.5 border-2' : 'px-4 py-2.5 border border-white/20'
+          } rounded-full text-sm font-extrabold shadow-2xl max-w-[calc(100vw-2rem)] flex items-center gap-3`}
+          style={{
+            backgroundColor: theme.dark900,
+            color: theme.accent400,
+            ...(toastAction ? { borderColor: theme.accent400 } : {})
+          }}
         >
-          {toastMessage}
+          <span className="truncate">{toastMessage}</span>
+          {toastAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const action = toastAction;
+                if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+                setToastAction(null);
+                setToastMessage('');
+                action.onClick();
+              }}
+              className="min-h-[34px] px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-wide shrink-0 transition active:scale-95"
+              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
     </div>
