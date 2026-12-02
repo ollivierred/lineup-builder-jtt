@@ -16,10 +16,11 @@ import type {
   UiStyles
 } from '../types';
 import { shareOrDownloadScorecardImage } from '../utils/scorecardImage';
-import { getDeletedMatchDaysLeft } from '../utils/storage';
+import { getDeletedMatchDaysLeft, uid } from '../utils/storage';
 import { getPlayerName } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { Check, ChevronDown, ChevronRight, Copy, Info, RotateCcw, Share, Trash, X } from './Icons';
+import { Check, ChevronDown, ChevronRight, Copy, Info, Plus, RotateCcw, Share, Trash, X } from './Icons';
+import { MatchDatePicker } from './MatchDatePicker';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -242,9 +243,12 @@ function SwipeableHistoryRow({
 }
 
 interface EditMatchModalProps {
+  mode?: 'edit' | 'add';
+  teamName?: string;
+  hasExistingHistory?: boolean;
   match: MatchHistoryEntry;
   players: Player[];
-  onSave: (updated: MatchHistoryEntry) => void;
+  onSave: (updated: MatchHistoryEntry, position?: 'top' | 'bottom') => void;
   onClose: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
@@ -252,6 +256,9 @@ interface EditMatchModalProps {
 }
 
 function EditMatchModal({
+  mode = 'edit',
+  teamName,
+  hasExistingHistory = false,
   match,
   players,
   onSave,
@@ -262,12 +269,14 @@ function EditMatchModal({
 }: EditMatchModalProps) {
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus();
+  const isAddMode = mode === 'add';
 
   const [opponent, setOpponent] = useState(match.opponent || '');
   const [date, setDate] = useState(match.date || '');
   const [homeAway, setHomeAway] = useState<HomeAway>(match.homeAway === 'Away' ? 'Away' : 'Home');
   const [scoreSummary, setScoreSummary] = useState(match.scoreSummary || '');
   const [result, setResult] = useState<'' | 'W' | 'L' | 'T'>(match.result || '');
+  const [insertPosition, setInsertPosition] = useState<'top' | 'bottom'>('bottom');
 
   const rosterIds = new Set(players.map((p) => p.id));
   const preservedExternalEntries = (match.entries || []).filter((e) => !rosterIds.has(e.playerId));
@@ -328,15 +337,18 @@ function EditMatchModal({
       });
     });
 
-    onSave({
-      ...match,
-      opponent: opponent.trim() || 'Opponent',
-      date: date.trim() || 'Match Day',
-      homeAway,
-      result,
-      scoreSummary: scoreSummary.trim(),
-      entries: updatedEntries
-    });
+    onSave(
+      {
+        ...match,
+        opponent: opponent.trim() || 'Opponent',
+        date: date.trim() || 'Match Day',
+        homeAway,
+        result,
+        scoreSummary: scoreSummary.trim(),
+        entries: updatedEntries
+      },
+      isAddMode ? insertPosition : undefined
+    );
     onClose();
   };
 
@@ -367,16 +379,39 @@ function EditMatchModal({
         className={`relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-3xl border shadow-2xl flex flex-col overflow-hidden outline-none ${cardSurface}`}
       >
         <div className={`px-4 py-3.5 border-b flex items-center justify-between gap-2 shrink-0 ${borderLineClass}`}>
-          <h2 id="edit-match-modal-title" className="text-base font-extrabold">
-            Edit Logged Match
-          </h2>
-          <button type="button" onClick={onClose} aria-label="Close edit match" {...btnProps('secondary', 'icon')}>
+          <div className="min-w-0">
+            <h2 id="edit-match-modal-title" className="text-base font-extrabold truncate">
+              {isAddMode ? 'Add Past Match' : 'Edit Logged Match'}
+            </h2>
+            {isAddMode && teamName && (
+              <p className={`text-xs truncate ${subtleText}`}>{teamName}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isAddMode ? 'Close add past match' : 'Close edit match'}
+            {...btnProps('secondary', 'icon')}
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
           <div className="grid grid-cols-2 gap-2.5">
+            <div className="block min-w-0">
+              <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Date</span>
+              <MatchDatePicker
+                value={date}
+                onChange={(nextDate) => setDate(nextDate)}
+                teamCount={1}
+                inputSurface={inputSurface}
+                cardSurface={cardSurface}
+                isDarkMode={isDarkMode}
+                theme={theme}
+                btnProps={btnProps}
+              />
+            </div>
             <label className="block min-w-0">
               <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Opponent</span>
               <input
@@ -384,16 +419,6 @@ function EditMatchModal({
                 value={opponent}
                 onChange={(e) => setOpponent(e.target.value)}
                 placeholder="Opponent"
-                className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
-              />
-            </label>
-            <label className="block min-w-0">
-              <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>Date</span>
-              <input
-                type="text"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                placeholder="Sun, Dec 6"
                 className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
               />
             </label>
@@ -489,6 +514,52 @@ function EditMatchModal({
             </div>
           </div>
 
+          {isAddMode && hasExistingHistory && (
+            <div>
+              <span className={`block text-xs font-bold uppercase tracking-wide ${subtleText}`}>
+                Place in Match Log
+              </span>
+              <div
+                role="group"
+                aria-label="Place in Match Log"
+                className={`mt-1.5 grid grid-cols-2 p-1 rounded-xl border gap-1 ${
+                  isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
+                }`}
+              >
+                {([
+                  ['bottom', 'Bottom (Older)'],
+                  ['top', 'Top (Newest)']
+                ] as const).map(([pos, label]) => {
+                  const active = insertPosition === pos;
+                  return (
+                    <button
+                      key={pos}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setInsertPosition(pos)}
+                      className={`py-2 rounded-lg text-xs transition ${
+                        active
+                          ? 'font-extrabold shadow-sm'
+                          : isDarkMode
+                            ? 'font-semibold text-slate-400 hover:text-slate-200'
+                            : 'font-semibold text-slate-500 hover:text-slate-700'
+                      }`}
+                      style={
+                        active
+                          ? isDarkMode
+                            ? { backgroundColor: theme.accent400, color: theme.accentText }
+                            : { backgroundColor: theme.dark900, color: theme.accent400 }
+                          : undefined
+                      }
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-2">
             <div>
               <div className={`text-xs font-bold uppercase tracking-wide ${subtleText}`}>Players Who Played</div>
@@ -542,7 +613,7 @@ function EditMatchModal({
             Cancel
           </button>
           <button type="button" onClick={handleSave} {...btnProps('primary', 'md', 'w-full')}>
-            Save Changes
+            {isAddMode ? 'Add Match' : 'Save Changes'}
           </button>
         </div>
       </div>
@@ -579,6 +650,7 @@ interface ExportTabProps {
   onUndoDeleteMatch: () => void;
   onDismissDeletedMatch: () => void;
   updateLoggedMatch: (updated: MatchHistoryEntry) => void;
+  addPastMatch: (entry: MatchHistoryEntry, position?: 'top' | 'bottom') => void;
   lineupTextMessage: string;
   coachTextMessage: string;
   copyPlainText: (text: string, label?: string) => void;
@@ -622,6 +694,7 @@ export function ExportTab({
   onUndoDeleteMatch,
   onDismissDeletedMatch,
   updateLoggedMatch,
+  addPastMatch,
   lineupTextMessage,
   coachTextMessage,
   copyPlainText,
@@ -639,6 +712,7 @@ export function ExportTab({
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
   const [openSwipeMatchId, setOpenSwipeMatchId] = useState<string | null>(null);
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
+  const [isAddingPastMatch, setIsAddingPastMatch] = useState(false);
   const [isExportingImage, setIsExportingImage] = useState(false);
   const [isTrashOpen, setIsTrashOpen] = useState(false);
   const [confirmDeleteTrashId, setConfirmDeleteTrashId] = useState<string | null>(null);
@@ -646,6 +720,7 @@ export function ExportTab({
   useEffect(() => {
     setOpenSwipeMatchId(null);
     setEditingMatchId(null);
+    setIsAddingPastMatch(false);
     setIsTrashOpen(false);
     setConfirmDeleteTrashId(null);
     setConfirmEmptyTrash(false);
@@ -956,17 +1031,30 @@ export function ExportTab({
                 </p>
               </div>
               {!isLogTeamPickerOpen && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                    setSelectedLogTeamIds(new Set([activeTeam.id]));
-                    setIsLogTeamPickerOpen(true);
-                  }}
-                  {...btnProps('primary', 'md')}
-                >
-                  ✓ Log Current Match
-                </button>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                      setIsAddingPastMatch(true);
+                    }}
+                    {...btnProps('secondary', 'sm')}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Past</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                      setSelectedLogTeamIds(new Set([activeTeam.id]));
+                      setIsLogTeamPickerOpen(true);
+                    }}
+                    {...btnProps('primary', 'sm')}
+                  >
+                    ✓ Log Current
+                  </button>
+                </div>
               )}
             </div>
 
@@ -1280,10 +1368,35 @@ export function ExportTab({
       {editingMatch && (
         <EditMatchModal
           key={editingMatch.id}
+          mode="edit"
           match={editingMatch}
           players={activeTeam.players}
-          onSave={updateLoggedMatch}
+          onSave={(updated) => updateLoggedMatch(updated)}
           onClose={() => setEditingMatchId(null)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+      )}
+
+      {isAddingPastMatch && (
+        <EditMatchModal
+          key={`add-past-${activeTeam.id}`}
+          mode="add"
+          teamName={activeTeam.name}
+          hasExistingHistory={activeTeam.history.length > 0}
+          match={{
+            id: uid('match'),
+            date: '',
+            opponent: '',
+            homeAway: 'Home',
+            result: '',
+            scoreSummary: '',
+            entries: []
+          }}
+          players={activeTeam.players}
+          onSave={(entry, position) => addPastMatch(entry, position)}
+          onClose={() => setIsAddingPastMatch(false)}
           isDarkMode={isDarkMode}
           theme={theme}
           ui={ui}

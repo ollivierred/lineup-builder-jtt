@@ -1551,6 +1551,15 @@ export default function App() {
     showToast('Match updated');
   };
 
+  const addPastMatch = (entry: MatchHistoryEntry, position: 'top' | 'bottom' = 'bottom') => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      history: position === 'top' ? [entry, ...t.history] : [...t.history, entry]
+    }));
+    showToast(`Added match vs ${entry.opponent || 'Opponent'}`);
+  };
+
   const copyPlainText = async (text: string, label = 'Text') => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -2219,6 +2228,7 @@ export default function App() {
             }}
             onDismissDeletedMatch={() => setLastDeletedMatch(null)}
             updateLoggedMatch={updateLoggedMatch}
+            addPastMatch={addPastMatch}
             lineupTextMessage={lineupTextMessage}
             coachTextMessage={coachTextMessage}
             copyPlainText={copyPlainText}
