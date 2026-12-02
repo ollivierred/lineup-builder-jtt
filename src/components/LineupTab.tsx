@@ -47,6 +47,7 @@ export function LineupTab({
 }: LineupTabProps) {
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const subsSectionRef = useRef<HTMLElement | null>(null);
 
   const m = activeTeam.matchInfo;
   const { cardSurface, subtleText, btnProps } = ui;
@@ -120,56 +121,55 @@ export function LineupTab({
           <span>Auto-Fill</span>
         </button>
 
-        <div ref={addMenuRef} className="relative shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setIsAddMenuOpen((o) => !o)}
-            aria-label="Lineup match options"
-            aria-haspopup="menu"
-            aria-expanded={isAddMenuOpen}
-            {...btnProps('secondary', 'icon')}
+            onClick={() => subsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            aria-label={`Jump to Subs section (${sortedSubs.length})`}
+            {...btnProps('secondary', 'sm', 'tabular-nums whitespace-nowrap shrink-0')}
           >
-            <MoreHorizontal className="w-4 h-4" />
+            Subs ({sortedSubs.length})
           </button>
-          {isAddMenuOpen && (
-            <div role="menu" className={`absolute right-0 top-11 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setIsAddMenuOpen(false);
-                  addCourt('Doubles');
-                }}
-                className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
-              >
-                + Add Doubles
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setIsAddMenuOpen(false);
-                  addCourt('Singles');
-                }}
-                className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
-              >
-                + Add Singles
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
 
-      {/* TOP SUBS SUMMARY BAR */}
-      <div className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs ${cardSurface}`}>
-        <span className={`font-extrabold uppercase tracking-wide shrink-0 ${subtleText}`}>
-          Subs ({sortedSubs.length})
-        </span>
-        <span className="font-bold truncate text-right">
-          {sortedSubs.length > 0
-            ? sortedSubs.map((s) => s.name).join(', ')
-            : 'All available players assigned'}
-        </span>
+          <div ref={addMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsAddMenuOpen((o) => !o)}
+              aria-label="Lineup match options"
+              aria-haspopup="menu"
+              aria-expanded={isAddMenuOpen}
+              {...btnProps('secondary', 'icon')}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+            {isAddMenuOpen && (
+              <div role="menu" className={`absolute right-0 top-11 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsAddMenuOpen(false);
+                    addCourt('Doubles');
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
+                >
+                  + Add Doubles
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsAddMenuOpen(false);
+                    addCourt('Singles');
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
+                >
+                  + Add Singles
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* ACTIVE SWAP BANNER */}
@@ -316,6 +316,43 @@ export function LineupTab({
           ))}
         </section>
       ))}
+
+      {/* SUBS SECTION BELOW SINGLES */}
+      <section ref={subsSectionRef} className="space-y-2.5 scroll-mt-20">
+        <div className="flex items-center justify-between px-1">
+          <h2 className={`text-xs font-extrabold uppercase tracking-wider ${subtleText}`}>
+            Subs ({sortedSubs.length})
+          </h2>
+          {sortedSubs.length > 0 && (
+            <span className={`text-xs font-semibold ${subtleText}`}>Available · Unassigned</span>
+          )}
+        </div>
+
+        <div className={`rounded-2xl border shadow-sm overflow-hidden divide-y divide-slate-200/30 dark:divide-slate-800/70 ${cardSurface}`}>
+          {sortedSubs.length === 0 ? (
+            <div className={`px-3.5 py-3 text-sm font-semibold ${subtleText}`}>
+              All available players assigned
+            </div>
+          ) : (
+            sortedSubs.map((sub) => {
+              const sStat = playerStats[sub.id] || { totalPlayed: 0, timesOut: 0 };
+              return (
+                <div key={sub.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-baseline gap-1.5 min-w-0">
+                    <span className="text-[15px] font-extrabold leading-snug break-words">{sub.name}</span>
+                    {sub.gender && (
+                      <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{sub.gender}</span>
+                    )}
+                  </div>
+                  <span className={`text-xs font-medium tabular-nums shrink-0 ${subtleText}`}>
+                    Played {sStat.totalPlayed} · Out {sStat.timesOut}
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
 
       <button
         type="button"

@@ -1,7 +1,6 @@
 import type { User } from 'firebase/auth';
 import { useState } from 'react';
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { APP_THEMES } from '../constants';
 import type {
   AppState,
   AppTheme,
@@ -9,7 +8,6 @@ import type {
   SettingsTab,
   Team,
   TemplateKey,
-  ThemeId,
   UiStyles
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
@@ -17,7 +15,6 @@ import { createDefaultCourts, uid } from '../utils/storage';
 import { formatPhoneInput } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -28,7 +25,6 @@ import {
   Lock,
   MessageSquare,
   Moon,
-  Palette,
   Phone,
   RotateCcw,
   Sun,
@@ -95,7 +91,6 @@ interface SettingsModalProps {
   onClose: () => void;
   isDarkMode: boolean;
   setIsDarkMode: React.Dispatch<React.SetStateAction<boolean>>;
-  themeId: ThemeId;
   theme: AppTheme;
   ui: UiStyles;
 }
@@ -105,7 +100,6 @@ const SECTION_TITLES: Record<SettingsTab, string> = {
   roster: 'Roster & Phones',
   templates: 'Message Templates',
   teams: 'Teams',
-  theme: 'Theme',
   sync: 'Co-Coaches & Workspaces',
   backup: 'Backups & Restore'
 };
@@ -176,7 +170,6 @@ export function SettingsModal({
   onClose,
   isDarkMode,
   setIsDarkMode,
-  themeId,
   theme,
   ui
 }: SettingsModalProps) {
@@ -586,18 +579,6 @@ export function SettingsModal({
 
                 <button
                   type="button"
-                  onClick={() => navigateSection('theme')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                >
-                  <Palette className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Theme</span>
-                  <span className={`text-sm font-medium shrink-0 ${rowMetaTone}`}>
-                    {isDarkMode ? 'Dark' : 'Light'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => navigateSection('sync')}
                   className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                 >
@@ -615,6 +596,40 @@ export function SettingsModal({
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Backups &amp; Restore</span>
                   <span className={`text-sm font-medium tabular-nums shrink-0 ${rowMetaTone}`}>
                     {localSnapshots.length > 0 ? `${localSnapshots.length} saved` : '.json'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isDarkMode}
+                  aria-label="Toggle Dark Mode"
+                  onClick={() => setIsDarkMode((d) => !d)}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                >
+                  {isDarkMode ? (
+                    <Moon className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                  ) : (
+                    <Sun className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[15px] font-semibold truncate">Dark Mode</div>
+                    <div className={`text-xs truncate ${rowMetaTone}`}>
+                      {isDarkMode ? 'Dark appearance' : 'Light appearance'}
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                      isDarkMode ? '' : 'bg-slate-300'
+                    }`}
+                    style={isDarkMode ? { backgroundColor: theme.accent400 } : undefined}
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                        isDarkMode ? 'translate-x-5 bg-slate-950' : 'translate-x-0 bg-white'
+                      }`}
+                    />
                   </span>
                 </button>
 
@@ -1251,87 +1266,6 @@ export function SettingsModal({
                   >
                     + Create
                   </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 4. THEME DETAIL VIEW */}
-          {settingsTab === 'theme' && (
-            <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4">
-              <div className="space-y-2">
-                <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                  Appearance
-                </div>
-                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                  <button
-                    type="button"
-                    aria-pressed={!isDarkMode}
-                    onClick={() => setIsDarkMode(false)}
-                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
-                  >
-                    <span className="flex items-center gap-3 min-w-0">
-                      <Sun className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      <span className="text-sm font-bold truncate">Light Mode</span>
-                    </span>
-                    {!isDarkMode && (
-                      <Check className="w-4 h-4 shrink-0" style={{ color: theme.dark900 }} />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={isDarkMode}
-                    onClick={() => setIsDarkMode(true)}
-                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
-                  >
-                    <span className="flex items-center gap-3 min-w-0">
-                      <Moon className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      <span className="text-sm font-bold truncate">Dark Mode</span>
-                    </span>
-                    {isDarkMode && (
-                      <Check className="w-4 h-4 shrink-0" style={{ color: theme.accent400 }} />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                  App Color Theme
-                </div>
-                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                  {APP_THEMES.map((option) => {
-                    const isSelected = option.id === themeId;
-                    return (
-                      <div
-                        key={option.id}
-                        className="w-full min-h-[60px] px-4 py-3.5 flex items-center justify-between gap-3 text-left"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="flex items-center -space-x-1.5 shrink-0" aria-hidden="true">
-                            <span
-                              className="w-6 h-6 rounded-full border-2 border-white/90 shadow-sm"
-                              style={{ backgroundColor: option.dark900 }}
-                            />
-                            <span
-                              className="w-6 h-6 rounded-full border-2 border-white/90 shadow-sm"
-                              style={{ backgroundColor: option.accent400 }}
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-extrabold truncate">{option.name}</div>
-                            <div className={`text-xs leading-snug truncate ${rowMetaTone}`}>{option.subtitle}</div>
-                          </div>
-                        </div>
-                        {isSelected && (
-                          <Check
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: isDarkMode ? option.accent400 : option.dark900 }}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
                 </div>
               </div>
             </div>

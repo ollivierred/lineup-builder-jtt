@@ -1,6 +1,6 @@
 import type { RefObject, TouchEvent } from 'react';
 import type { AppTheme, StepId, Team, UiStyles } from '../types';
-import { ChevronLeft, ChevronRight, Home, LayoutGrid, Send, Users } from './Icons';
+import { ChevronLeft, ChevronRight, LayoutGrid, Send, TennisBall, Users } from './Icons';
 
 interface BottomDockProps {
   teamsCount: number;
@@ -53,8 +53,8 @@ export function BottomDock({
 }: BottomDockProps) {
   const { subtleText, btnProps } = ui;
 
-  const navItems: Array<{ id: StepId; label: string; Icon: typeof Home }> = [
-    { id: 0, label: 'Home', Icon: Home },
+  const navItems: Array<{ id: StepId; label: string; Icon: typeof TennisBall }> = [
+    { id: 0, label: 'Home', Icon: TennisBall },
     { id: 1, label: 'Check-In', Icon: Users },
     { id: 2, label: 'Lineup', Icon: LayoutGrid },
     { id: 3, label: 'Export', Icon: Send }

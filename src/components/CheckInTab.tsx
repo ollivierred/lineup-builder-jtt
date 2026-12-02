@@ -19,7 +19,7 @@ import {
   formatTimeInput,
   sanitizeSmsNumber
 } from '../utils/teamHelpers';
-import { ArrowRight, Check, Copy, MessageSquare, Phone } from './Icons';
+import { ArrowRight, Check, Copy, Lock, MessageSquare, Phone, Unlock } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
 
 interface TimeInputProps {
@@ -136,6 +136,8 @@ interface CheckInTabProps {
   activeCheckInTemplate: string;
   updateMatchInfo: <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => void;
   updateMatchDate: (nextDate: string, applyAll: boolean) => void;
+  isDetailsLocked: boolean;
+  onToggleDetailsLock: () => void;
   setPlayerStatus: (playerId: string, status: PlayerStatus) => void;
   markAllStatus: (status: PlayerStatus) => void;
   copyPlainText: (text: string, label?: string) => void;
@@ -163,6 +165,8 @@ export function CheckInTab({
   activeCheckInTemplate,
   updateMatchInfo,
   updateMatchDate,
+  isDetailsLocked,
+  onToggleDetailsLock,
   setPlayerStatus,
   markAllStatus,
   copyPlainText,
@@ -235,126 +239,204 @@ export function CheckInTab({
       {/* SUB-TAB 1: DETAILS */}
       {checkInSubTab === 'details' && (
         <section className={`rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
-          <div className="min-w-0">
-            <h2 className="text-base font-extrabold truncate">{activeTeam.name}</h2>
-            <p className={`text-xs font-semibold mt-0.5 leading-snug ${subtleText}`}>
-              Match Details
-            </p>
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold truncate">{activeTeam.name}</h2>
+              <p className={`text-xs font-semibold mt-0.5 leading-snug ${subtleText}`}>
+                {isDetailsLocked ? 'Match Details · Locked' : 'Match Details'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleDetailsLock}
+              aria-pressed={isDetailsLocked}
+              aria-label={isDetailsLocked ? 'Unlock match details' : 'Lock match details'}
+              {...btnProps(isDetailsLocked ? 'primary' : 'secondary', 'sm', 'shrink-0')}
+            >
+              {isDetailsLocked ? (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Unlock</span>
+                </>
+              ) : (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Lock</span>
+                </>
+              )}
+            </button>
           </div>
 
-          <div className="space-y-3 pt-1">
-            <div className="grid grid-cols-2 gap-2.5 items-start">
-              <div className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Match Date</span>
-                <MatchDatePicker
-                  value={m.date}
-                  onChange={updateMatchDate}
-                  teamCount={teamCount}
-                  inputSurface={inputSurface}
-                  cardSurface={cardSurface}
-                  isDarkMode={isDarkMode}
-                  theme={theme}
-                  btnProps={btnProps}
-                />
-              </div>
-              <div className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
-                <div
-                  role="group"
-                  aria-label="Home or Away"
-                  className={`mt-1.5 h-[42px] grid grid-cols-2 p-1 rounded-xl border ${
-                    isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
-                  }`}
-                >
-                  {(['Home', 'Away'] as const).map((opt) => {
-                    const active = (m.homeAway || 'Home') === opt;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => updateMatchInfo('homeAway', opt)}
-                        className={`h-full rounded-lg text-sm flex items-center justify-center transition ${
-                          active
-                            ? 'font-extrabold shadow-sm'
-                            : isDarkMode
-                              ? 'font-semibold text-slate-400 hover:text-slate-200'
-                              : 'font-semibold text-slate-500 hover:text-slate-700'
-                        }`}
-                        style={
-                          active
-                            ? isDarkMode
-                              ? { backgroundColor: theme.accent400, color: theme.accentText }
-                              : { backgroundColor: theme.dark900, color: theme.accent400 }
-                            : undefined
-                        }
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
+          {isDetailsLocked ? (
+            <div className="space-y-2.5 pt-1">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className={`rounded-xl border px-3 py-2.5 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Match Date
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.date || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                  </div>
+                </div>
+                <div className={`rounded-xl border px-3 py-2.5 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Home / Away
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">{m.homeAway || 'Home'}</div>
                 </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className={`rounded-xl border px-3 py-2.5 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Opponent
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.opponent || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                  </div>
+                </div>
+                <div className={`rounded-xl border px-3 py-2.5 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Location
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.location || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                {[
+                  { label: 'Check-In', val: m.checkInTime },
+                  { label: 'Doubles', val: m.doublesTime },
+                  { label: 'Singles', val: m.singlesTime }
+                ].map((item) => (
+                  <div key={item.label} className={`rounded-xl border px-2.5 py-2.5 text-center ${mutedSurface}`}>
+                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                      {item.label}
+                    </span>
+                    <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
+                      {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 items-start">
-              <label className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Opponent</span>
-                <input
-                  type="text"
-                  value={m.opponent}
-                  placeholder="Opponent Team"
-                  onChange={(e) => updateMatchInfo('opponent', e.target.value)}
-                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+          ) : (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-2 gap-2.5 items-start">
+                <div className="block min-w-0">
+                  <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Match Date</span>
+                  <MatchDatePicker
+                    value={m.date}
+                    onChange={updateMatchDate}
+                    teamCount={teamCount}
+                    inputSurface={inputSurface}
+                    cardSurface={cardSurface}
+                    isDarkMode={isDarkMode}
+                    theme={theme}
+                    btnProps={btnProps}
+                  />
+                </div>
+                <div className="block min-w-0">
+                  <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
+                  <div
+                    role="group"
+                    aria-label="Home or Away"
+                    className={`mt-1.5 h-[42px] grid grid-cols-2 p-1 rounded-xl border ${
+                      isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
+                    }`}
+                  >
+                    {(['Home', 'Away'] as const).map((opt) => {
+                      const active = (m.homeAway || 'Home') === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => updateMatchInfo('homeAway', opt)}
+                          className={`h-full rounded-lg text-sm flex items-center justify-center transition ${
+                            active
+                              ? 'font-extrabold shadow-sm'
+                              : isDarkMode
+                                ? 'font-semibold text-slate-400 hover:text-slate-200'
+                                : 'font-semibold text-slate-500 hover:text-slate-700'
+                          }`}
+                          style={
+                            active
+                              ? isDarkMode
+                                ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                : { backgroundColor: theme.dark900, color: theme.accent400 }
+                              : undefined
+                          }
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 items-start">
+                <label className="block min-w-0">
+                  <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Opponent</span>
+                  <input
+                    type="text"
+                    value={m.opponent}
+                    placeholder="Opponent Team"
+                    onChange={(e) => updateMatchInfo('opponent', e.target.value)}
+                    className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+                  />
+                </label>
+                <label className="block min-w-0">
+                  <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Location</span>
+                  <input
+                    type="text"
+                    value={m.location}
+                    placeholder="Club / Courts"
+                    onChange={(e) => updateMatchInfo('location', e.target.value)}
+                    className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5 items-start">
+                <TimeInput
+                  key={`${activeTeam.id}-checkInTime`}
+                  label="Check-In"
+                  value={m.checkInTime}
+                  placeholder="3:45 PM"
+                  enterKeyHint="next"
+                  nextInputRef={doublesTimeRef}
+                  onCommit={(val) => updateMatchInfo('checkInTime', val)}
+                  inputSurface={inputSurface}
+                  subtleText={subtleText}
                 />
-              </label>
-              <label className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Location</span>
-                <input
-                  type="text"
-                  value={m.location}
-                  placeholder="Club / Courts"
-                  onChange={(e) => updateMatchInfo('location', e.target.value)}
-                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+                <TimeInput
+                  key={`${activeTeam.id}-doublesTime`}
+                  inputRef={doublesTimeRef}
+                  label="Doubles"
+                  value={m.doublesTime}
+                  placeholder="4:00 PM"
+                  enterKeyHint="next"
+                  nextInputRef={singlesTimeRef}
+                  onCommit={(val) => updateMatchInfo('doublesTime', val)}
+                  inputSurface={inputSurface}
+                  subtleText={subtleText}
                 />
-              </label>
+                <TimeInput
+                  key={`${activeTeam.id}-singlesTime`}
+                  inputRef={singlesTimeRef}
+                  label="Singles"
+                  value={m.singlesTime}
+                  placeholder="5:00 PM"
+                  enterKeyHint="done"
+                  onCommit={(val) => updateMatchInfo('singlesTime', val)}
+                  inputSurface={inputSurface}
+                  subtleText={subtleText}
+                />
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-2.5 items-start">
-              <TimeInput
-                key={`${activeTeam.id}-checkInTime`}
-                label="Check-In"
-                value={m.checkInTime}
-                placeholder="3:45 PM"
-                enterKeyHint="next"
-                nextInputRef={doublesTimeRef}
-                onCommit={(val) => updateMatchInfo('checkInTime', val)}
-                inputSurface={inputSurface}
-                subtleText={subtleText}
-              />
-              <TimeInput
-                key={`${activeTeam.id}-doublesTime`}
-                inputRef={doublesTimeRef}
-                label="Doubles"
-                value={m.doublesTime}
-                placeholder="4:00 PM"
-                enterKeyHint="next"
-                nextInputRef={singlesTimeRef}
-                onCommit={(val) => updateMatchInfo('doublesTime', val)}
-                inputSurface={inputSurface}
-                subtleText={subtleText}
-              />
-              <TimeInput
-                key={`${activeTeam.id}-singlesTime`}
-                inputRef={singlesTimeRef}
-                label="Singles"
-                value={m.singlesTime}
-                placeholder="5:00 PM"
-                enterKeyHint="done"
-                onCommit={(val) => updateMatchInfo('singlesTime', val)}
-                inputSurface={inputSurface}
-                subtleText={subtleText}
-              />
-            </div>
-          </div>
+          )}
         </section>
       )}
 

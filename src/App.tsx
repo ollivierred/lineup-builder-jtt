@@ -6,7 +6,7 @@ import { BottomDock } from './components/BottomDock';
 import { CheckInTab } from './components/CheckInTab';
 import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
-import { ChevronDown, Moon, Settings, Sun } from './components/Icons';
+import { ChevronDown, Settings } from './components/Icons';
 import { LineupTab } from './components/LineupTab';
 import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal } from './components/Modals';
 import { SettingsModal } from './components/SettingsModal';
@@ -18,6 +18,7 @@ import {
   DEFAULT_AVAILABILITY_TEMPLATE,
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_LINEUP_TEMPLATE,
+  DETAILS_LOCK_KEY,
   SNAPSHOTS_KEY,
   STORAGE_KEY,
   THEME,
@@ -100,6 +101,10 @@ export default function App() {
     applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)))
   );
   const [isViewOnlyMode, setIsViewOnlyMode] = useState<boolean>(() => readStorage<string>(VIEW_ONLY_KEY, '0') === '1');
+  const [lockedDetailTeamIds, setLockedDetailTeamIds] = useState<string[]>(() => {
+    const raw = readStorage<unknown>(DETAILS_LOCK_KEY, [], true);
+    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+  });
   const [currentStep, setCurrentStep] = useState<StepId>(0);
   const [checkInSubTab, setCheckInSubTab] = useState<CheckInSubTab>('details');
   const [exportSubTab, setExportSubTab] = useState<ExportSubTab>('messages');
@@ -220,6 +225,7 @@ export default function App() {
       setActiveScorecardCourtId(null);
     }
   }, [isViewOnlyMode]);
+  useEffect(() => writeStorage(DETAILS_LOCK_KEY, JSON.stringify(lockedDetailTeamIds)), [lockedDetailTeamIds]);
   useEffect(() => writeStorage(SNAPSHOTS_KEY, JSON.stringify(localSnapshots)), [localSnapshots]);
 
   useEffect(() => {
@@ -1019,13 +1025,25 @@ export default function App() {
       ids.forEach((id) => next.delete(id));
       return next;
     });
+    setLockedDetailTeamIds((prev) => prev.filter((id) => !ids.has(id)));
     setIsQuickScoreMode(false);
     setIsResetModalOpen(false);
     showToast(`Reset ${ids.size} team${ids.size > 1 ? 's' : ''} for next week`);
   };
 
+  const isActiveDetailsLocked = isViewOnlyMode || lockedDetailTeamIds.includes(activeTeam.id);
+
+  const toggleDetailsLock = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const willLock = !lockedDetailTeamIds.includes(activeTeam.id);
+    setLockedDetailTeamIds((prev) =>
+      willLock ? [...prev, activeTeam.id] : prev.filter((id) => id !== activeTeam.id)
+    );
+  };
+
   const updateMatchInfo = <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (lockedDetailTeamIds.includes(activeTeam.id)) return showToast('Match details are locked');
     updateActiveTeam((t) => ({
       ...t,
       matchInfo: { ...t.matchInfo, [field]: value }
@@ -1034,6 +1052,7 @@ export default function App() {
 
   const updateMatchDate = (nextDate: string, applyAll = false) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (lockedDetailTeamIds.includes(activeTeam.id)) return showToast('Match details are locked');
     if (applyAll && appState.teams.length > 1) {
       setAppState((prev) => ({
         ...prev,
@@ -1494,20 +1513,6 @@ export default function App() {
           <div ref={teamDropdownRef} className="relative flex-1 min-w-0 flex items-center gap-2">
             <button
               type="button"
-              onClick={() => navigateStep(0)}
-              aria-label="Go to Home"
-              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-sm"
-              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-            >
-              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M5.5 7c3.3 2 3.3 8 0 10" strokeLinecap="round" />
-                <path d="M18.5 7c-3.3 2-3.3 8 0 10" strokeLinecap="round" />
-              </svg>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setIsTeamDropdownOpen((o) => !o)}
               aria-haspopup="menu"
               aria-expanded={isTeamDropdownOpen}
@@ -1526,23 +1531,28 @@ export default function App() {
                 <div className={`px-3 py-1 text-xs font-extrabold uppercase tracking-wide ${ui.subtleText}`}>
                   Switch Squad
                 </div>
-                {appState.teams.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={t.id === activeTeam.id}
-                    onClick={() => selectTeam(t.id)}
-                    className={`w-full px-3 py-2.5 text-left text-sm flex items-center justify-between gap-2 ${
-                      t.id === activeTeam.id ? 'font-extrabold' : 'font-semibold opacity-80'
-                    }`}
-                  >
-                    <span className="truncate">{t.name}</span>
-                    {t.id === activeTeam.id && (
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: theme.accent400 }} />
-                    )}
-                  </button>
-                ))}
+                {appState.teams.map((t) => {
+                  const isCurrent = t.id === activeTeam.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isCurrent}
+                      onClick={() => selectTeam(t.id)}
+                      className={`w-full px-3 py-2.5 text-left text-sm flex items-center gap-2.5 ${
+                        isCurrent ? 'font-extrabold' : 'font-semibold opacity-80'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-2 h-2 rounded-full shrink-0 ${isCurrent ? '' : 'opacity-0'}`}
+                        style={isCurrent ? { backgroundColor: theme.accent400 } : undefined}
+                      />
+                      <span className="truncate">{t.name}</span>
+                    </button>
+                  );
+                })}
                 <div className="border-t border-slate-200/30 mt-1 pt-1 px-2">
                   <button
                     type="button"
@@ -1561,16 +1571,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIsDarkMode((d) => !d)}
-              aria-label="Toggle Dark Mode"
-              aria-pressed={isDarkMode}
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center transition"
-              style={{ color: theme.accent400 }}
-            >
-              {isDarkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
             <button
               type="button"
               onClick={() => openSettingsModal('hub')}
@@ -1602,6 +1602,7 @@ export default function App() {
             totalSlots={totalSlots}
             filledSlots={filledSlots}
             isTeamLogged={isTeamLogged}
+            isDetailsLocked={isActiveDetailsLocked}
             sessionLoggedTeamIds={sessionLoggedTeamIds}
             doublesCourts={doublesCourts}
             singlesCourts={singlesCourts}
@@ -1639,6 +1640,8 @@ export default function App() {
             activeCheckInTemplate={activeCheckInTemplate}
             updateMatchInfo={updateMatchInfo}
             updateMatchDate={updateMatchDate}
+            isDetailsLocked={isActiveDetailsLocked}
+            onToggleDetailsLock={toggleDetailsLock}
             setPlayerStatus={setPlayerStatus}
             markAllStatus={markAllStatus}
             copyPlainText={copyPlainText}
@@ -1848,7 +1851,6 @@ export default function App() {
           onClose={() => setIsSettingsOpen(false)}
           isDarkMode={isDarkMode}
           setIsDarkMode={setIsDarkMode}
-          themeId={themeId}
           theme={theme}
           ui={ui}
         />

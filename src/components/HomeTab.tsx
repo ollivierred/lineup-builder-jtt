@@ -12,7 +12,7 @@ import type {
   UiStyles
 } from '../types';
 import { getAvailabilityCounts, getPlayerName } from '../utils/teamHelpers';
-import { ArrowRight, ChevronDown, RotateCcw } from './Icons';
+import { ArrowRight, ChevronDown, Lock, RotateCcw } from './Icons';
 
 interface HomeTabProps {
   teams: Team[];
@@ -25,6 +25,7 @@ interface HomeTabProps {
   totalSlots: number;
   filledSlots: number;
   isTeamLogged: boolean;
+  isDetailsLocked: boolean;
   sessionLoggedTeamIds: Set<string>;
   doublesCourts: Court[];
   singlesCourts: Court[];
@@ -52,13 +53,13 @@ interface TeamDashboardStatus {
   totalSlots: number;
   filledSlots: number;
   minPlayersNeeded: number;
+  hasDetails: boolean;
   isShortPlayers: boolean;
   isCovered: boolean;
   isLogged: boolean;
   isReady: boolean;
   badgeText: string;
   badgeClass: string;
-  accentBarClass: string;
 }
 
 function getTeamDashboardStatus(team: Team, sessionLoggedTeamIds: Set<string>): TeamDashboardStatus {
@@ -87,29 +88,23 @@ function getTeamDashboardStatus(team: Team, sessionLoggedTeamIds: Set<string>): 
 
   let badgeText = 'Details';
   let badgeClass = 'bg-slate-500/15 text-slate-600 dark:text-slate-300';
-  let accentBarClass = 'bg-slate-400';
 
   if (isLogged) {
     badgeText = 'Logged';
     badgeClass = 'bg-emerald-500 text-white';
-    accentBarClass = 'bg-emerald-500';
   } else if (isShortPlayers) {
     const shortBy = minPlayersNeeded - inCount;
     badgeText = `Short ${shortBy}`;
     badgeClass = 'bg-rose-500 text-white';
-    accentBarClass = 'bg-rose-500';
   } else if (isReady && hasDetails) {
     badgeText = 'Ready';
     badgeClass = 'bg-emerald-500 text-white';
-    accentBarClass = 'bg-emerald-500';
   } else if (pendingCount > 0) {
     badgeText = `${pendingCount} ?`;
     badgeClass = 'bg-amber-400 text-slate-950';
-    accentBarClass = 'bg-amber-400';
   } else if (openSlots > 0) {
     badgeText = `${openSlots} Open`;
     badgeClass = 'bg-sky-500/15 text-sky-600 dark:text-sky-300';
-    accentBarClass = 'bg-sky-400';
   }
 
   return {
@@ -120,13 +115,13 @@ function getTeamDashboardStatus(team: Team, sessionLoggedTeamIds: Set<string>): 
     totalSlots,
     filledSlots,
     minPlayersNeeded,
+    hasDetails,
     isShortPlayers,
     isCovered,
     isLogged,
     isReady,
     badgeText,
-    badgeClass,
-    accentBarClass
+    badgeClass
   };
 }
 
@@ -141,6 +136,7 @@ export function HomeTab({
   totalSlots,
   filledSlots,
   isTeamLogged,
+  isDetailsLocked,
   sessionLoggedTeamIds,
   doublesCourts,
   singlesCourts,
@@ -191,6 +187,11 @@ export function HomeTab({
     navigateStep(1);
   };
 
+  const goMatchDetails = () => {
+    setCheckInSubTab('details');
+    navigateStep(1);
+  };
+
   const goLineupMessages = () => {
     setExportMessageMode('lineup');
     setExportSubTab('messages');
@@ -210,7 +211,6 @@ export function HomeTab({
     navigateStep(homeNudge.step);
   };
 
-  // Determine contextual primary action label & handler (always previews messages before copying)
   const primaryAction = isTeamLogged
     ? {
         text: 'Match logged — ready for next week?',
@@ -247,113 +247,58 @@ export function HomeTab({
 
   return (
     <div className="space-y-3">
-      {/* MY TEAMS CARD WITH VERTICAL LEFT ACCENT INDICATORS */}
-      <div className={`rounded-2xl border shadow-sm ${cardSurface}`}>
-        <div
-          className={`px-3.5 py-2.5 rounded-t-2xl border-b flex items-center justify-between gap-2 ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/80' : 'border-slate-200/80 bg-slate-50/90'
-          }`}
-        >
-          <span className={`text-xs font-extrabold uppercase tracking-wider ${subtleText}`}>My Teams</span>
-          <div className="flex items-center gap-1.5">
-            <span
-              className="px-2.5 py-0.5 rounded-full text-[11px] font-black"
-              style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
-            >
-              {readySquadsCount}/{teams.length} Ready
-            </span>
-            <button
-              type="button"
-              onClick={openResetConfirmModal}
-              aria-label="Reset for next week"
-              title="Reset for next week"
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition ${
-                isDarkMode
-                  ? 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/10'
-                  : 'text-slate-500 hover:text-rose-600 hover:bg-rose-500/10'
-              }`}
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="divide-y divide-slate-200/30 rounded-b-2xl overflow-hidden">
-          {teamStatuses.map((s) => {
-            const isSelected = s.team.id === activeTeam.id;
-            return (
-              <button
-                key={s.team.id}
-                type="button"
-                aria-current={isSelected ? 'true' : undefined}
-                onClick={() => selectTeam(s.team.id)}
-                className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition ${
-                  isSelected
-                    ? isDarkMode
-                      ? 'bg-slate-800/80'
-                      : 'bg-slate-100/90'
-                    : isDarkMode
-                      ? 'hover:bg-slate-800/40'
-                      : 'hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-stretch gap-2.5 min-w-0 flex-1">
-                  <span
-                    className={`w-1 rounded-full shrink-0 ${isSelected ? '' : s.accentBarClass}`}
-                    style={isSelected ? { backgroundColor: theme.accent400 } : undefined}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-sm font-black truncate">{s.team.name}</div>
-                    <div className={`text-xs font-semibold truncate ${subtleText}`}>
-                      {s.team.matchInfo.date || 'Date TBD'}
-                      {s.team.matchInfo.checkInTime ? ` • ${s.team.matchInfo.checkInTime}` : ''} · {s.inCount}/
-                      {s.minPlayersNeeded} IN · {s.filledSlots}/{s.totalSlots} spots
-                    </div>
-                  </div>
-                </div>
-                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black shrink-0 ${s.badgeClass}`}>
-                  {s.badgeText}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* NAVY MATCH HERO + ATTACHED SUBS & LAST MATCH STRIP */}
+      {/* ACTIVE MATCH HERO CARD (PRIMARY MATCH-DAY ANCHOR) */}
       <div className={`rounded-3xl border shadow-md overflow-hidden ${cardSurface}`}>
         <section className="text-white p-4 space-y-3" style={{ backgroundColor: theme.dark900 }}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2 className="text-xl font-black tracking-tight text-white leading-tight truncate">
-                {activeTeam.name}
-              </h2>
-              <div className="text-xs font-extrabold uppercase tracking-wide mt-1" style={{ color: theme.accent400 }}>
-                {m.date || 'Date TBD'}
-                {m.checkInTime ? ` • ${m.checkInTime}` : ''}
+          {/* Tappable Match Header -> Jumps to Check-In Details */}
+          <button
+            type="button"
+            onClick={goMatchDetails}
+            aria-label={`Open match details for ${activeTeam.name}`}
+            className="w-full text-left rounded-2xl -m-1.5 p-1.5 space-y-2 hover:bg-white/5 active:bg-white/10 transition"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-xl font-black tracking-tight text-white leading-tight truncate">
+                  {activeTeam.name}
+                </h2>
+                <div className="text-xs font-extrabold uppercase tracking-wide mt-1 tabular-nums" style={{ color: theme.accent400 }}>
+                  {m.date || 'Date TBD'}
+                  {m.checkInTime ? ` • ${m.checkInTime}` : ''}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isDetailsLocked && (
+                  <span
+                    className="w-6 h-6 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-slate-200"
+                    title="Match details locked"
+                  >
+                    <Lock className="w-3 h-3" />
+                  </span>
+                )}
+                <span
+                  className="px-2.5 py-0.5 rounded-full text-xs font-black uppercase tracking-wide"
+                  style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+                >
+                  {m.homeAway || 'Home'}
+                </span>
               </div>
             </div>
-            <span
-              className="px-2.5 py-0.5 rounded-full text-xs font-black uppercase tracking-wide shrink-0"
-              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-            >
-              {m.homeAway || 'Home'}
-            </span>
-          </div>
 
-          <div className="space-y-0.5">
-            <p className="text-sm font-medium text-slate-200 leading-snug">
-              vs {m.opponent || 'Opponent TBD'} • {m.location || 'Site TBD'}
-            </p>
-            <p className="text-xs font-semibold text-slate-400">
-              Doubles {m.doublesTime || '—'} • Singles {m.singlesTime || '—'}
-            </p>
-          </div>
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium text-slate-200 leading-snug">
+                vs {m.opponent || 'Opponent TBD'} • {m.location || 'Site TBD'}
+              </p>
+              <p className="text-xs font-semibold text-slate-400 tabular-nums">
+                Doubles {m.doublesTime || '—'} • Singles {m.singlesTime || '—'}
+              </p>
+            </div>
+          </button>
 
           {/* TRANSLUCENT COVERAGE & LINEUP PANEL */}
           <div className="rounded-2xl bg-white/10 border border-white/10 p-3 space-y-2">
             <div
-              className={`text-xs font-extrabold ${
+              className={`text-xs font-extrabold tabular-nums ${
                 activeStatus.isShortPlayers
                   ? 'text-rose-300'
                   : activeStatus.isCovered
@@ -368,15 +313,15 @@ export function HomeTab({
                 type="button"
                 onClick={goCheckInPlayers}
                 aria-label={`Player availability: ${inCount} in, ${pendingCount} pending, ${outCount} out. Open check-in`}
-                className="flex items-center gap-1.5 hover:opacity-85 transition"
+                className="flex items-center gap-1.5 min-h-[36px] hover:opacity-85 transition"
               >
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/30 text-emerald-300 text-[11px] font-black">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/30 text-emerald-300 text-[11px] font-black tabular-nums">
                   {inCount} IN
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-amber-300 text-[11px] font-black">
+                <span className="px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-amber-300 text-[11px] font-black tabular-nums">
                   {pendingCount} ?
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/30 text-rose-300 text-[11px] font-black">
+                <span className="px-2 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/30 text-rose-300 text-[11px] font-black tabular-nums">
                   {outCount} OUT
                 </span>
               </button>
@@ -385,7 +330,7 @@ export function HomeTab({
                 type="button"
                 onClick={() => setIsHomeCourtPeekOpen((o) => !o)}
                 aria-expanded={isHomeCourtPeekOpen}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-extrabold text-white shrink-0 transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-extrabold text-white shrink-0 tabular-nums transition"
               >
                 <span>{isHomeCourtPeekOpen ? 'Hide' : `Lineup ${filledSlots}/${totalSlots}`}</span>
                 <ChevronDown
@@ -409,11 +354,11 @@ export function HomeTab({
                   <div key={g.label} className="space-y-1">
                     <div className="flex items-center justify-between text-xs font-extrabold uppercase tracking-wide">
                       <span style={{ color: theme.accent400 }}>{g.label}</span>
-                      {g.time && <span className="text-slate-400">{g.time}</span>}
+                      {g.time && <span className="text-slate-400 tabular-nums">{g.time}</span>}
                     </div>
                     {g.list.map((c, idx) => (
                       <div key={c.id} className="flex items-start gap-2 py-0.5 text-sm font-bold leading-snug">
-                        <span style={{ color: theme.accent400 }}>#{idx + 1}</span>
+                        <span className="tabular-nums" style={{ color: theme.accent400 }}>#{idx + 1}</span>
                         <span className="text-white">
                           {c.slots.map((pid) => getPlayerName(activeTeam, pid) || 'Open').join(' / ')}
                         </span>
@@ -424,7 +369,7 @@ export function HomeTab({
 
               {subs.length > 0 && (
                 <div className="pt-2 border-t border-white/10 space-y-1.5">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-400 tabular-nums">
                     Matchplay / Subs ({subs.length})
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -439,31 +384,59 @@ export function HomeTab({
                   </div>
                 </div>
               )}
+
+              <div className="pt-2 border-t border-white/10 flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => navigateStep(2)}
+                  className="inline-flex items-center gap-1 text-xs font-extrabold hover:opacity-85 transition"
+                  style={{ color: theme.accent400 }}
+                >
+                  <span>Edit Lineup</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
         </section>
 
-        {/* ATTACHED SUBS & SEASON RECORD STRIP */}
+        {/* ATTACHED DETAILS STATUS & SEASON RECORD STRIP */}
         <div className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-          <div className="min-w-0 truncate">
-            <span className={subtleText}>Subs: </span>
-            <span className="font-extrabold tabular-nums">{subs.length}</span>
-          </div>
+          <button
+            type="button"
+            onClick={goMatchDetails}
+            className="inline-flex items-center gap-1.5 min-w-0 truncate hover:opacity-80 transition"
+          >
+            {isDetailsLocked ? (
+              <>
+                <Lock className={`w-3.5 h-3.5 shrink-0 ${subtleText}`} />
+                <span className="font-bold">Details Locked</span>
+              </>
+            ) : activeStatus.hasDetails ? (
+              <>
+                <span className={subtleText}>Details:</span>
+                <span className="font-extrabold">Ready</span>
+              </>
+            ) : (
+              <span className="font-extrabold text-amber-600 dark:text-amber-400">Add Match Details</span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => {
               setExportSubTab('history');
               navigateStep(3);
             }}
-            className="min-w-0 truncate text-right hover:opacity-80 shrink-0 max-w-[55%]"
+            className="min-w-0 truncate text-right hover:opacity-80 shrink-0 max-w-[55%] transition"
           >
             <span className={subtleText}>Season: </span>
-            <span className="font-extrabold">{seasonSummary}</span>
+            <span className="font-extrabold tabular-nums">{seasonSummary}</span>
           </button>
         </div>
       </div>
 
-      {/* ACTION CARD WITH NAVY/LIME PILL */}
+      {/* NEXT ACTION CARD (DIRECTLY BELOW HERO) */}
       <div className={`rounded-2xl border px-3.5 py-3 flex items-center justify-between gap-2.5 shadow-sm ${cardSurface}`}>
         <span className="text-sm font-bold leading-snug">{primaryAction.text}</span>
         <button
@@ -475,6 +448,79 @@ export function HomeTab({
           <span>{primaryAction.cta}</span>
           {primaryAction.icon === 'arrow' && <ArrowRight className="w-3.5 h-3.5" />}
         </button>
+      </div>
+
+      {/* MY TEAMS CARD */}
+      <div className={`rounded-2xl border shadow-sm ${cardSurface}`}>
+        <div
+          className={`px-3.5 py-2.5 rounded-t-2xl border-b flex items-center justify-between gap-2 ${
+            isDarkMode ? 'border-slate-800 bg-slate-900/80' : 'border-slate-200/80 bg-slate-50/90'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`text-xs font-extrabold uppercase tracking-wider ${subtleText}`}>My Teams</span>
+            <span className={`text-xs font-bold tabular-nums ${subtleText}`}>
+              · {readySquadsCount}/{teams.length} Ready
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={openResetConfirmModal}
+            aria-label="Reset teams for next week"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition ${
+              isDarkMode
+                ? 'bg-slate-800 text-slate-300 hover:text-rose-300 hover:bg-rose-500/15'
+                : 'bg-slate-200/70 text-slate-700 hover:text-rose-600 hover:bg-rose-500/10'
+            }`}
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset</span>
+          </button>
+        </div>
+
+        <div className={`divide-y rounded-b-2xl overflow-hidden ${isDarkMode ? 'divide-slate-800/80' : 'divide-slate-200/70'}`}>
+          {teamStatuses.map((s) => {
+            const isSelected = s.team.id === activeTeam.id;
+            return (
+              <button
+                key={s.team.id}
+                type="button"
+                aria-current={isSelected ? 'true' : undefined}
+                onClick={() => selectTeam(s.team.id)}
+                className={`w-full min-h-[56px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition ${
+                  isSelected
+                    ? isDarkMode
+                      ? 'bg-slate-800/80'
+                      : 'bg-slate-100/90'
+                    : isDarkMode
+                      ? 'hover:bg-slate-800/40'
+                      : 'hover:bg-slate-50'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isSelected ? '' : 'opacity-0'
+                    }`}
+                    style={isSelected ? { backgroundColor: theme.accent400 } : undefined}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-sm font-black truncate">{s.team.name}</div>
+                    <div className={`text-xs font-semibold truncate tabular-nums ${subtleText}`}>
+                      {s.team.matchInfo.date || 'Date TBD'}
+                      {s.team.matchInfo.checkInTime ? ` • ${s.team.matchInfo.checkInTime}` : ''} · {s.inCount}/
+                      {s.minPlayersNeeded} IN · {s.filledSlots}/{s.totalSlots} spots
+                    </div>
+                  </div>
+                </div>
+                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black shrink-0 tabular-nums ${s.badgeClass}`}>
+                  {s.badgeText}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );

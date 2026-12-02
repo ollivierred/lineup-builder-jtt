@@ -35,6 +35,14 @@ export const Home = ({ className }: IconProps) => (
   </IconBase>
 );
 
+export const TennisBall = ({ className }: IconProps) => (
+  <IconBase className={className}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M5.5 7c3.3 2 3.3 8 0 10" />
+    <path d="M18.5 7c-3.3 2-3.3 8 0 10" />
+  </IconBase>
+);
+
 export const Users = ({ className }: IconProps) => (
   <IconBase className={className}>
     <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
@@ -240,6 +248,13 @@ export const Lock = ({ className }: IconProps) => (
   <IconBase className={className}>
     <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
     <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </IconBase>
+);
+
+export const Unlock = ({ className }: IconProps) => (
+  <IconBase className={className}>
+    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 9.9-1" />
   </IconBase>
 );
 

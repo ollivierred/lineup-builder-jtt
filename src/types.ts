@@ -10,7 +10,7 @@ export type ExportSubTab = 'scorecard' | 'history' | 'messages';
 export type ExportMessageMode = 'lineup' | 'coach';
 export type CheckInTextMode = 'initial' | 'followup';
 export type RosterFilter = 'all' | PlayerStatus;
-export type SettingsTab = 'hub' | 'roster' | 'templates' | 'teams' | 'theme' | 'sync' | 'backup';
+export type SettingsTab = 'hub' | 'roster' | 'templates' | 'teams' | 'sync' | 'backup';
 export type TemplateKey = 'availability' | 'followup' | 'lineup';
 
 export interface Player {
