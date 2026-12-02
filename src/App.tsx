@@ -6,20 +6,17 @@ import { BottomDock } from './components/BottomDock';
 import { CheckInTab } from './components/CheckInTab';
 import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
-import { ChevronDown, Settings } from './components/Icons';
+import { Settings } from './components/Icons';
 import { LineupTab } from './components/LineupTab';
 import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal } from './components/Modals';
 import { SettingsModal } from './components/SettingsModal';
 import {
   ACTIVE_WORKSPACE_KEY,
-  APP_THEMES,
-  COLOR_THEME_KEY,
   DARK_MODE_KEY,
   DEFAULT_AVAILABILITY_TEMPLATE,
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_LINEUP_TEMPLATE,
   DETAILS_LOCK_KEY,
-  SNAPSHOTS_KEY,
   STORAGE_KEY,
   THEME,
   VIEW_ONLY_KEY
@@ -34,7 +31,6 @@ import type {
   ExportMessageMode,
   ExportSubTab,
   HomeNudge,
-  LocalSnapshot,
   MatchHistoryEntry,
   MatchInfo,
   PlayerStatus,
@@ -43,8 +39,7 @@ import type {
   SlotRef,
   StepId,
   Team,
-  TemplateKey,
-  ThemeId
+  TemplateKey
 } from './types';
 import {
   applyCourtScoreDrafts,
@@ -126,17 +121,11 @@ export default function App() {
   const [checkInTextMode, setCheckInTextMode] = useState<CheckInTextMode>('initial');
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => readStorage<string>(DARK_MODE_KEY, '0') === '1');
-  const [themeId] = useState<ThemeId>(() => {
-    const saved = readStorage<string>(COLOR_THEME_KEY, 'modern-club');
-    return (APP_THEMES.some((t) => t.id === saved) ? saved : 'modern-club') as ThemeId;
-  });
   const [isHomeCourtPeekOpen, setIsHomeCourtPeekOpen] = useState(false);
-  const [isTeamDropdownOpen, setIsTeamDropdownOpen] = useState(false);
   const [openCourtMenuId, setOpenCourtMenuId] = useState<string | null>(null);
   const [swapSource, setSwapSource] = useState<SlotRef | null>(null);
   const [activeSlotPicker, setActiveSlotPicker] = useState<SlotRef | null>(null);
   const [activeScorecardCourtId, setActiveScorecardCourtId] = useState<string | null>(null);
-  const [isQuickScoreMode, setIsQuickScoreMode] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('hub');
   const [settingsTemplateTab, setSettingsTemplateTab] = useState<TemplateKey>('availability');
@@ -150,10 +139,8 @@ export default function App() {
   const [outgoingInvites, setOutgoingInvites] = useState<CoachInviteRecord[]>([]);
   const [incomingInvites, setIncomingInvites] = useState<CoachInviteRecord[]>([]);
   const [newCoachEmail, setNewCoachEmail] = useState('');
-  const [localSnapshots, setLocalSnapshots] = useState<LocalSnapshot[]>(() => readStorage(SNAPSHOTS_KEY, [], true));
   const [pendingDeletePlayerId, setPendingDeletePlayerId] = useState<string | null>(null);
   const [pendingDeleteTeamId, setPendingDeleteTeamId] = useState<string | null>(null);
-  const [pendingDeleteSnapshotId, setPendingDeleteSnapshotId] = useState<string | null>(null);
   const [settingsFileError, setSettingsFileError] = useState('');
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [selectedResetTeamIds, setSelectedResetTeamIds] = useState<Set<string>>(() => new Set([appState.activeTeamId]));
@@ -170,7 +157,6 @@ export default function App() {
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quickScoreRefs = useRef<Array<HTMLInputElement | null>>([]);
-  const teamDropdownRef = useRef<HTMLDivElement | null>(null);
   const headerSwipeStartRef = useRef<HeaderSwipeState | null>(null);
   const headerDidSwipeRef = useRef(false);
   const arrowBarSwipeStartRef = useRef<ArrowBarSwipeState | null>(null);
@@ -190,7 +176,7 @@ export default function App() {
   const autoSwitchedSharedRef = useRef(false);
   const invitesLoadedRef = useRef(false);
 
-  const theme = APP_THEMES.find((t) => t.id === themeId) || THEME;
+  const theme = THEME;
   const ui = getUiStyles(isDarkMode, theme);
 
   const activeTeamIdx = Math.max(
@@ -228,29 +214,13 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
   useEffect(() => {
-    writeStorage(COLOR_THEME_KEY, themeId);
-  }, [themeId]);
-  useEffect(() => {
     writeStorage(VIEW_ONLY_KEY, isViewOnlyMode ? '1' : '0');
     if (isViewOnlyMode) {
-      setIsQuickScoreMode(false);
       setSwapSource(null);
       setActiveSlotPicker(null);
       setActiveScorecardCourtId(null);
     }
   }, [isViewOnlyMode]);
-  useEffect(() => writeStorage(SNAPSHOTS_KEY, JSON.stringify(localSnapshots)), [localSnapshots]);
-
-  useEffect(() => {
-    if (!isTeamDropdownOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (teamDropdownRef.current && !teamDropdownRef.current.contains(e.target as Node)) {
-        setIsTeamDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [isTeamDropdownOpen]);
 
   useEffect(() => {
     const anyModalOpen =
@@ -273,7 +243,6 @@ export default function App() {
       else if (activeScorecardCourtId) setActiveScorecardCourtId(null);
       else if (isResetModalOpen) setIsResetModalOpen(false);
       else if (isSettingsOpen) setIsSettingsOpen(false);
-      else if (isTeamDropdownOpen) setIsTeamDropdownOpen(false);
       else if (openCourtMenuId) setOpenCourtMenuId(null);
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -284,7 +253,6 @@ export default function App() {
     activeScorecardCourtId,
     isResetModalOpen,
     isSettingsOpen,
-    isTeamDropdownOpen,
     openCourtMenuId
   ]);
 
@@ -801,7 +769,6 @@ export default function App() {
 
   const navigateStep = (step: StepId) => {
     setCurrentStep(step);
-    setIsTeamDropdownOpen(false);
     setIsSquadSheetOpen(false);
     setOpenCourtMenuId(null);
     setSwapSource(null);
@@ -814,11 +781,9 @@ export default function App() {
     if (!sessionLoggedTeamIds.has(teamId)) {
       setSelectedLogTeamIds(new Set([teamId]));
     }
-    setIsTeamDropdownOpen(false);
     setIsSquadSheetOpen(false);
     setOpenCourtMenuId(null);
     setSwapSource(null);
-    setIsQuickScoreMode(false);
     setIsLogTeamPickerOpen(false);
     setActiveSlotPicker(null);
     setActiveScorecardCourtId(null);
@@ -868,7 +833,7 @@ export default function App() {
   };
 
   const handleHeaderTouchStart = (e: TouchEvent<HTMLElement>) => {
-    if (appState.teams.length <= 1 || isTeamDropdownOpen) return;
+    if (appState.teams.length <= 1) return;
     const touch = e.touches?.[0];
     if (!touch) return;
     headerSwipeStartRef.current = { x: touch.clientX, y: touch.clientY, lastDx: 0, locked: null };
@@ -1039,7 +1004,6 @@ export default function App() {
       ids.forEach((id) => next.delete(id));
       return next;
     });
-    setIsQuickScoreMode(false);
     setIsResetModalOpen(false);
     showToast(`Reset ${ids.size} team${ids.size > 1 ? 's' : ''} for next week`);
   };
@@ -1217,12 +1181,6 @@ export default function App() {
     setOpenCourtMenuId(null);
   };
 
-  const toggleCourtTimeSlot = (courtId: string) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    updateCourtById(courtId, (c) => ({ ...c, timeSlot: c.timeSlot === '1st Hr' ? '2nd Hr' : '1st Hr' }));
-    setOpenCourtMenuId(null);
-  };
-
   const handleQuickScoreInput = (courtId: string, side: 'our' | 'opp', value: string, flatIdx: number) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const clean = String(value || '').replace(/[^0-9]/g, '').slice(0, 2);
@@ -1307,7 +1265,6 @@ export default function App() {
     setSettingsTab(tab);
     setPendingDeletePlayerId(null);
     setPendingDeleteTeamId(null);
-    setPendingDeleteSnapshotId(null);
     setSettingsFileError('');
     setIsSettingsOpen(true);
   };
@@ -1364,27 +1321,6 @@ export default function App() {
       templates: { ...prev.templates, [key]: defaults[key] || '' }
     }));
     showToast('Template reset to default');
-  };
-
-  const createSnapshot = () => {
-    const stamp = new Date().toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const snap: LocalSnapshot = {
-      id: uid('snap'),
-      label: `${activeTeam.name} • ${stamp}`,
-      createdAt: Date.now(),
-      state: JSON.parse(JSON.stringify(appState)) as AppState
-    };
-    setLocalSnapshots((prev) => [snap, ...prev].slice(0, 15));
-    showToast('Snapshot saved');
-  };
-
-  const restoreSnapshot = (snap: LocalSnapshot) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    if (!snap?.state) return;
-    clearAllScoreDrafts();
-    forceImmediatePushRef.current = true;
-    setAppState(normalizeState(snap.state));
-    showToast(`Restored "${snap.label}"`);
   };
 
   const downloadBackupJson = () => {
@@ -1530,64 +1466,15 @@ export default function App() {
       >
         <div className="max-w-lg mx-auto px-3.5 h-14 flex items-center justify-between gap-2">
           <h1 className="sr-only">JTT Lineup Builder</h1>
-          <div ref={teamDropdownRef} className="relative flex-1 min-w-0 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsTeamDropdownOpen((o) => !o)}
-              aria-haspopup="menu"
-              aria-expanded={isTeamDropdownOpen}
-              aria-label={`Switch squad, current: ${activeTeam.name}`}
-              className="min-w-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-white text-sm font-extrabold transition truncate"
-            >
-              <span className="truncate">{activeTeam.name}</span>
-              <ChevronDown
-                className={`w-4 h-4 stroke-[2.25] shrink-0 transition-transform duration-200 ${isTeamDropdownOpen ? 'rotate-180' : ''}`}
-                style={{ color: theme.accent400 }}
-              />
-            </button>
-
-            {isTeamDropdownOpen && (
-              <div role="menu" aria-label="Switch squad" className={`absolute left-0 top-12 w-64 rounded-2xl border shadow-xl py-1.5 z-50 ${ui.cardSurface}`}>
-                <div className={`px-3 py-1 text-xs font-extrabold uppercase tracking-wide ${ui.subtleText}`}>
-                  Switch Squad
-                </div>
-                {appState.teams.map((t) => {
-                  const isCurrent = t.id === activeTeam.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={isCurrent}
-                      onClick={() => selectTeam(t.id)}
-                      className={`w-full px-3 py-2.5 text-left text-sm flex items-center gap-2.5 ${
-                        isCurrent ? 'font-extrabold' : 'font-semibold opacity-80'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-full shrink-0 ${isCurrent ? '' : 'opacity-0'}`}
-                        style={isCurrent ? { backgroundColor: theme.accent400 } : undefined}
-                      />
-                      <span className="truncate">{t.name}</span>
-                    </button>
-                  );
-                })}
-                <div className="border-t border-slate-200/30 mt-1 pt-1 px-2">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsTeamDropdownOpen(false);
-                      openSettingsModal('teams');
-                    }}
-                    className="w-full py-2 px-2 rounded-xl text-left text-sm font-bold hover:opacity-80"
-                  >
-                    + Manage / Add Teams
-                  </button>
-                </div>
-              </div>
-            )}
+          <div className="flex-1 min-w-0 flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: theme.accent400 }}
+            />
+            <span className="text-[15px] font-extrabold text-white tracking-tight truncate">
+              {activeTeam.name}
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1667,7 +1554,6 @@ export default function App() {
             copyPlainText={copyPlainText}
             setSettingsTemplateTab={setSettingsTemplateTab}
             openSettingsModal={openSettingsModal}
-            navigateStep={navigateStep}
             isDarkMode={isDarkMode}
             theme={theme}
             ui={ui}
@@ -1689,9 +1575,7 @@ export default function App() {
             smartAutoFillLineup={smartAutoFillLineup}
             addCourt={addCourt}
             removeCourt={removeCourt}
-            toggleCourtTimeSlot={toggleCourtTimeSlot}
             handleSwapTap={handleSwapTap}
-            navigateStep={navigateStep}
             isDarkMode={isDarkMode}
             theme={theme}
             ui={ui}
@@ -1712,8 +1596,6 @@ export default function App() {
             setExportSubTab={setExportSubTab}
             exportMessageMode={exportMessageMode}
             setExportMessageMode={setExportMessageMode}
-            isQuickScoreMode={isQuickScoreMode}
-            setIsQuickScoreMode={setIsQuickScoreMode}
             quickScoreRefs={quickScoreRefs}
             handleQuickScoreInput={handleQuickScoreInput}
             setActiveScorecardCourtId={setActiveScorecardCourtId}
@@ -1848,22 +1730,16 @@ export default function App() {
           onInviteCoCoach={handleInviteCoCoach}
           onRemoveCoCoach={handleRemoveCoCoach}
           onLeaveSharedWorkspace={handleLeaveSharedWorkspace}
-          localSnapshots={localSnapshots}
-          setLocalSnapshots={setLocalSnapshots}
           pendingDeletePlayerId={pendingDeletePlayerId}
           setPendingDeletePlayerId={setPendingDeletePlayerId}
           pendingDeleteTeamId={pendingDeleteTeamId}
           setPendingDeleteTeamId={setPendingDeleteTeamId}
-          pendingDeleteSnapshotId={pendingDeleteSnapshotId}
-          setPendingDeleteSnapshotId={setPendingDeleteSnapshotId}
           settingsFileError={settingsFileError}
           setSettingsFileError={setSettingsFileError}
           isViewOnlyMode={isViewOnlyMode}
           setIsViewOnlyMode={setIsViewOnlyMode}
           handleCsvRosterUpload={handleCsvRosterUpload}
           resetTemplateToDefault={resetTemplateToDefault}
-          createSnapshot={createSnapshot}
-          restoreSnapshot={restoreSnapshot}
           downloadBackupJson={downloadBackupJson}
           handleJsonBackupUpload={handleJsonBackupUpload}
           openResetConfirmModal={openResetConfirmModal}

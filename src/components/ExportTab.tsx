@@ -17,7 +17,7 @@ import type {
 } from '../types';
 import { getPlayerName } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { ArrowRight, ChevronRight, Copy, Info, Trash, X, Zap } from './Icons';
+import { ChevronRight, Copy, Info, Trash, X } from './Icons';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -573,8 +573,6 @@ interface ExportTabProps {
   setExportSubTab: (tab: ExportSubTab) => void;
   exportMessageMode: ExportMessageMode;
   setExportMessageMode: (mode: ExportMessageMode) => void;
-  isQuickScoreMode: boolean;
-  setIsQuickScoreMode: React.Dispatch<React.SetStateAction<boolean>>;
   quickScoreRefs: MutableRefObject<Array<HTMLInputElement | null>>;
   handleQuickScoreInput: (courtId: string, side: 'our' | 'opp', value: string, flatIdx: number) => void;
   setActiveScorecardCourtId: (courtId: string | null) => void;
@@ -610,8 +608,6 @@ export function ExportTab({
   setExportSubTab,
   exportMessageMode,
   setExportMessageMode,
-  isQuickScoreMode,
-  setIsQuickScoreMode,
   quickScoreRefs,
   handleQuickScoreInput,
   setActiveScorecardCourtId,
@@ -719,22 +715,7 @@ export function ExportTab({
         ) : (
           <section className="space-y-3">
             <div className={`rounded-2xl border shadow-sm overflow-hidden ${cardSurface}`}>
-              <div className={`border-b px-3.5 pt-3 pb-3.5 text-center space-y-1.5 ${mutedSurface}`}>
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    aria-pressed={isQuickScoreMode}
-                    onClick={() => {
-                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                      setIsQuickScoreMode((q) => !q);
-                    }}
-                    {...btnProps(isQuickScoreMode ? 'primary' : 'secondary', 'sm', 'shrink-0')}
-                  >
-                    <Zap className="w-3.5 h-3.5" />
-                    <span>Quick Score</span>
-                  </button>
-                </div>
-
+              <div className={`border-b px-3.5 py-3.5 text-center space-y-1.5 ${mutedSurface}`}>
                 <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
                   Total Games Won
                 </div>
@@ -786,23 +767,14 @@ export function ExportTab({
                           return (
                             <div
                               key={c.id}
-                              role={isQuickScoreMode ? undefined : 'button'}
-                              tabIndex={isQuickScoreMode ? undefined : 0}
-                              aria-label={isQuickScoreMode ? undefined : `Edit score and opponents for ${c.label}`}
-                              onClick={() => {
-                                if (!isQuickScoreMode) openDrawer();
-                              }}
-                              onKeyDown={(e) => {
-                                if (!isQuickScoreMode && (e.key === 'Enter' || e.key === ' ')) {
-                                  e.preventDefault();
-                                  openDrawer();
-                                }
-                              }}
-                              className={`px-3.5 py-3 flex items-center justify-between gap-2.5 ${
-                                isQuickScoreMode ? '' : 'cursor-pointer hover:bg-slate-500/5'
-                              }`}
+                              className="px-3.5 py-3 flex items-center justify-between gap-2.5"
                             >
-                              <div className="min-w-0 flex-1 space-y-1">
+                              <button
+                                type="button"
+                                onClick={openDrawer}
+                                aria-label={`Edit opponents and tiebreak for ${c.label}`}
+                                className="min-w-0 flex-1 text-left space-y-1 rounded-xl -my-1 -ml-1.5 px-1.5 py-1 hover:bg-slate-500/5 active:bg-slate-500/10 transition"
+                              >
                                 <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
                                   {c.label}
                                 </div>
@@ -816,10 +788,10 @@ export function ExportTab({
                                 <div className={`text-xs font-medium break-words leading-snug ${subtleText}`}>
                                   vs {oppNames.join(' / ') || 'Tap to add opponent'}
                                 </div>
-                              </div>
+                              </button>
 
-                              {isQuickScoreMode ? (
-                                <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="flex flex-col items-center gap-1 shrink-0">
+                                <div className="flex items-center gap-1.5">
                                   <input
                                     ref={(el) => {
                                       quickScoreRefs.current[ourInputIdx] = el;
@@ -827,10 +799,19 @@ export function ExportTab({
                                     type="text"
                                     inputMode="numeric"
                                     maxLength={2}
+                                    readOnly={isViewOnlyMode}
+                                    placeholder="–"
                                     aria-label={`${activeTeam.name} score for ${c.label}`}
                                     value={c.ourScore}
+                                    onClick={() => {
+                                      if (isViewOnlyMode) showToast('View-Only Mode is active');
+                                    }}
                                     onChange={(e) => handleQuickScoreInput(c.id, 'our', e.target.value, ourInputIdx)}
-                                    className={`w-11 h-11 rounded-xl border text-center text-base font-black ${inputSurface}`}
+                                    className={`w-11 h-11 rounded-xl border text-center text-base font-black tabular-nums ${
+                                      weWon
+                                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                                        : inputSurface
+                                    }`}
                                   />
                                   <span className="text-slate-400 font-bold" aria-hidden="true">-</span>
                                   <input
@@ -840,36 +821,27 @@ export function ExportTab({
                                     type="text"
                                     inputMode="numeric"
                                     maxLength={2}
+                                    readOnly={isViewOnlyMode}
+                                    placeholder="–"
                                     aria-label={`Opponent score for ${c.label}`}
                                     value={c.oppScore}
+                                    onClick={() => {
+                                      if (isViewOnlyMode) showToast('View-Only Mode is active');
+                                    }}
                                     onChange={(e) => handleQuickScoreInput(c.id, 'opp', e.target.value, oppInputIdx)}
-                                    className={`w-11 h-11 rounded-xl border text-center text-base font-black ${inputSurface}`}
+                                    className={`w-11 h-11 rounded-xl border text-center text-base font-black tabular-nums ${inputSurface}`}
                                   />
                                 </div>
-                              ) : (
-                                <div className="flex flex-col items-center gap-1 shrink-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <div
-                                      className={`w-11 h-11 rounded-xl border flex items-center justify-center text-base font-black ${
-                                        weWon
-                                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
-                                          : 'border-dashed border-slate-400/50'
-                                      }`}
-                                    >
-                                      {c.ourScore || '–'}
-                                    </div>
-                                    <span className="text-slate-400 font-bold" aria-hidden="true">-</span>
-                                    <div className="w-11 h-11 rounded-xl border border-dashed border-slate-400/50 flex items-center justify-center text-base font-black">
-                                      {c.oppScore || '–'}
-                                    </div>
-                                  </div>
-                                  {hasTb && (
-                                    <span className={`text-[11px] font-bold tabular-nums ${subtleText}`}>
-                                      TB {c.ourTb || '0'}-{c.oppTb || '0'}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
+                                {hasTb && (
+                                  <button
+                                    type="button"
+                                    onClick={openDrawer}
+                                    className={`text-[11px] font-bold tabular-nums hover:underline ${subtleText}`}
+                                  >
+                                    TB {c.ourTb || '0'}-{c.oppTb || '0'}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           );
                         })}
@@ -886,17 +858,6 @@ export function ExportTab({
             </div>
           </section>
         )
-      )}
-
-      {exportSubTab === 'scorecard' && (
-        <button
-          type="button"
-          onClick={() => setExportSubTab('history')}
-          {...btnProps('primary', 'lg', 'w-full shadow-md')}
-        >
-          <span>Next: History</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
       )}
 
       {/* SUB-TAB: HISTORY */}
@@ -1079,17 +1040,6 @@ export function ExportTab({
             </button>
           </div>
         </section>
-      )}
-
-      {exportSubTab === 'messages' && (
-        <button
-          type="button"
-          onClick={() => setExportSubTab((m.homeAway || 'Home') === 'Away' ? 'history' : 'scorecard')}
-          {...btnProps('primary', 'lg', 'w-full shadow-md')}
-        >
-          <span>{(m.homeAway || 'Home') === 'Away' ? 'Next: History' : 'Next: Scorecard'}</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
       )}
 
       {editingMatch && (

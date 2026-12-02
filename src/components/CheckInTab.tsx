@@ -8,7 +8,6 @@ import type {
   PlayerStatus,
   RosterFilter,
   SettingsTab,
-  StepId,
   Team,
   TemplateKey,
   UiStyles
@@ -19,7 +18,7 @@ import {
   formatTimeInput,
   sanitizeSmsNumber
 } from '../utils/teamHelpers';
-import { ArrowRight, Check, Copy, Lock, MessageSquare, Phone, Unlock } from './Icons';
+import { Check, Copy, Lock, MessageSquare, Phone, Unlock } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
 
 interface TimeInputProps {
@@ -143,7 +142,6 @@ interface CheckInTabProps {
   copyPlainText: (text: string, label?: string) => void;
   setSettingsTemplateTab: (tab: TemplateKey) => void;
   openSettingsModal: (tab?: SettingsTab) => void;
-  navigateStep: (step: StepId) => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -172,7 +170,6 @@ export function CheckInTab({
   copyPlainText,
   setSettingsTemplateTab,
   openSettingsModal,
-  navigateStep,
   isDarkMode,
   theme,
   ui
@@ -440,17 +437,6 @@ export function CheckInTab({
         </section>
       )}
 
-      {checkInSubTab === 'details' && (
-        <button
-          type="button"
-          onClick={() => setCheckInSubTab('messages')}
-          {...btnProps('primary', 'lg', 'w-full shadow-md')}
-        >
-          <span>Next: Messages</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
-      )}
-
       {/* SUB-TAB 2: MESSAGES */}
       {checkInSubTab === 'messages' && (() => {
         const targetPlayers =
@@ -642,15 +628,6 @@ export function CheckInTab({
                 </>
               )}
             </section>
-
-            <button
-              type="button"
-              onClick={() => setCheckInSubTab('players')}
-              {...btnProps('primary', 'lg', 'w-full shadow-md')}
-            >
-              <span>Next: Players</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
           </div>
         );
       })()}
@@ -713,96 +690,60 @@ export function CheckInTab({
                   </p>
                 );
               }
-              return filteredPlayers.map((p) => {
-                const hasPhone = Boolean(sanitizeSmsNumber(p.parentPhone || ''));
-                const playerSmsHref = hasPhone
-                  ? buildSmsHref(
-                      [p.parentPhone || ''],
-                      buildPersonalizedCheckInMessage(activeCheckInTemplate, activeTeam, p.name)
-                    )
-                  : '';
-                return (
-                  <div key={p.id} className="py-3 flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
-                      {p.gender && (
-                        <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
-                          {p.gender}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {hasPhone && (
-                        <a
-                          href={playerSmsHref}
-                          aria-label={`Text ${p.name}'s parent`}
-                          title={`Text ${p.name}'s parent (${p.parentPhone})`}
-                          className={`w-8 h-8 rounded-full border flex items-center justify-center transition ${
-                            isDarkMode
-                              ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-                      <div
-                        role="group"
-                        aria-label={`Availability for ${p.name}`}
-                        className={`inline-flex rounded-full p-0.5 shrink-0 border border-slate-200/40 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
-                      >
-                        <button
-                          type="button"
-                          aria-label={`Mark ${p.name} IN`}
-                          aria-pressed={p.status === 'in'}
-                          onClick={() => setPlayerStatus(p.id, 'in')}
-                          className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-                            p.status === 'in' ? 'bg-emerald-500 text-white shadow-sm' : subtleText
-                          }`}
-                        >
-                          IN
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Mark ${p.name} pending`}
-                          aria-pressed={p.status === 'pending'}
-                          onClick={() => setPlayerStatus(p.id, 'pending')}
-                          className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-                            p.status === 'pending' ? 'bg-amber-400 text-slate-900 shadow-sm' : subtleText
-                          }`}
-                        >
-                          ?
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Mark ${p.name} OUT`}
-                          aria-pressed={p.status === 'out'}
-                          onClick={() => setPlayerStatus(p.id, 'out')}
-                          className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-                            p.status === 'out' ? 'bg-rose-500 text-white shadow-sm' : subtleText
-                          }`}
-                        >
-                          OUT
-                        </button>
-                      </div>
-                    </div>
+              return filteredPlayers.map((p) => (
+                <div key={p.id} className="py-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+                    {p.gender && (
+                      <span className={`px-1.5 py-0.5 rounded text-xs font-bold shrink-0 ${mutedSurface}`}>
+                        {p.gender}
+                      </span>
+                    )}
                   </div>
-                );
-              });
+                  <div
+                    role="group"
+                    aria-label={`Availability for ${p.name}`}
+                    className={`inline-flex rounded-full p-0.5 shrink-0 border border-slate-200/40 ${isDarkMode ? 'bg-slate-800' : 'bg-slate-100'}`}
+                  >
+                    <button
+                      type="button"
+                      aria-label={`Mark ${p.name} IN`}
+                      aria-pressed={p.status === 'in'}
+                      onClick={() => setPlayerStatus(p.id, 'in')}
+                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                        p.status === 'in' ? 'bg-emerald-500 text-white shadow-sm' : subtleText
+                      }`}
+                    >
+                      IN
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Mark ${p.name} pending`}
+                      aria-pressed={p.status === 'pending'}
+                      onClick={() => setPlayerStatus(p.id, 'pending')}
+                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                        p.status === 'pending' ? 'bg-amber-400 text-slate-900 shadow-sm' : subtleText
+                      }`}
+                    >
+                      ?
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Mark ${p.name} OUT`}
+                      aria-pressed={p.status === 'out'}
+                      onClick={() => setPlayerStatus(p.id, 'out')}
+                      className={`px-2.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+                        p.status === 'out' ? 'bg-rose-500 text-white shadow-sm' : subtleText
+                      }`}
+                    >
+                      OUT
+                    </button>
+                  </div>
+                </div>
+              ));
             })()}
           </div>
         </section>
-      )}
-
-      {checkInSubTab === 'players' && (
-        <button
-          type="button"
-          onClick={() => navigateStep(2)}
-          {...btnProps('primary', 'lg', 'w-full shadow-md')}
-        >
-          <span>Next: Lineup</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
       )}
     </div>
   );

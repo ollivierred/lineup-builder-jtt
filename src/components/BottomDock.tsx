@@ -78,56 +78,58 @@ export function BottomDock({
             isDarkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200/80 bg-slate-50/90'
           }`}
         >
-          <div className="max-w-lg mx-auto px-3 py-1.5 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => commitArrowBarSlide(-1)}
-              aria-label="Previous team"
-              {...btnProps('secondary', 'icon')}
-            >
-              <ChevronLeft className="w-4 h-4 stroke-[2.25]" />
-            </button>
-            <button
-              ref={arrowBarTrackRef}
-              type="button"
-              onClick={() => setIsSquadSheetOpen(true)}
-              aria-haspopup="dialog"
-              aria-expanded={isSquadSheetOpen}
-              aria-label={`Switch squad, current: ${activeTeam.name} (${activeTeamIdx + 1} of ${teamsCount})`}
-              className="relative flex-1 min-w-0 h-9 rounded-xl overflow-hidden hover:opacity-85"
-            >
-              <div
-                className={`flex items-center w-full h-full ${
-                  arrowBarAnim ? 'transition-transform duration-150 ease-out' : ''
-                }`}
-                style={{ transform: `translateX(calc(-100% + ${arrowBarOffsetX}px))` }}
+          <div className="max-w-lg mx-auto px-3 py-1.5 flex items-center justify-center">
+            <div className="w-full max-w-[280px] flex items-center justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => commitArrowBarSlide(-1)}
+                aria-label="Previous team"
+                {...btnProps('secondary', 'icon')}
               >
-                {[
-                  { team: prevTeam, idx: prevTeamIdx },
-                  { team: activeTeam, idx: activeTeamIdx },
-                  { team: nextTeam, idx: nextTeamIdx }
-                ].map(({ team, idx }, panePos) => (
-                  <div
-                    key={`${panePos}-${team.id}`}
-                    aria-hidden={panePos !== 1}
-                    className="w-full shrink-0 px-2 flex items-center justify-center gap-1.5 text-center"
-                  >
-                    <span className="text-sm font-extrabold truncate">{team.name}</span>
-                    <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
-                      ({idx + 1}/{teamsCount})
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => commitArrowBarSlide(1)}
-              aria-label="Next team"
-              {...btnProps('secondary', 'icon')}
-            >
-              <ChevronRight className="w-4 h-4 stroke-[2.25]" />
-            </button>
+                <ChevronLeft className="w-4 h-4 stroke-[2.25]" />
+              </button>
+              <button
+                ref={arrowBarTrackRef}
+                type="button"
+                onClick={() => setIsSquadSheetOpen(true)}
+                aria-haspopup="dialog"
+                aria-expanded={isSquadSheetOpen}
+                aria-label={`Switch squad, current: ${activeTeam.name} (${activeTeamIdx + 1} of ${teamsCount})`}
+                className="relative flex-1 min-w-0 h-9 rounded-xl overflow-hidden hover:opacity-85"
+              >
+                <div
+                  className={`flex items-center w-full h-full ${
+                    arrowBarAnim ? 'transition-transform duration-150 ease-out' : ''
+                  }`}
+                  style={{ transform: `translateX(calc(-100% + ${arrowBarOffsetX}px))` }}
+                >
+                  {[
+                    { team: prevTeam, idx: prevTeamIdx },
+                    { team: activeTeam, idx: activeTeamIdx },
+                    { team: nextTeam, idx: nextTeamIdx }
+                  ].map(({ team, idx }, panePos) => (
+                    <div
+                      key={`${panePos}-${team.id}`}
+                      aria-hidden={panePos !== 1}
+                      className="w-full shrink-0 px-1.5 flex items-center justify-center gap-1.5 text-center"
+                    >
+                      <span className="text-sm font-extrabold truncate">{team.name}</span>
+                      <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
+                        ({idx + 1}/{teamsCount})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => commitArrowBarSlide(1)}
+                aria-label="Next team"
+                {...btnProps('secondary', 'icon')}
+              >
+                <ChevronRight className="w-4 h-4 stroke-[2.25]" />
+              </button>
+            </div>
           </div>
         </div>
       )}

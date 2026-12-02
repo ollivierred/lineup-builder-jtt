@@ -86,13 +86,6 @@ export interface AppState {
   syncCode: string;
 }
 
-export interface LocalSnapshot {
-  id: string;
-  label: string;
-  createdAt: number;
-  state: AppState;
-}
-
 export interface PlayerStats {
   totalPlayed: number;
   singles: number;

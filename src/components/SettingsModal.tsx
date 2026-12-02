@@ -4,7 +4,6 @@ import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
   AppState,
   AppTheme,
-  LocalSnapshot,
   SettingsTab,
   Team,
   TemplateKey,
@@ -68,22 +67,16 @@ interface SettingsModalProps {
   onInviteCoCoach: () => void;
   onRemoveCoCoach: (invite: CoachInviteRecord) => void;
   onLeaveSharedWorkspace: (invite: CoachInviteRecord) => void;
-  localSnapshots: LocalSnapshot[];
-  setLocalSnapshots: React.Dispatch<React.SetStateAction<LocalSnapshot[]>>;
   pendingDeletePlayerId: string | null;
   setPendingDeletePlayerId: (id: string | null) => void;
   pendingDeleteTeamId: string | null;
   setPendingDeleteTeamId: (id: string | null) => void;
-  pendingDeleteSnapshotId: string | null;
-  setPendingDeleteSnapshotId: (id: string | null) => void;
   settingsFileError: string;
   setSettingsFileError: (err: string) => void;
   isViewOnlyMode: boolean;
   setIsViewOnlyMode: React.Dispatch<React.SetStateAction<boolean>>;
   handleCsvRosterUpload: (e: ChangeEvent<HTMLInputElement>) => void;
   resetTemplateToDefault: (key: TemplateKey) => void;
-  createSnapshot: () => void;
-  restoreSnapshot: (snap: LocalSnapshot) => void;
   downloadBackupJson: () => void;
   handleJsonBackupUpload: (e: ChangeEvent<HTMLInputElement>) => void;
   openResetConfirmModal: () => void;
@@ -147,22 +140,16 @@ export function SettingsModal({
   onInviteCoCoach,
   onRemoveCoCoach,
   onLeaveSharedWorkspace,
-  localSnapshots,
-  setLocalSnapshots,
   pendingDeletePlayerId,
   setPendingDeletePlayerId,
   pendingDeleteTeamId,
   setPendingDeleteTeamId,
-  pendingDeleteSnapshotId,
-  setPendingDeleteSnapshotId,
   settingsFileError,
   setSettingsFileError,
   isViewOnlyMode,
   setIsViewOnlyMode,
   handleCsvRosterUpload,
   resetTemplateToDefault,
-  createSnapshot,
-  restoreSnapshot,
   downloadBackupJson,
   handleJsonBackupUpload,
   openResetConfirmModal,
@@ -179,7 +166,6 @@ export function SettingsModal({
   const [editingPhonePlayerId, setEditingPhonePlayerId] = useState<string | null>(null);
   const [editingPhoneDraft, setEditingPhoneDraft] = useState('');
   const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
-  const [isAccountExpanded, setIsAccountExpanded] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const templateTabs: Array<[TemplateKey, string]> = [
@@ -204,7 +190,6 @@ export function SettingsModal({
     setSettingsTab(tab);
     setPendingDeletePlayerId(null);
     setPendingDeleteTeamId(null);
-    setPendingDeleteSnapshotId(null);
     setEditingPhonePlayerId(null);
     setEditingPhoneDraft('');
     setIsAddPlayerOpen(false);
@@ -292,13 +277,13 @@ export function SettingsModal({
   // Hub summary metrics
   const totalPlayers = activeTeam.players.length;
 
-  const coCoachRowMeta = !cloudUser
-    ? 'Sign in'
+  const accountSubtitle = !cloudUser
+    ? 'Sync teams & co-coaches across devices'
     : !isWorkspaceOwner
-      ? 'Shared'
+      ? `Shared · ${activeSharedOwnerName || 'Co-Coach'}`
       : outgoingInvites.length > 0
-        ? `${outgoingInvites.length} invited`
-        : 'Only you';
+        ? `My Teams · ${outgoingInvites.length} co-coach${outgoingInvites.length === 1 ? '' : 'es'}`
+        : 'My Teams · Co-Coaches & Sync';
 
   const isHub = settingsTab === 'hub';
 
@@ -356,12 +341,11 @@ export function SettingsModal({
           {/* 0. SETTINGS HUB */}
           {isHub && (
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-6 space-y-3">
-              {/* Block 1: Account / Cloud Sync Profile Card */}
+              {/* Block 1: Account / Cloud Sync Profile Card -> Opens Co-Coaches & Workspaces */}
               <div className={`rounded-3xl overflow-hidden ${groupCardBg}`}>
                 <button
                   type="button"
-                  onClick={() => setIsAccountExpanded((v) => !v)}
-                  aria-expanded={isAccountExpanded}
+                  onClick={() => navigateSection('sync')}
                   className={`w-full px-4 py-4 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                 >
                   {/* Circular Avatar */}
@@ -387,160 +371,41 @@ export function SettingsModal({
                     </div>
                   )}
 
-                  {/* Name & Email */}
+                  {/* Name, Email & Workspace Summary */}
                   <div className="min-w-0 flex-1">
                     <div className="text-[17px] font-extrabold leading-tight truncate">
                       {cloudUser ? cloudUser.displayName || 'Google Account' : 'Cloud Sync'}
                     </div>
-                    <div className={`text-xs mt-0.5 truncate ${rowMetaTone}`}>
-                      {cloudUser ? cloudUser.email || 'Signed in with Google' : 'Sync teams & lineups across devices'}
+                    {cloudUser && cloudUser.email && (
+                      <div className={`text-xs mt-0.5 truncate ${rowMetaTone}`}>{cloudUser.email}</div>
+                    )}
+                    <div
+                      className="mt-0.5 text-xs font-semibold truncate"
+                      style={cloudUser ? { color: isDarkMode ? theme.accent400 : '#047857' } : undefined}
+                    >
+                      {cloudUser ? accountSubtitle : <span className={rowMetaTone}>{accountSubtitle}</span>}
                     </div>
-                    {cloudUser && (
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] font-bold">
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: isDarkMode ? theme.accent400 : '#059669' }}
-                        />
-                        <span
-                          className="truncate"
-                          style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                        >
-                          {isWorkspaceOwner
-                            ? 'My Teams'
-                            : `Shared · ${activeSharedOwnerName || 'Co-Coach'}`}
-                        </span>
-                      </div>
-                    )}
                   </div>
 
-                  {/* Circular Expand Chevron */}
-                  <span
-                    className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center transition ${
-                      isDarkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform duration-200 ${isAccountExpanded ? 'rotate-180' : ''}`}
-                    />
-                  </span>
+                  {/* Direct Navigation Chevron */}
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
-
-                {isAccountExpanded && (
-                  <div
-                    className={`px-4 py-3.5 border-t space-y-3 ${
-                      isDarkMode ? 'border-slate-800' : 'border-slate-200/70'
-                    }`}
-                  >
-                    {cloudUser ? (
-                      <>
-                        {(incomingInvites.length > 0 || !isWorkspaceOwner) && (
-                          <div className="space-y-1.5">
-                            <div className={`text-[11px] font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                              Workspaces
-                            </div>
-                            <div
-                              className={`rounded-2xl overflow-hidden divide-y border ${
-                                isDarkMode ? 'border-slate-800 divide-slate-800' : 'border-slate-200/80 divide-slate-200/70'
-                              }`}
-                            >
-                              <div className="px-3 py-2 flex items-center justify-between gap-2">
-                                <span className="text-sm font-bold truncate">My Teams</span>
-                                {isWorkspaceOwner ? (
-                                  <span
-                                    className="text-xs font-bold shrink-0"
-                                    style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                                  >
-                                    Active
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={isCloudBusy}
-                                    onClick={() => onSwitchWorkspace(cloudUser.uid)}
-                                    {...btnProps('secondary', 'sm', 'shrink-0 disabled:opacity-50')}
-                                  >
-                                    Switch
-                                  </button>
-                                )}
-                              </div>
-                              {incomingInvites.map((inv) => {
-                                const isCurrent = effectiveWorkspaceOwnerId === inv.workspaceOwnerId;
-                                return (
-                                  <div key={inv.id} className="px-3 py-2 flex items-center justify-between gap-2">
-                                    <span className="text-sm font-bold truncate">{inv.ownerName}</span>
-                                    {isCurrent ? (
-                                      <span
-                                        className="text-xs font-bold shrink-0"
-                                        style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                                      >
-                                        Active
-                                      </span>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        disabled={isCloudBusy}
-                                        onClick={() => onSwitchWorkspace(inv.workspaceOwnerId)}
-                                        {...btnProps('primary', 'sm', 'shrink-0 disabled:opacity-50')}
-                                      >
-                                        Open
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => navigateSection('sync')}
-                            {...btnProps('secondary', 'sm', 'flex-1')}
-                          >
-                            Co-Coaches
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isCloudBusy}
-                            onClick={onCloudSignOut}
-                            {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
-                          >
-                            Sign Out
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <p className={`text-xs leading-relaxed ${rowMetaTone}`}>
-                        Sign in on your first device to upload your teams, then sign in with the same Google account on any other phone or computer.
-                      </p>
-                    )}
-                  </div>
-                )}
               </div>
 
-              {/* Block 2: Full-width Google Action Pill */}
-              <button
-                type="button"
-                disabled={cloudUser ? isCloudBusy : !isAuthReady || isCloudBusy}
-                onClick={cloudUser ? onPushLocalToCloud : onCloudSignIn}
-                className={`w-full min-h-[52px] px-5 py-3.5 rounded-full flex items-center justify-between gap-3 transition disabled:opacity-50 ${groupCardBg} ${rowInteractive}`}
-              >
-                <span className="flex items-center gap-3.5 min-w-0">
+              {/* Block 2: Full-width Google Sign-In Pill (only when signed out) */}
+              {!cloudUser && (
+                <button
+                  type="button"
+                  disabled={!isAuthReady || isCloudBusy}
+                  onClick={onCloudSignIn}
+                  className={`w-full min-h-[52px] px-5 py-3.5 rounded-full flex items-center justify-center gap-3 transition disabled:opacity-50 ${groupCardBg} ${rowInteractive}`}
+                >
                   <GoogleG className="w-5 h-5 shrink-0" />
                   <span className="text-[15px] font-semibold truncate">
-                    {cloudUser
-                      ? isCloudBusy
-                        ? 'Syncing to Cloud...'
-                        : 'Sync with Google'
-                      : isCloudBusy
-                        ? 'Signing in...'
-                        : 'Sign in with Google'}
+                    {isCloudBusy ? 'Signing in...' : 'Sign in with Google'}
                   </span>
-                </span>
-                {cloudUser && !isCloudBusy && (
-                  <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Sync now</span>
-                )}
-              </button>
+                </button>
+              )}
 
               {/* Block 3: Unified Grouped Settings Menu List */}
               <div className={`rounded-3xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
@@ -580,24 +445,12 @@ export function SettingsModal({
 
                 <button
                   type="button"
-                  onClick={() => navigateSection('sync')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                >
-                  <Cloud className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Co-Coaches &amp; Workspaces</span>
-                  <span className={`text-sm font-medium shrink-0 ${rowMetaTone}`}>{coCoachRowMeta}</span>
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => navigateSection('backup')}
                   className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                 >
                   <Download className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Backups &amp; Restore</span>
-                  <span className={`text-sm font-medium tabular-nums shrink-0 ${rowMetaTone}`}>
-                    {localSnapshots.length > 0 ? `${localSnapshots.length} saved` : '.json'}
-                  </span>
+                  <span className={`text-sm font-medium shrink-0 ${rowMetaTone}`}>.json</span>
                 </button>
 
                 <button
@@ -1461,81 +1314,9 @@ export function SettingsModal({
             </div>
           )}
 
-          {/* 5. BACKUPS & RESTORE DETAIL VIEW (Snapshots + Backup File) */}
+          {/* 5. BACKUPS & RESTORE DETAIL VIEW (Backup File) */}
           {settingsTab === 'backup' && (
             <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4">
-              <div className="space-y-2">
-                <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                  Snapshots ({localSnapshots.length})
-                </div>
-                <div className={`rounded-2xl p-4 flex items-center justify-between gap-3 ${groupCardBg}`}>
-                  <div className="min-w-0">
-                    <div className="text-sm font-extrabold">Save a Restore Point</div>
-                    <p className={`text-xs leading-snug mt-0.5 ${rowMetaTone}`}>
-                      Keep up to 10 local checkpoints on this device to undo big changes anytime.
-                    </p>
-                  </div>
-                  <button type="button" onClick={createSnapshot} {...btnProps('primary', 'sm', 'shrink-0')}>
-                    Save
-                  </button>
-                </div>
-
-                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                  {localSnapshots.length === 0 ? (
-                    <div className={`p-5 text-center text-sm ${rowMetaTone}`}>No saved snapshots yet.</div>
-                  ) : (
-                    localSnapshots.map((s) => {
-                      const isPending = pendingDeleteSnapshotId === s.id;
-                      return (
-                        <div key={s.id} className="px-4 py-3 flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold break-words">{s.label}</span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button type="button" onClick={() => restoreSnapshot(s)} {...btnProps('secondary', 'sm')}>
-                              Restore
-                            </button>
-                            {isPending ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setPendingDeleteSnapshotId(null)}
-                                  {...btnProps('secondary', 'sm')}
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                                    setLocalSnapshots((prev) => prev.filter((item) => item.id !== s.id));
-                                    setPendingDeleteSnapshotId(null);
-                                    showToast('Snapshot deleted');
-                                  }}
-                                  {...btnProps('destructive', 'sm')}
-                                >
-                                  Delete
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                aria-label={`Delete snapshot ${s.label}`}
-                                onClick={() => {
-                                  if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                                  setPendingDeleteSnapshotId(s.id);
-                                }}
-                                {...btnProps('destructive', 'icon')}
-                              >
-                                <Trash className="w-4 h-4" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-
               <div className="space-y-2">
                 <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
                   Backup File (.json)

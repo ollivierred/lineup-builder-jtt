@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, StepId, Team, TimeSlot, UiStyles } from '../types';
-import { ArrowLeftRight, ArrowRight, MoreHorizontal, Sparkles } from './Icons';
+import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
+import { ArrowLeftRight, MoreHorizontal, Sparkles } from './Icons';
 
 interface LineupTabProps {
   activeTeam: Team;
@@ -16,9 +16,7 @@ interface LineupTabProps {
   smartAutoFillLineup: () => void;
   addCourt: (type?: CourtType) => void;
   removeCourt: (courtId: string) => void;
-  toggleCourtTimeSlot: (courtId: string) => void;
   handleSwapTap: (courtId: string, slotIdx: number) => void;
-  navigateStep: (step: StepId) => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -38,9 +36,7 @@ export function LineupTab({
   smartAutoFillLineup,
   addCourt,
   removeCourt,
-  toggleCourtTimeSlot,
   handleSwapTap,
-  navigateStep,
   isDarkMode,
   theme,
   ui
@@ -221,15 +217,7 @@ export function LineupTab({
                     <MoreHorizontal className="w-4 h-4" />
                   </button>
                   {openCourtMenuId === court.id && (
-                    <div role="menu" className={`absolute right-0 top-9 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => toggleCourtTimeSlot(court.id)}
-                        className="w-full px-3.5 py-2.5 text-left text-sm font-semibold hover:bg-slate-500/10"
-                      >
-                        Move to {court.timeSlot === '1st Hr' ? 'Singles' : 'Doubles'}
-                      </button>
+                    <div role="menu" className={`absolute right-0 top-9 w-40 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
                       <button
                         type="button"
                         role="menuitem"
@@ -353,15 +341,6 @@ export function LineupTab({
           )}
         </div>
       </section>
-
-      <button
-        type="button"
-        onClick={() => navigateStep(3)}
-        {...btnProps('primary', 'lg', 'w-full shadow-md')}
-      >
-        <span>Next: Export</span>
-        <ArrowRight className="w-4 h-4" />
-      </button>
     </div>
   );
 }
