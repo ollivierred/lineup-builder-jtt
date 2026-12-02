@@ -1573,14 +1573,19 @@ export default function App() {
         onTouchEnd={handleHeaderTouchEnd}
         onTouchCancel={handleHeaderTouchEnd}
         onClickCapture={handleHeaderClickCapture}
-        className="fixed top-0 inset-x-0 z-30 border-b border-white/10 shadow-sm touch-pan-y"
+        className="fixed top-0 inset-x-0 z-30 border-b border-white/10 shadow-sm touch-pan-y pt-[env(safe-area-inset-top)]"
         style={{ backgroundColor: theme.dark900 }}
       >
         <div className="max-w-lg lg:max-w-5xl mx-auto px-3.5 lg:px-6 h-14 flex items-center justify-between gap-2">
           <h1 className="sr-only">JTT Lineup Builder</h1>
           <div className="flex-1 min-w-0 flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: theme.accent400 }}
+            />
             <span className="text-[15px] font-extrabold text-white tracking-tight truncate">
-              {currentStep === 0 ? 'JTT Lineup' : activeTeam.name}
+              {activeTeam.name}
             </span>
           </div>
 
@@ -1617,10 +1622,10 @@ export default function App() {
 
       {/* MAIN CONTENT VIEWPORT */}
       <main
-        className={`flex-1 pt-[68px] ${
+        className={`flex-1 pt-[calc(68px+env(safe-area-inset-top))] ${
           appState.teams.length > 1 && currentStep !== 0
-            ? 'pb-[calc(9rem+env(safe-area-inset-bottom))]'
-            : 'pb-[calc(6rem+env(safe-area-inset-bottom))]'
+            ? 'pb-[calc(10.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
+            : 'pb-[calc(7.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
         } px-3.5 lg:px-6 max-w-lg lg:max-w-5xl w-full mx-auto`}
       >
         <OfflineIndicator isDarkMode={isDarkMode} />
@@ -1894,8 +1899,8 @@ export default function App() {
           aria-atomic="true"
           className={`fixed ${
             appState.teams.length > 1 && currentStep !== 0
-              ? 'bottom-[calc(8.5rem+env(safe-area-inset-bottom))]'
-              : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))]'
+              ? 'bottom-[calc(9.5rem+max(1.25rem,env(safe-area-inset-bottom)))]'
+              : 'bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
           } left-1/2 -translate-x-1/2 z-[60] ${
             toastAction ? 'pl-4 pr-2 py-1.5 border-2' : 'px-4 py-2.5 border border-white/20'
           } rounded-full text-sm font-extrabold shadow-2xl max-w-[calc(100vw-2rem)] flex items-center gap-3`}

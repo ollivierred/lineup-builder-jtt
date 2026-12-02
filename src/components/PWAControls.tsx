@@ -3,7 +3,7 @@ import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { AppTheme } from '../types';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { ChevronRight, Download, Share, X } from './Icons';
+import { Check, ChevronRight, Download, Share, X } from './Icons';
 
 interface PWAInstallButtonProps {
   theme: AppTheme;
@@ -19,25 +19,51 @@ export function PWAInstallButton({
   onInstalled
 }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
 
+  // When already running as an installed standalone PWA:
+  // hide the header button, but show an "App Installed" status row in Settings.
   if (isInstalled) {
+    if (variant === 'settings-row') {
+      return (
+        <div className="w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left">
+          <Check className="w-5 h-5 shrink-0 text-emerald-500" />
+          <div className="flex-1 min-w-0">
+            <div className="text-[15px] font-semibold truncate">App Installed</div>
+            <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              Running in standalone offline mode
+            </div>
+          </div>
+          <span
+            className={`text-xs font-bold shrink-0 ${
+              isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+            }`}
+          >
+            Active
+          </span>
+        </div>
+      );
+    }
     return null;
   }
 
-  const handleInstallClick = async () => {
-    const accepted = await install();
-    if (accepted) {
-      onInstalled?.();
+  const handleActionClick = async () => {
+    if (isInstallable) {
+      const accepted = await install();
+      if (accepted) {
+        onInstalled?.();
+      }
+      return;
     }
+    setShowGuide(true);
   };
 
-  if (isInstallable) {
-    if (variant === 'settings-row') {
-      return (
+  return (
+    <>
+      {variant === 'settings-row' ? (
         <button
           type="button"
-          onClick={handleInstallClick}
+          onClick={handleActionClick}
           className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
             isDarkMode
               ? 'hover:bg-slate-800/60 active:bg-slate-800'
@@ -49,94 +75,69 @@ export function PWAInstallButton({
             style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
           />
           <div className="flex-1 min-w-0">
-            <div className="text-[15px] font-semibold truncate">Install App</div>
+            <div className="text-[15px] font-semibold truncate">
+              {isIOS ? 'Install on iPhone / iPad' : 'Install App'}
+            </div>
             <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Add to home screen for offline use
+              Add to home screen for offline courtside access
             </div>
           </div>
           <ChevronRight
             className={`w-4 h-4 shrink-0 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}
           />
         </button>
-      );
-    }
+      ) : (
+        <button
+          type="button"
+          onClick={handleActionClick}
+          aria-label="Install JTT Lineup Builder app"
+          className="min-h-[36px] px-3 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-sm transition active:scale-95"
+          style={
+            isInstallable
+              ? { backgroundColor: theme.accent400, color: theme.accentText }
+              : {
+                  backgroundColor: 'rgba(255, 255, 255, 0.12)',
+                  color: theme.accent400,
+                  border: '1px solid rgba(255, 255, 255, 0.18)'
+                }
+          }
+        >
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span>Install</span>
+        </button>
+      )}
 
-    return (
-      <button
-        type="button"
-        onClick={handleInstallClick}
-        aria-label="Install JTT Lineup Builder app"
-        className="min-h-[36px] px-3 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-sm transition active:scale-95"
-        style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-      >
-        <Download className="w-3.5 h-3.5 shrink-0" />
-        <span>Install</span>
-      </button>
-    );
-  }
-
-  if (isIOS) {
-    return (
-      <>
-        {variant === 'settings-row' ? (
-          <button
-            type="button"
-            onClick={() => setShowIOSGuide(true)}
-            className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
-              isDarkMode
-                ? 'hover:bg-slate-800/60 active:bg-slate-800'
-                : 'hover:bg-slate-50 active:bg-slate-100/80'
-            }`}
-          >
-            <Download
-              className="w-5 h-5 shrink-0"
-              style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-            />
-            <div className="flex-1 min-w-0">
-              <div className="text-[15px] font-semibold truncate">Install on iPhone / iPad</div>
-              <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                Add to home screen for offline courtside access
-              </div>
-            </div>
-            <ChevronRight
-              className={`w-4 h-4 shrink-0 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}
-            />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setShowIOSGuide(true)}
-            aria-label="Install on iPhone or iPad"
-            className="min-h-[36px] px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap transition active:scale-95"
-            style={{ color: theme.accent400 }}
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" />
-            <span>Install</span>
-          </button>
-        )}
-
-        {showIOSGuide && (
-          <IOSInstallGuideModal
-            theme={theme}
-            isDarkMode={isDarkMode}
-            onClose={() => setShowIOSGuide(false)}
-          />
-        )}
-      </>
-    );
-  }
-
-  return null;
+      {showGuide && (
+        <InstallGuideModal
+          isIOS={isIOS}
+          theme={theme}
+          isDarkMode={isDarkMode}
+          onClose={() => setShowGuide(false)}
+        />
+      )}
+    </>
+  );
 }
 
-interface IOSInstallGuideModalProps {
+interface InstallGuideModalProps {
+  isIOS: boolean;
   theme: AppTheme;
   isDarkMode: boolean;
   onClose: () => void;
 }
 
-function IOSInstallGuideModal({ theme, isDarkMode, onClose }: IOSInstallGuideModalProps) {
+function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideModalProps) {
   const dialogRef = useDialogFocus();
+  const isAndroid =
+    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+  const isEmbedded =
+    typeof window !== 'undefined' && window.self !== window.top;
+
+  const title = isIOS
+    ? 'Install on iPhone / iPad'
+    : isAndroid
+      ? 'Install on Android'
+      : 'Install App';
 
   return (
     <div
@@ -147,7 +148,7 @@ function IOSInstallGuideModal({ theme, isDarkMode, onClose }: IOSInstallGuideMod
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="ios-install-title"
+        aria-labelledby="pwa-install-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -161,8 +162,8 @@ function IOSInstallGuideModal({ theme, isDarkMode, onClose }: IOSInstallGuideMod
       >
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h3 id="ios-install-title" className="text-base font-extrabold tracking-tight">
-              Install on iPhone / iPad
+            <h3 id="pwa-install-title" className="text-base font-extrabold tracking-tight">
+              {title}
             </h3>
             <p className={`text-xs mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               Run full-screen and keep lineups working offline at the courts.
@@ -180,46 +181,121 @@ function IOSInstallGuideModal({ theme, isDarkMode, onClose }: IOSInstallGuideMod
           </button>
         </div>
 
-        <ol className="space-y-2.5 text-sm">
-          <li className="flex items-start gap-2.5">
-            <span
-              className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
-              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-            >
-              1
-            </span>
-            <span>
-              Tap the{' '}
-              <span className="inline-flex items-center gap-1 font-bold">
-                <Share className="w-3.5 h-3.5 inline" />
-                Share
-              </span>{' '}
-              button in Safari&apos;s toolbar.
-            </span>
-          </li>
-          <li className="flex items-start gap-2.5">
-            <span
-              className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
-              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-            >
-              2
-            </span>
-            <span>
-              Scroll down and tap <strong>Add to Home Screen</strong>.
-            </span>
-          </li>
-          <li className="flex items-start gap-2.5">
-            <span
-              className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
-              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-            >
-              3
-            </span>
-            <span>
-              Tap <strong>Add</strong> — launch anytime from your home screen, even without signal.
-            </span>
-          </li>
-        </ol>
+        {isEmbedded && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs font-medium leading-snug ${
+              isDarkMode
+                ? 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            Open the app directly in Chrome or Safari (outside the preview frame) to enable one-tap installation.
+          </div>
+        )}
+
+        {isIOS ? (
+          <ol className="space-y-2.5 text-sm">
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                1
+              </span>
+              <span>
+                Tap the{' '}
+                <span className="inline-flex items-center gap-1 font-bold">
+                  <Share className="w-3.5 h-3.5 inline" />
+                  Share
+                </span>{' '}
+                button in Safari&apos;s toolbar.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                2
+              </span>
+              <span>
+                Scroll down and tap <strong>Add to Home Screen</strong>.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                3
+              </span>
+              <span>
+                Tap <strong>Add</strong> — launch anytime from your home screen, even without signal.
+              </span>
+            </li>
+          </ol>
+        ) : isAndroid ? (
+          <ol className="space-y-2.5 text-sm">
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                1
+              </span>
+              <span>
+                Tap the <strong>⋮</strong> menu in the top-right corner of Chrome.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                2
+              </span>
+              <span>
+                Tap <strong>Add to Home screen</strong> or <strong>Install app</strong>.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                3
+              </span>
+              <span>
+                Tap <strong>Install</strong> — launch from your home screen with offline support.
+              </span>
+            </li>
+          </ol>
+        ) : (
+          <ol className="space-y-2.5 text-sm">
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                1
+              </span>
+              <span>
+                Look for the <strong>Install</strong> icon on the right side of your browser&apos;s address bar.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                2
+              </span>
+              <span>
+                Or open your browser menu and choose <strong>Install JTT Lineup Builder</strong> / <strong>Add to Home Screen</strong>.
+              </span>
+            </li>
+          </ol>
+        )}
 
         <button
           type="button"
