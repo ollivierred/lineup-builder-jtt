@@ -6,11 +6,14 @@ import { BottomDock } from './components/BottomDock';
 import { CheckInTab } from './components/CheckInTab';
 import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
-import { Lock, Settings } from './components/Icons';
+import { Bell, Lock, Settings } from './components/Icons';
 import { LineupTab } from './components/LineupTab';
 import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal } from './components/Modals';
+import { NotificationsModal } from './components/NotificationsModal';
+import type { AppNotification } from './components/NotificationsModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { SettingsModal } from './components/SettingsModal';
+import { useAppUpdate } from './hooks/useAppUpdate';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   ACTIVE_WORKSPACE_KEY,
@@ -238,22 +241,116 @@ export default function App() {
   }, [isViewOnlyMode]);
 
   const isOnline = useOnlineStatus();
+  const {
+    updateAvailable,
+    isChecking: isCheckingUpdate,
+    isUpdating: isUpdatingApp,
+    lastCheckedAt: lastUpdateCheckAt,
+    checkForUpdates,
+    applyUpdate
+  } = useAppUpdate();
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [seenNotificationIds, setSeenNotificationIds] = useState<Set<string>>(() => new Set());
   const wasOfflineRef = useRef(false);
+  const wasUpdateAvailableRef = useRef(false);
+
   useEffect(() => {
     if (!isOnline) {
       wasOfflineRef.current = true;
-    } else if (wasOfflineRef.current) {
-      wasOfflineRef.current = false;
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      setToastAction(null);
-      setToastMessage('Back online — syncing changes');
-      toastTimerRef.current = setTimeout(() => setToastMessage(''), 2800);
+    } else {
+      setSeenNotificationIds((prev) => {
+        if (!prev.has('offline-mode')) return prev;
+        const next = new Set(prev);
+        next.delete('offline-mode');
+        return next;
+      });
+      if (wasOfflineRef.current) {
+        wasOfflineRef.current = false;
+        if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+        setToastAction(null);
+        setToastMessage('Back online — syncing changes');
+        toastTimerRef.current = setTimeout(() => setToastMessage(''), 2800);
+      }
     }
   }, [isOnline]);
 
   useEffect(() => {
+    if (updateAvailable && !wasUpdateAvailableRef.current) {
+      wasUpdateAvailableRef.current = true;
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      setToastMessage('New app update ready');
+      setToastAction({
+        label: 'Update',
+        onClick: () => {
+          void applyUpdate();
+        }
+      });
+      toastTimerRef.current = setTimeout(() => {
+        setToastMessage('');
+        setToastAction(null);
+      }, 8000);
+    }
+  }, [updateAvailable, applyUpdate]);
+
+  const teamNotificationStats = appState.teams.map((t) => {
+    const counts = getAvailabilityCounts(t);
+    const tTotalSlots = t.courts.reduce((sum, c) => sum + c.slots.length, 0);
+    const tFilledSlots = t.courts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
+    const tOpenSlots = Math.max(0, tTotalSlots - tFilledSlots);
+    const tScoreTotals = computeScorecardTotals(t);
+    const isAwayReady =
+      (t.matchInfo.homeAway || 'Home') === 'Away' && tTotalSlots > 0 && tFilledSlots === tTotalSlots;
+    const isUnlogged = !sessionLoggedTeamIds.has(t.id) && (tScoreTotals.hasAnyScore || isAwayReady);
+    const isShortPlayers = tTotalSlots > 0 && counts.inCount + counts.pendingCount < tTotalSlots;
+    const missingPhoneCount = t.players.filter(
+      (p) => p.status !== 'out' && !p.parentPhone?.trim()
+    ).length;
+
+    return {
+      team: t,
+      inCount: counts.inCount,
+      pendingCount: counts.pendingCount,
+      totalSlots: tTotalSlots,
+      filledSlots: tFilledSlots,
+      openSlots: tOpenSlots,
+      isUnlogged,
+      isShortPlayers,
+      missingPhoneCount
+    };
+  });
+
+  const unloggedTeamStats = teamNotificationStats.filter((s) => s.isUnlogged);
+  const shortfallTeamStats = teamNotificationStats.filter((s) => s.isShortPlayers);
+  const openSpotTeamStats = teamNotificationStats.filter(
+    (s) => s.openSlots > 0 && (s.inCount > 0 || s.filledSlots > 0) && !s.isShortPlayers
+  );
+  const pendingCheckInTeamStats = teamNotificationStats.filter((s) => s.pendingCount > 0);
+  const missingPhoneTeamStats = teamNotificationStats.filter((s) => s.missingPhoneCount > 0);
+
+  useEffect(() => {
+    setSeenNotificationIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      if (incomingInvites.length === 0 && next.has('co-coach-invites')) {
+        next.delete('co-coach-invites');
+        changed = true;
+      }
+      if (unloggedTeamStats.length === 0 && next.has('unlogged-matches')) {
+        next.delete('unlogged-matches');
+        changed = true;
+      }
+      if (shortfallTeamStats.length === 0 && next.has('roster-shortfall')) {
+        next.delete('roster-shortfall');
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [incomingInvites.length, unloggedTeamStats.length, shortfallTeamStats.length]);
+
+  useEffect(() => {
     const anyModalOpen =
       isSettingsOpen ||
+      isNotificationsOpen ||
       isResetModalOpen ||
       isSquadSheetOpen ||
       Boolean(activeSlotPicker) ||
@@ -262,7 +359,14 @@ export default function App() {
     return () => {
       document.body.style.overflow = '';
     };
-  }, [isSettingsOpen, isResetModalOpen, isSquadSheetOpen, activeSlotPicker, activeScorecardCourtId]);
+  }, [
+    isSettingsOpen,
+    isNotificationsOpen,
+    isResetModalOpen,
+    isSquadSheetOpen,
+    activeSlotPicker,
+    activeScorecardCourtId
+  ]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -271,6 +375,7 @@ export default function App() {
       else if (activeSlotPicker) setActiveSlotPicker(null);
       else if (activeScorecardCourtId) setActiveScorecardCourtId(null);
       else if (isResetModalOpen) setIsResetModalOpen(false);
+      else if (isNotificationsOpen) setIsNotificationsOpen(false);
       else if (isSettingsOpen) setIsSettingsOpen(false);
       else if (openCourtMenuId) setOpenCourtMenuId(null);
     };
@@ -281,6 +386,7 @@ export default function App() {
     activeSlotPicker,
     activeScorecardCourtId,
     isResetModalOpen,
+    isNotificationsOpen,
     isSettingsOpen,
     openCourtMenuId
   ]);
@@ -1654,6 +1760,253 @@ export default function App() {
   const lineupTextMessage = applyTemplateTags(appState.templates.lineup, activeTeam);
   const coachTextMessage = buildCoachTextMessage(activeTeam);
 
+  const handleCheckForUpdates = async () => {
+    const result = await checkForUpdates();
+    if (result === 'update_found') {
+      showToast('Update ready to install', {
+        label: 'Update',
+        onClick: () => {
+          void applyUpdate();
+        }
+      });
+    } else if (result === 'offline') {
+      showToast('Offline — reconnect to check for updates');
+    } else if (result === 'unsupported') {
+      showToast('Updates check automatically in this browser');
+    } else {
+      showToast('You are on the latest version');
+    }
+  };
+
+  const formatTeamNames = (names: string[]) => {
+    if (names.length <= 1) return names[0] || '';
+    if (names.length === 2) return `${names[0]} & ${names[1]}`;
+    return `${names[0]}, ${names[1]} +${names.length - 2} more`;
+  };
+
+  const totalDeletedMatches = appState.teams.reduce(
+    (sum, t) => sum + (t.deletedHistory?.length || 0),
+    0
+  );
+  const totalOpenSpots = openSpotTeamStats.reduce((sum, s) => sum + s.openSlots, 0);
+  const totalPendingPlayers = pendingCheckInTeamStats.reduce((sum, s) => sum + s.pendingCount, 0);
+  const totalMissingPhones = missingPhoneTeamStats.reduce((sum, s) => sum + s.missingPhoneCount, 0);
+  const hasLocalOnlyBackupNeed =
+    isAuthReady &&
+    !cloudUser &&
+    appState.teams.some(
+      (t) =>
+        (t.history?.length || 0) > 0 ||
+        t.players.some((p) => Boolean(p.parentPhone?.trim()))
+    );
+
+  const appNotifications: AppNotification[] = [];
+
+  // 1. High-Priority Alerts (Action Needed — lights up bell dot)
+  if (updateAvailable) {
+    appNotifications.push({
+      id: 'app-update',
+      group: 'priority',
+      title: 'App Update Available',
+      message: 'A newer version of JTT Lineup Builder is ready. Update now to load the latest changes.',
+      tone: 'accent',
+      badge: 'New',
+      actionLabel: isUpdatingApp ? 'Updating...' : 'Update Now',
+      isActionBusy: isUpdatingApp,
+      onAction: () => {
+        void applyUpdate();
+      }
+    });
+  }
+  if (!isOnline) {
+    appNotifications.push({
+      id: 'offline-mode',
+      group: 'priority',
+      title: 'Offline Mode',
+      message: 'Changes are saved on this device and will sync automatically once you reconnect.',
+      tone: 'amber',
+      badge: 'Offline'
+    });
+  }
+  if (incomingInvites.length > 0) {
+    appNotifications.push({
+      id: 'co-coach-invites',
+      group: 'priority',
+      title:
+        incomingInvites.length === 1
+          ? 'Shared Workspace Available'
+          : `${incomingInvites.length} Shared Workspaces Available`,
+      message: 'You have access to a shared team workspace. Switch workspaces anytime in Settings.',
+      tone: 'accent',
+      badge: String(incomingInvites.length),
+      actionLabel: 'Open Workspaces',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        openSettingsModal('sync');
+      }
+    });
+  }
+  if (unloggedTeamStats.length > 0) {
+    const firstUnlogged = unloggedTeamStats[0];
+    const teamList = formatTeamNames(unloggedTeamStats.map((s) => s.team.name));
+    appNotifications.push({
+      id: 'unlogged-matches',
+      group: 'priority',
+      title:
+        unloggedTeamStats.length === 1
+          ? 'Unlogged Match Ready'
+          : `${unloggedTeamStats.length} Unlogged Matches`,
+      message: `${teamList} ${unloggedTeamStats.length === 1 ? 'has' : 'have'} match results ready to log to History before Weekly Reset.`,
+      tone: 'accent',
+      badge: 'Log',
+      actionLabel: 'Review & Log',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(firstUnlogged.team.id);
+        setExportSubTab('scorecard');
+        navigateStep(3);
+      }
+    });
+  }
+  if (shortfallTeamStats.length > 0) {
+    const firstShort = shortfallTeamStats[0];
+    const teamList = formatTeamNames(shortfallTeamStats.map((s) => s.team.name));
+    appNotifications.push({
+      id: 'roster-shortfall',
+      group: 'priority',
+      title:
+        shortfallTeamStats.length === 1
+          ? 'Roster Short for Match'
+          : `${shortfallTeamStats.length} Teams Short on Players`,
+      message:
+        shortfallTeamStats.length === 1
+          ? `${firstShort.team.name} has ${firstShort.inCount} IN (${firstShort.pendingCount} ?) for ${firstShort.totalSlots} lineup spots.`
+          : `${teamList} don't have enough available players to fill all lineup spots.`,
+      tone: 'amber',
+      badge: 'Short',
+      actionLabel: 'Open Check-In',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(firstShort.team.id);
+        setCheckInSubTab('players');
+        navigateStep(1);
+      }
+    });
+  }
+
+  // 2. Quiet Operational Reminders (No dot indicator)
+  if (openSpotTeamStats.length > 0) {
+    const firstOpen = openSpotTeamStats[0];
+    const teamList = formatTeamNames(openSpotTeamStats.map((s) => s.team.name));
+    appNotifications.push({
+      id: 'open-lineup-spots',
+      group: 'reminder',
+      title:
+        totalOpenSpots === 1 ? '1 Open Lineup Spot' : `${totalOpenSpots} Open Lineup Spots`,
+      message:
+        openSpotTeamStats.length === 1
+          ? `${firstOpen.team.name} still has ${firstOpen.openSlots} open court ${firstOpen.openSlots === 1 ? 'spot' : 'spots'} to assign.`
+          : `Across ${teamList} — fill remaining court spots before matchday.`,
+      tone: 'neutral',
+      actionLabel: 'Open Lineup',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(firstOpen.team.id);
+        navigateStep(2);
+      }
+    });
+  }
+  if (pendingCheckInTeamStats.length > 0) {
+    const firstPending = pendingCheckInTeamStats[0];
+    const teamList = formatTeamNames(pendingCheckInTeamStats.map((s) => s.team.name));
+    appNotifications.push({
+      id: 'pending-checkins',
+      group: 'reminder',
+      title:
+        totalPendingPlayers === 1
+          ? '1 Pending Check-In'
+          : `${totalPendingPlayers} Pending Check-Ins`,
+      message: `Players still marked ? in ${teamList}. Send a quick 1-on-1 follow-up text.`,
+      tone: 'neutral',
+      actionLabel: 'Follow Up',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(firstPending.team.id);
+        setCheckInSubTab('messages');
+        setCheckInTextMode('followup');
+        navigateStep(1);
+      }
+    });
+  }
+  if (missingPhoneTeamStats.length > 0) {
+    const firstMissing = missingPhoneTeamStats[0];
+    const teamList = formatTeamNames(missingPhoneTeamStats.map((s) => s.team.name));
+    appNotifications.push({
+      id: 'missing-phones',
+      group: 'reminder',
+      title:
+        totalMissingPhones === 1
+          ? '1 Missing Parent Phone'
+          : `${totalMissingPhones} Missing Parent Phones`,
+      message: `Active players in ${teamList} don't have a parent phone saved for 1-on-1 SMS check-ins.`,
+      tone: 'neutral',
+      actionLabel: 'Add Phones',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(firstMissing.team.id);
+        openSettingsModal('roster');
+      }
+    });
+  }
+  if (totalDeletedMatches > 0) {
+    appNotifications.push({
+      id: 'recently-deleted',
+      group: 'reminder',
+      title: 'Recently Deleted Matches',
+      message: `${totalDeletedMatches} deleted ${totalDeletedMatches === 1 ? 'match' : 'matches'} can be restored from Match History for 30 days.`,
+      tone: 'neutral',
+      actionLabel: 'View History',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        setExportSubTab('history');
+        navigateStep(3);
+      }
+    });
+  }
+  if (hasLocalOnlyBackupNeed) {
+    appNotifications.push({
+      id: 'local-backup-nudge',
+      group: 'reminder',
+      title: 'Local-Only Storage',
+      message: 'Your rosters and match history are stored only on this device. Export a backup or sign in with Google to sync.',
+      tone: 'neutral',
+      actionLabel: 'Open Backups',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        openSettingsModal('backup');
+      }
+    });
+  }
+
+  const hasUnreadNotificationDot =
+    updateAvailable ||
+    (!isOnline && !seenNotificationIds.has('offline-mode')) ||
+    (incomingInvites.length > 0 && !seenNotificationIds.has('co-coach-invites')) ||
+    (unloggedTeamStats.length > 0 && !seenNotificationIds.has('unlogged-matches')) ||
+    (shortfallTeamStats.length > 0 && !seenNotificationIds.has('roster-shortfall'));
+
+  const openNotificationsModal = () => {
+    setIsNotificationsOpen(true);
+    setSeenNotificationIds((prev) => {
+      const next = new Set(prev);
+      if (!isOnline) next.add('offline-mode');
+      if (incomingInvites.length > 0) next.add('co-coach-invites');
+      if (unloggedTeamStats.length > 0) next.add('unlogged-matches');
+      if (shortfallTeamStats.length > 0) next.add('roster-shortfall');
+      return next;
+    });
+  };
+
   if (fatalCloudError) {
     throw fatalCloudError;
   }
@@ -1704,6 +2057,28 @@ export default function App() {
               variant="header"
               onInstalled={() => showToast('App installed!')}
             />
+            <button
+              type="button"
+              onClick={openNotificationsModal}
+              aria-label={
+                hasUnreadNotificationDot
+                  ? `Notifications (${appNotifications.length} active)`
+                  : 'Notifications'
+              }
+              className="relative w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center transition text-white"
+            >
+              <Bell className="w-4 h-4" />
+              {hasUnreadNotificationDot && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full"
+                  style={{
+                    backgroundColor: theme.accent400,
+                    boxShadow: `0 0 0 2px ${theme.dark900}`
+                  }}
+                />
+              )}
+            </button>
             <button
               type="button"
               onClick={() => openSettingsModal('hub')}
@@ -1935,6 +2310,22 @@ export default function App() {
         />
       )}
 
+      {isNotificationsOpen && (
+        <NotificationsModal
+          notifications={appNotifications}
+          updateAvailable={updateAvailable}
+          isCheckingUpdate={isCheckingUpdate}
+          lastUpdateCheckAt={lastUpdateCheckAt}
+          onCheckForUpdates={() => {
+            void handleCheckForUpdates();
+          }}
+          onClose={() => setIsNotificationsOpen(false)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+      )}
+
       {isSettingsOpen && (
         <SettingsModal
           appState={appState}
@@ -1983,6 +2374,16 @@ export default function App() {
           downloadBackupJson={downloadBackupJson}
           handleJsonBackupUpload={handleJsonBackupUpload}
           openResetConfirmModal={openResetConfirmModal}
+          updateAvailable={updateAvailable}
+          isCheckingUpdate={isCheckingUpdate}
+          isUpdatingApp={isUpdatingApp}
+          lastUpdateCheckAt={lastUpdateCheckAt}
+          onCheckForUpdates={() => {
+            void handleCheckForUpdates();
+          }}
+          onApplyUpdate={() => {
+            void applyUpdate();
+          }}
           showToast={showToast}
           onClose={() => setIsSettingsOpen(false)}
           isDarkMode={isDarkMode}

@@ -25,6 +25,7 @@ import {
   MessageSquare,
   Moon,
   Phone,
+  RefreshCw,
   RotateCcw,
   Sun,
   Trash,
@@ -81,6 +82,12 @@ interface SettingsModalProps {
   downloadBackupJson: () => void;
   handleJsonBackupUpload: (e: ChangeEvent<HTMLInputElement>) => void;
   openResetConfirmModal: () => void;
+  updateAvailable: boolean;
+  isCheckingUpdate: boolean;
+  isUpdatingApp: boolean;
+  lastUpdateCheckAt: number | null;
+  onCheckForUpdates: () => void;
+  onApplyUpdate: () => void;
   showToast: (msg: string) => void;
   onClose: () => void;
   isDarkMode: boolean;
@@ -154,6 +161,12 @@ export function SettingsModal({
   downloadBackupJson,
   handleJsonBackupUpload,
   openResetConfirmModal,
+  updateAvailable,
+  isCheckingUpdate,
+  isUpdatingApp,
+  lastUpdateCheckAt,
+  onCheckForUpdates,
+  onApplyUpdate,
   showToast,
   onClose,
   isDarkMode,
@@ -537,6 +550,72 @@ export function SettingsModal({
                   variant="settings-row"
                   onInstalled={() => showToast('App installed!')}
                 />
+                <button
+                  type="button"
+                  disabled={isCheckingUpdate || isUpdatingApp}
+                  onClick={updateAvailable ? onApplyUpdate : onCheckForUpdates}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-70 ${rowInteractive}`}
+                >
+                  <RefreshCw
+                    className={`w-5 h-5 shrink-0 ${
+                      isCheckingUpdate || isUpdatingApp ? 'animate-spin' : ''
+                    } ${updateAvailable ? '' : rowIconTone}`}
+                    style={
+                      updateAvailable
+                        ? { color: isDarkMode ? theme.accent400 : theme.dark900 }
+                        : undefined
+                    }
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[15px] font-semibold truncate">
+                        {updateAvailable ? 'Update Ready' : 'App Updates'}
+                      </span>
+                      {updateAvailable && (
+                        <span
+                          aria-hidden="true"
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                        />
+                      )}
+                    </div>
+                    <div className={`text-xs truncate ${rowMetaTone}`}>
+                      {isUpdatingApp
+                        ? 'Installing latest version...'
+                        : updateAvailable
+                          ? 'Tap to load the newest version'
+                          : isCheckingUpdate
+                            ? 'Checking for updates...'
+                            : lastUpdateCheckAt
+                              ? `Up to date · Checked ${new Date(lastUpdateCheckAt).toLocaleTimeString([], {
+                                  hour: 'numeric',
+                                  minute: '2-digit'
+                                })}`
+                              : 'Check for the latest version'}
+                    </div>
+                  </div>
+                  {updateAvailable ? (
+                    <span
+                      className="px-3 py-1 rounded-full text-xs font-extrabold shrink-0"
+                      style={{
+                        backgroundColor: theme.accent400,
+                        color: theme.accentText
+                      }}
+                    >
+                      {isUpdatingApp ? 'Updating...' : 'Update'}
+                    </span>
+                  ) : (
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${
+                        isDarkMode
+                          ? 'bg-slate-800 text-slate-200'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {isCheckingUpdate ? 'Checking' : 'Check'}
+                    </span>
+                  )}
+                </button>
               </div>
 
               {/* Block 4: Separated Destructive Action Card */}
