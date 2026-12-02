@@ -44,6 +44,7 @@ export interface MatchInfo {
   checkInTime: string;
   doublesTime: string;
   singlesTime: string;
+  locked?: boolean;
 }
 
 export interface MatchHistoryPlayerEntry {

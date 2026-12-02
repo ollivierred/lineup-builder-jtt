@@ -273,7 +273,8 @@ export function SettingsModal({
         homeAway: 'Home',
         checkInTime: '',
         doublesTime: '',
-        singlesTime: ''
+        singlesTime: '',
+        locked: false
       },
       players: [],
       courts: createDefaultCourts(),

@@ -188,7 +188,8 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
         homeAway: t.matchInfo.homeAway === 'Away' ? 'Away' : 'Home',
         checkInTime: clampStr(t.matchInfo.checkInTime, 40),
         doublesTime: clampStr(t.matchInfo.doublesTime, 40),
-        singlesTime: clampStr(t.matchInfo.singlesTime, 40)
+        singlesTime: clampStr(t.matchInfo.singlesTime, 40),
+        locked: Boolean(t.matchInfo.locked)
       },
       players: t.players.slice(0, MAX_PLAYERS).map(sanitizePlayer),
       courts: t.courts.slice(0, MAX_COURTS).map(sanitizeCourt),
@@ -609,7 +610,8 @@ export function subscribeToCloudWorkspace(
             homeAway: 'Home',
             checkInTime: '',
             doublesTime: '',
-            singlesTime: ''
+            singlesTime: '',
+            locked: false
           },
           players: Array.isArray(d.players) ? d.players : [],
           courts: Array.isArray(d.courts) ? d.courts : [],

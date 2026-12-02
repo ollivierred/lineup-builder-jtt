@@ -188,7 +188,8 @@ export const createSeedTeams = (): Team[] => {
         homeAway: 'Home',
         checkInTime: '3:45 PM',
         doublesTime: '4:00 PM',
-        singlesTime: '5:00 PM'
+        singlesTime: '5:00 PM',
+        locked: false
       },
       players: t1Players,
       courts: t1Courts,
@@ -219,7 +220,8 @@ export const createSeedTeams = (): Team[] => {
         homeAway: 'Away',
         checkInTime: '1:45 PM',
         doublesTime: '2:00 PM',
-        singlesTime: '3:00 PM'
+        singlesTime: '3:00 PM',
+        locked: false
       },
       players: t2Players,
       courts: createDefaultCourts(),
@@ -244,7 +246,8 @@ export const normalizeState = (raw: any): AppState => {
       doublesTime: '',
       singlesTime: '',
       ...(t.matchInfo || {}),
-      homeAway
+      homeAway,
+      locked: Boolean(t.matchInfo?.locked)
     };
 
     const players: Player[] = Array.isArray(t.players)

@@ -97,14 +97,28 @@ interface ArrowBarSwipeState extends HeaderSwipeState {
 }
 
 export default function App() {
-  const [appState, setAppState] = useState<AppState>(() =>
-    applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)))
-  );
-  const [isViewOnlyMode, setIsViewOnlyMode] = useState<boolean>(() => readStorage<string>(VIEW_ONLY_KEY, '0') === '1');
-  const [lockedDetailTeamIds, setLockedDetailTeamIds] = useState<string[]>(() => {
-    const raw = readStorage<unknown>(DETAILS_LOCK_KEY, [], true);
-    return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : [];
+  const [appState, setAppState] = useState<AppState>(() => {
+    const base = applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)));
+    const legacyLocked = readStorage<unknown>(DETAILS_LOCK_KEY, null, true);
+    if (Array.isArray(legacyLocked) && legacyLocked.length > 0) {
+      const legacySet = new Set(legacyLocked.filter((id): id is string => typeof id === 'string'));
+      try {
+        localStorage.removeItem(DETAILS_LOCK_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      if (legacySet.size > 0) {
+        return {
+          ...base,
+          teams: base.teams.map((t) =>
+            legacySet.has(t.id) ? { ...t, matchInfo: { ...t.matchInfo, locked: true } } : t
+          )
+        };
+      }
+    }
+    return base;
   });
+  const [isViewOnlyMode, setIsViewOnlyMode] = useState<boolean>(() => readStorage<string>(VIEW_ONLY_KEY, '0') === '1');
   const [currentStep, setCurrentStep] = useState<StepId>(0);
   const [checkInSubTab, setCheckInSubTab] = useState<CheckInSubTab>('details');
   const [exportSubTab, setExportSubTab] = useState<ExportSubTab>('messages');
@@ -225,7 +239,6 @@ export default function App() {
       setActiveScorecardCourtId(null);
     }
   }, [isViewOnlyMode]);
-  useEffect(() => writeStorage(DETAILS_LOCK_KEY, JSON.stringify(lockedDetailTeamIds)), [lockedDetailTeamIds]);
   useEffect(() => writeStorage(SNAPSHOTS_KEY, JSON.stringify(localSnapshots)), [localSnapshots]);
 
   useEffect(() => {
@@ -1014,7 +1027,8 @@ export default function App() {
             date: '',
             checkInTime: '',
             doublesTime: '',
-            singlesTime: ''
+            singlesTime: '',
+            locked: false
           }
         };
       })
@@ -1025,25 +1039,24 @@ export default function App() {
       ids.forEach((id) => next.delete(id));
       return next;
     });
-    setLockedDetailTeamIds((prev) => prev.filter((id) => !ids.has(id)));
     setIsQuickScoreMode(false);
     setIsResetModalOpen(false);
     showToast(`Reset ${ids.size} team${ids.size > 1 ? 's' : ''} for next week`);
   };
 
-  const isActiveDetailsLocked = isViewOnlyMode || lockedDetailTeamIds.includes(activeTeam.id);
+  const isActiveDetailsLocked = isViewOnlyMode || Boolean(activeTeam.matchInfo.locked);
 
   const toggleDetailsLock = () => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    const willLock = !lockedDetailTeamIds.includes(activeTeam.id);
-    setLockedDetailTeamIds((prev) =>
-      willLock ? [...prev, activeTeam.id] : prev.filter((id) => id !== activeTeam.id)
-    );
+    updateActiveTeam((t) => ({
+      ...t,
+      matchInfo: { ...t.matchInfo, locked: !t.matchInfo.locked }
+    }));
   };
 
   const updateMatchInfo = <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    if (lockedDetailTeamIds.includes(activeTeam.id)) return showToast('Match details are locked');
+    if (activeTeam.matchInfo.locked) return showToast('Match details are locked');
     updateActiveTeam((t) => ({
       ...t,
       matchInfo: { ...t.matchInfo, [field]: value }
@@ -1052,19 +1065,26 @@ export default function App() {
 
   const updateMatchDate = (nextDate: string, applyAll = false) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    if (lockedDetailTeamIds.includes(activeTeam.id)) return showToast('Match details are locked');
+    if (activeTeam.matchInfo.locked) return showToast('Match details are locked');
     if (applyAll && appState.teams.length > 1) {
+      const unlockedCount = appState.teams.filter((t) => !t.matchInfo.locked).length;
+      const lockedCount = appState.teams.length - unlockedCount;
       setAppState((prev) => ({
         ...prev,
-        teams: prev.teams.map((t) => ({
-          ...t,
-          matchInfo: { ...t.matchInfo, date: nextDate }
-        }))
+        teams: prev.teams.map((t) =>
+          t.matchInfo.locked
+            ? t
+            : {
+                ...t,
+                matchInfo: { ...t.matchInfo, date: nextDate }
+              }
+        )
       }));
+      const skippedNote = lockedCount > 0 ? ` (${lockedCount} locked skipped)` : '';
       showToast(
         nextDate
-          ? `Match date set to ${nextDate} for all ${appState.teams.length} teams`
-          : `Cleared match date for all ${appState.teams.length} teams`
+          ? `Match date set to ${nextDate} for ${unlockedCount} team${unlockedCount === 1 ? '' : 's'}${skippedNote}`
+          : `Cleared match date for ${unlockedCount} team${unlockedCount === 1 ? '' : 's'}${skippedNote}`
       );
     } else {
       updateMatchInfo('date', nextDate);
