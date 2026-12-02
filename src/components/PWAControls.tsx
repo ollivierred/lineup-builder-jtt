@@ -19,6 +19,7 @@ export function PWAInstallButton({
   onInstalled
 }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const isOnline = useOnlineStatus();
   const [showGuide, setShowGuide] = useState(false);
 
   // When already running as an installed standalone PWA:
@@ -31,7 +32,9 @@ export function PWAInstallButton({
           <div className="flex-1 min-w-0">
             <div className="text-[15px] font-semibold truncate">App Installed</div>
             <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Running in standalone offline mode
+              {isOnline
+                ? 'Installed on home screen · Offline ready'
+                : 'Installed · Offline until reconnected'}
             </div>
           </div>
           <span
