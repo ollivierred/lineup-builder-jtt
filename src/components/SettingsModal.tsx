@@ -341,7 +341,7 @@ export function SettingsModal({
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* 0. SETTINGS HUB */}
           {isHub && (
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] space-y-3.5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] space-y-3.5">
               {/* Block 1: Account / Cloud Sync Profile Card -> Opens Co-Coaches & Workspaces */}
               <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
                 <button
@@ -789,7 +789,7 @@ export function SettingsModal({
                   </div>
                 )}
 
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 pb-[calc(1rem+max(1.25rem,env(safe-area-inset-bottom)))]">
                   <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
                     {activeTeam.players.length === 0 ? (
                       <div className={`p-6 text-center text-sm ${rowMetaTone}`}>
@@ -912,7 +912,7 @@ export function SettingsModal({
 
           {/* 2. TEMPLATES DETAIL VIEW */}
           {settingsTab === 'templates' && (
-            <div className="p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] flex-1 min-h-0 flex flex-col space-y-3.5">
+            <div className="p-4 pb-[calc(1rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 flex flex-col space-y-3.5">
               <div
                 role="tablist"
                 aria-label="Template types"
@@ -1013,7 +1013,7 @@ export function SettingsModal({
 
           {/* 3. TEAMS DETAIL VIEW */}
           {settingsTab === 'teams' && (
-            <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
+            <div className="p-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
               <div className={`rounded-2xl p-4 space-y-2 ${groupCardBg}`}>
                 <label htmlFor="active-team-name-input" className="block text-sm font-extrabold">
                   Active Team Name
@@ -1130,7 +1130,7 @@ export function SettingsModal({
 
           {/* 4. CO-COACHES & SYNC DETAIL VIEW */}
           {settingsTab === 'sync' && (
-            <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
+            <div className="p-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
               {cloudUser ? (
                 <>
                   <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
@@ -1319,7 +1319,7 @@ export function SettingsModal({
 
           {/* 5. BACKUPS & RESTORE DETAIL VIEW (Backup File) */}
           {settingsTab === 'backup' && (
-            <div className="p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
+            <div className="p-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
               <div className="space-y-2">
                 <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
                   Backup File (.json)

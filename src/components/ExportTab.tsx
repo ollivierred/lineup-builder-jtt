@@ -16,9 +16,10 @@ import type {
   UiStyles
 } from '../types';
 import { shareOrDownloadScorecardImage } from '../utils/scorecardImage';
+import { getDeletedMatchDaysLeft } from '../utils/storage';
 import { getPlayerName } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { Check, ChevronRight, Copy, Info, Share, Trash, X } from './Icons';
+import { Check, ChevronDown, ChevronRight, Copy, Info, RotateCcw, Share, Trash, X } from './Icons';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -536,7 +537,7 @@ function EditMatchModal({
           </div>
         </div>
 
-        <div className={`px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] border-t grid grid-cols-2 gap-2 shrink-0 ${borderLineClass}`}>
+        <div className={`px-4 pt-3 pb-[calc(0.75rem+max(1.25rem,env(safe-area-inset-bottom)))] border-t grid grid-cols-2 gap-2 shrink-0 ${borderLineClass}`}>
           <button type="button" onClick={onClose} {...btnProps('secondary', 'md', 'w-full')}>
             Cancel
           </button>
@@ -571,6 +572,9 @@ interface ExportTabProps {
   setSelectedLogTeamIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   confirmLogSelectedTeams: () => void;
   deleteLoggedMatch: (matchId: string) => void;
+  restoreDeletedMatch: (matchId: string) => void;
+  permanentlyDeleteMatch: (matchId: string) => void;
+  emptyDeletedMatches: () => void;
   lastDeletedMatch: { teamId: string; match: MatchHistoryEntry } | null;
   onUndoDeleteMatch: () => void;
   onDismissDeletedMatch: () => void;
@@ -611,6 +615,9 @@ export function ExportTab({
   setSelectedLogTeamIds,
   confirmLogSelectedTeams,
   deleteLoggedMatch,
+  restoreDeletedMatch,
+  permanentlyDeleteMatch,
+  emptyDeletedMatches,
   lastDeletedMatch,
   onUndoDeleteMatch,
   onDismissDeletedMatch,
@@ -633,10 +640,17 @@ export function ExportTab({
   const [openSwipeMatchId, setOpenSwipeMatchId] = useState<string | null>(null);
   const [editingMatchId, setEditingMatchId] = useState<string | null>(null);
   const [isExportingImage, setIsExportingImage] = useState(false);
+  const [isTrashOpen, setIsTrashOpen] = useState(false);
+  const [confirmDeleteTrashId, setConfirmDeleteTrashId] = useState<string | null>(null);
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   useEffect(() => {
     setOpenSwipeMatchId(null);
     setEditingMatchId(null);
+    setIsTrashOpen(false);
+    setConfirmDeleteTrashId(null);
+    setConfirmEmptyTrash(false);
   }, [activeTeam.id]);
+  const deletedMatches = activeTeam.deletedHistory || [];
   const editingMatch = editingMatchId
     ? activeTeam.history.find((h) => h.id === editingMatchId) || null
     : null;
@@ -1052,6 +1066,128 @@ export function ExportTab({
                 ))
               )}
             </div>
+
+            {deletedMatches.length > 0 && (
+              <div className={`pt-2 border-t ${borderLineClass} space-y-2`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsTrashOpen((o) => !o);
+                    setConfirmDeleteTrashId(null);
+                    setConfirmEmptyTrash(false);
+                  }}
+                  aria-expanded={isTrashOpen}
+                  className={`w-full min-h-[42px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition ${
+                    isDarkMode ? 'hover:bg-slate-800/70' : 'hover:bg-slate-100/80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Trash className={`w-4 h-4 shrink-0 ${subtleText}`} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold tracking-wide">
+                        Recently Deleted ({deletedMatches.length})
+                      </div>
+                      <div className={`text-[11px] ${subtleText}`}>
+                        Recoverable for 30 days · Synced across devices
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronDown
+                    className={`w-4 h-4 shrink-0 transition-transform ${subtleText} ${
+                      isTrashOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {isTrashOpen && (
+                  <div className={`rounded-xl border divide-y ${mutedSurface} ${dividerClass}`}>
+                    {deletedMatches.map((item) => {
+                      const daysLeft = getDeletedMatchDaysLeft(item.deletedAt);
+                      const isConfirming = confirmDeleteTrashId === item.id;
+                      const resBadge =
+                        item.result === 'W'
+                          ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                          : item.result === 'L'
+                            ? 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
+                            : 'bg-slate-500/15 text-slate-600 dark:text-slate-300';
+
+                      return (
+                        <div key={item.id} className="p-3 flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-sm font-bold truncate">
+                                vs {item.opponent || 'Opponent'}
+                              </span>
+                              {(item.result || item.scoreSummary) && (
+                                <span className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${resBadge}`}>
+                                  {item.result} {item.scoreSummary}
+                                </span>
+                              )}
+                            </div>
+                            <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
+                              {item.date || 'Match Day'} · {daysLeft <= 0 ? 'Expires today' : `${daysLeft}d left`}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteTrashId(null);
+                                restoreDeletedMatch(item.id);
+                              }}
+                              {...btnProps('primary', 'sm', 'min-h-[34px] px-2.5')}
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Restore</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                                if (isConfirming) {
+                                  setConfirmDeleteTrashId(null);
+                                  permanentlyDeleteMatch(item.id);
+                                } else {
+                                  setConfirmDeleteTrashId(item.id);
+                                }
+                              }}
+                              {...btnProps(isConfirming ? 'destructive' : 'secondary', 'sm', 'min-h-[34px] px-2.5')}
+                            >
+                              {isConfirming ? 'Confirm?' : 'Delete'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {deletedMatches.length >= 2 && (
+                      <div className="px-3 py-2 flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                            if (confirmEmptyTrash) {
+                              setConfirmEmptyTrash(false);
+                              emptyDeletedMatches();
+                            } else {
+                              setConfirmEmptyTrash(true);
+                            }
+                          }}
+                          className={`text-xs font-bold px-2.5 py-1.5 rounded-lg transition ${
+                            confirmEmptyTrash
+                              ? 'bg-rose-600 text-white'
+                              : 'text-rose-500 hover:bg-rose-500/10'
+                          }`}
+                        >
+                          {confirmEmptyTrash ? 'Tap again to Empty Trash' : 'Empty Trash'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           <section className={`lg:col-span-5 min-w-0 rounded-2xl border shadow-sm p-4 space-y-2.5 ${cardSurface}`}>

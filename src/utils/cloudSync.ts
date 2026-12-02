@@ -19,8 +19,8 @@ import {
   DEFAULT_SYNC_CODE
 } from '../constants';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import type { AppState, Court, MatchHistoryEntry, Player, Team, Templates } from '../types';
-import { normalizeState, sanitizeFirestoreId } from './storage';
+import type { AppState, Court, DeletedMatchEntry, MatchHistoryEntry, Player, Team, Templates } from '../types';
+import { MAX_DELETED_HISTORY, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
 
 const MAX_ID_LEN = 128;
 const MAX_TEAM_NAME = 120;
@@ -102,7 +102,8 @@ export const computeTeamSignature = (team: Team, order: number): string =>
     matchInfo: team.matchInfo,
     players: team.players,
     courts: team.courts,
-    history: team.history
+    history: team.history,
+    deletedHistory: team.deletedHistory || []
   });
 
 export const computeStateSignature = (state: AppState): string =>
@@ -117,7 +118,8 @@ export const computeStateSignature = (state: AppState): string =>
       matchInfo: t.matchInfo,
       players: t.players,
       courts: t.courts,
-      history: t.history
+      history: t.history,
+      deletedHistory: t.deletedHistory || []
     }))
   });
 
@@ -172,6 +174,14 @@ const sanitizeHistory = (h: MatchHistoryEntry): MatchHistoryEntry => ({
     : {})
 });
 
+const sanitizeDeletedHistory = (h: DeletedMatchEntry): DeletedMatchEntry => ({
+  ...sanitizeHistory(h),
+  deletedAt:
+    typeof h.deletedAt === 'string' && Number.isFinite(Date.parse(h.deletedAt))
+      ? clampStr(h.deletedAt, 64)
+      : new Date().toISOString()
+});
+
 export const sanitizeStateForCloud = (state: AppState): AppState => {
   const normalized = normalizeState(state);
   const idMap = new Map<string, string>();
@@ -193,7 +203,10 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
       },
       players: t.players.slice(0, MAX_PLAYERS).map(sanitizePlayer),
       courts: t.courts.slice(0, MAX_COURTS).map(sanitizeCourt),
-      history: t.history.slice(0, MAX_HISTORY).map(sanitizeHistory)
+      history: t.history.slice(0, MAX_HISTORY).map(sanitizeHistory),
+      deletedHistory: pruneDeletedHistory(
+        (t.deletedHistory || []).slice(0, MAX_DELETED_HISTORY).map(sanitizeDeletedHistory)
+      )
     };
   });
 
@@ -315,6 +328,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
               players: team.players,
               courts: team.courts,
               history: team.history,
+              deletedHistory: team.deletedHistory || [],
               editorEmails: cleanEditors,
               updatedByUid: actorUid,
               updatedAt: serverTimestamp()
@@ -327,6 +341,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
               players: team.players,
               courts: team.courts,
               history: team.history,
+              deletedHistory: team.deletedHistory || [],
               updatedByUid: actorUid,
               updatedAt: serverTimestamp()
             });
@@ -347,6 +362,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
           players: team.players,
           courts: team.courts,
           history: team.history,
+          deletedHistory: team.deletedHistory || [],
           editorEmails: cleanEditors,
           updatedByUid: actorUid,
           createdAt: serverTimestamp(),
@@ -615,7 +631,8 @@ export function subscribeToCloudWorkspace(
           },
           players: Array.isArray(d.players) ? d.players : [],
           courts: Array.isArray(d.courts) ? d.courts : [],
-          history: Array.isArray(d.history) ? d.history : []
+          history: Array.isArray(d.history) ? d.history : [],
+          deletedHistory: Array.isArray(d.deletedHistory) ? d.deletedHistory : []
         });
       });
       latestTeams = nextTeams;

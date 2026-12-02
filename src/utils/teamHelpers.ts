@@ -157,17 +157,23 @@ export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
 
 export const formatTeamLineupBlock = (team: Team): string => {
   const m = team.matchInfo;
-  const formatWaveSection = (timeVal: string, label: string, courts: Team['courts']) => {
+  const formatWaveSection = (timeVal: string, waveTitle: string, courts: Team['courts']) => {
     if (courts.length === 0) return '';
     const timeStr = (timeVal || '').trim() || 'TBD';
+    const allDoubles = courts.every((c) => c.type !== 'Singles');
+    const allSingles = courts.every((c) => c.type === 'Singles');
+    const headerLabel = allDoubles ? 'Doubles' : allSingles ? 'Singles' : waveTitle;
     const rows = courts
-      .map((c, idx) => `• #${idx + 1}: ${c.slots.map((pid) => getPlayerName(team, pid) || 'Open').join(' / ')}`)
+      .map((c, idx) => {
+        const prefix = allDoubles || allSingles ? `#${idx + 1}` : c.label;
+        return `• ${prefix}: ${c.slots.map((pid) => getPlayerName(team, pid) || 'Open').join(' / ')}`;
+      })
       .join('\n');
-    return `${timeStr} - ${label}:\n${rows}`;
+    return `${timeStr} - ${headerLabel}:\n${rows}`;
   };
   return [
-    formatWaveSection(m.doublesTime, 'Doubles', team.courts.filter((c) => c.type !== 'Singles')),
-    formatWaveSection(m.singlesTime, 'Singles', team.courts.filter((c) => c.type === 'Singles'))
+    formatWaveSection(m.doublesTime, '1st Hour', team.courts.filter((c) => c.timeSlot === '1st Hr')),
+    formatWaveSection(m.singlesTime, '2nd Hour', team.courts.filter((c) => c.timeSlot === '2nd Hr'))
   ]
     .filter(Boolean)
     .join('\n\n');

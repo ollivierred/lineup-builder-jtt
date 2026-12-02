@@ -106,7 +106,7 @@ service cloud.firestore {
     function isValidTeamDocument(data, userId, teamId) {
       return data is map
         && data.keys().hasAll(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.id == teamId
         && isValidId(data.ownerId)
@@ -117,6 +117,7 @@ service cloud.firestore {
         && isBoundedMapList(data.players, 100)
         && isBoundedMapList(data.courts, 30)
         && isBoundedMapList(data.history, 200)
+        && (!('deletedHistory' in data) || isBoundedMapList(data.deletedHistory, 50))
         && isValidEditorEmails(data.editorEmails)
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
@@ -244,7 +245,7 @@ service cloud.firestore {
             (
               request.auth.uid == userId
               && parentDoc().ownerId == request.auth.uid
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'editorEmails', 'updatedByUid', 'updatedAt'])
             ) ||
             // Tier 2 (Invited Co-Coach): Update team roster, lineups, scores, match info, or history
             (
@@ -252,7 +253,7 @@ service cloud.firestore {
               && isListedEditor(parentDoc())
               && isListedEditor(existing())
               && incoming().editorEmails == existing().editorEmails
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'updatedByUid', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'updatedByUid', 'updatedAt'])
             )
           );
 

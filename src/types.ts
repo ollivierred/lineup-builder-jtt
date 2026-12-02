@@ -64,6 +64,10 @@ export interface MatchHistoryEntry {
   availablePlayerIds?: string[];
 }
 
+export interface DeletedMatchEntry extends MatchHistoryEntry {
+  deletedAt: string;
+}
+
 export interface Team {
   id: string;
   name: string;
@@ -71,6 +75,7 @@ export interface Team {
   players: Player[];
   courts: Court[];
   history: MatchHistoryEntry[];
+  deletedHistory?: DeletedMatchEntry[];
 }
 
 export interface Templates {

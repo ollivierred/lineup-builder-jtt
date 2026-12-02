@@ -15,6 +15,7 @@ interface LineupTabProps {
   setActiveSlotPicker: (slot: SlotRef | null) => void;
   smartAutoFillLineup: () => void;
   addCourt: (type?: CourtType) => void;
+  moveCourtTimeSlot: (courtId: string, targetSlot: TimeSlot) => void;
   removeCourt: (courtId: string) => void;
   handleSwapTap: (courtId: string, slotIdx: number) => void;
   isDarkMode: boolean;
@@ -35,6 +36,7 @@ export function LineupTab({
   setActiveSlotPicker,
   smartAutoFillLineup,
   addCourt,
+  moveCourtTimeSlot,
   removeCourt,
   handleSwapTap,
   isDarkMode,
@@ -94,12 +96,23 @@ export function LineupTab({
   const waves: Array<{ wave: TimeSlot; title: string; time: string; courts: Court[] }> = (
     ['1st Hr', '2nd Hr'] as TimeSlot[]
   )
-    .map((wave) => ({
-      wave,
-      title: wave === '1st Hr' ? 'Doubles' : 'Singles',
-      time: wave === '1st Hr' ? m.doublesTime : m.singlesTime,
-      courts: activeTeam.courts.filter((c) => c.timeSlot === wave)
-    }))
+    .map((wave) => {
+      const waveCourts = activeTeam.courts.filter((c) => c.timeSlot === wave);
+      const allDoubles = waveCourts.length > 0 && waveCourts.every((c) => c.type !== 'Singles');
+      const allSingles = waveCourts.length > 0 && waveCourts.every((c) => c.type === 'Singles');
+      const baseHour = wave === '1st Hr' ? '1st Hour' : '2nd Hour';
+      const title = allDoubles
+        ? `${baseHour} · Doubles`
+        : allSingles
+          ? `${baseHour} · Singles`
+          : baseHour;
+      return {
+        wave,
+        title,
+        time: wave === '1st Hr' ? m.doublesTime : m.singlesTime,
+        courts: waveCourts
+      };
+    })
     .filter((g) => g.courts.length > 0);
 
   const srcCourt = swapSource ? activeTeam.courts.find((c) => c.id === swapSource.courtId) : null;
@@ -189,48 +202,66 @@ export function LineupTab({
               {group.time && <span className={`text-xs font-bold tabular-nums ${subtleText}`}>{group.time}</span>}
             </div>
 
-            {group.courts.map((court, cIdx) => (
-              <div key={court.id} className={`rounded-2xl border shadow-sm p-3.5 relative ${cardSurface}`}>
-                <div className={`flex items-center justify-between gap-2 pb-1.5 border-b ${borderLineClass}`}>
-                  <span
-                    className="text-xs font-black uppercase tracking-wide"
-                    style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-                  >
-                    {group.title} #{cIdx + 1}
-                  </span>
+            {group.courts.map((court) => {
+              const targetSlot: TimeSlot = court.timeSlot === '1st Hr' ? '2nd Hr' : '1st Hr';
+              const targetTime = (targetSlot === '1st Hr' ? m.doublesTime : m.singlesTime).trim();
+              const moveLabel = targetTime
+                ? `Move to ${targetTime}`
+                : targetSlot === '1st Hr'
+                  ? 'Move to 1st Hour'
+                  : 'Move to 2nd Hour';
 
-                  <div data-court-menu className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setOpenCourtMenuId((id) => (id === court.id ? null : court.id));
-                      }}
-                      aria-label={`Court options for ${court.label}`}
-                      aria-haspopup="menu"
-                      aria-expanded={openCourtMenuId === court.id}
-                      className={`w-10 h-10 -mr-1.5 rounded-full flex items-center justify-center transition ${
-                        isDarkMode
-                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                          : 'text-slate-400 hover:text-slate-900 hover:bg-slate-200/70'
-                      }`}
+              return (
+                <div key={court.id} className={`rounded-2xl border shadow-sm p-3.5 relative ${cardSurface}`}>
+                  <div className={`flex items-center justify-between gap-2 pb-1.5 border-b ${borderLineClass}`}>
+                    <span
+                      className="text-xs font-black uppercase tracking-wide"
+                      style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
                     >
-                      <MoreHorizontal className="w-4 h-4" />
-                    </button>
-                    {openCourtMenuId === court.id && (
-                      <div role="menu" className={`absolute right-0 top-10 w-40 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => removeCourt(court.id)}
-                          className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
-                        >
-                          Remove Match
-                        </button>
-                      </div>
-                    )}
+                      {court.label}
+                    </span>
+
+                    <div data-court-menu className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenCourtMenuId((id) => (id === court.id ? null : court.id));
+                        }}
+                        aria-label={`Court options for ${court.label}`}
+                        aria-haspopup="menu"
+                        aria-expanded={openCourtMenuId === court.id}
+                        className={`w-10 h-10 -mr-1.5 rounded-full flex items-center justify-center transition ${
+                          isDarkMode
+                            ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                            : 'text-slate-400 hover:text-slate-900 hover:bg-slate-200/70'
+                        }`}
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
+                      {openCourtMenuId === court.id && (
+                        <div role="menu" className={`absolute right-0 top-10 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => moveCourtTimeSlot(court.id, targetSlot)}
+                            className="w-full px-3.5 py-2.5 text-left text-sm font-semibold hover:bg-slate-500/10 whitespace-nowrap"
+                          >
+                            {moveLabel}
+                          </button>
+                          <div className={`my-1 border-t ${borderLineClass}`} />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => removeCourt(court.id)}
+                            className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
+                          >
+                            Remove Match
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
 
                 <div className={`divide-y ${dividerClass}`}>
                   {court.slots.map((pid, idx) => {
@@ -301,8 +332,9 @@ export function LineupTab({
                     );
                   })}
                 </div>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </section>
         ))}
       </div>

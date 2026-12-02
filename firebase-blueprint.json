@@ -106,6 +106,10 @@
           "type": "array",
           "description": "Bounded list (max 200) of logged season match history entries."
         },
+        "deletedHistory": {
+          "type": "array",
+          "description": "Bounded list (max 50) of soft-deleted match history entries retained for 30-day recovery."
+        },
         "editorEmails": {
           "type": "array",
           "description": "Bounded list (max 10) of lowercase co-coach emails synchronized from parent workspace."

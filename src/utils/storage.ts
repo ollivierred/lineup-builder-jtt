@@ -9,6 +9,7 @@ import type {
   AppState,
   Court,
   CourtType,
+  DeletedMatchEntry,
   HomeAway,
   MatchHistoryEntry,
   MatchHistoryPlayerEntry,
@@ -17,6 +18,35 @@ import type {
   Team,
   TimeSlot
 } from '../types';
+
+export const TRASH_RETENTION_DAYS = 30;
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+export const MAX_DELETED_HISTORY = 50;
+
+export const pruneDeletedHistory = (
+  entries: DeletedMatchEntry[],
+  now = Date.now()
+): DeletedMatchEntry[] => {
+  const seen = new Set<string>();
+  const kept: DeletedMatchEntry[] = [];
+  for (const item of entries) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    const ts = Date.parse(item.deletedAt);
+    if (!Number.isFinite(ts) || now - ts > TRASH_RETENTION_MS) continue;
+    seen.add(item.id);
+    kept.push(item);
+    if (kept.length >= MAX_DELETED_HISTORY) break;
+  }
+  return kept;
+};
+
+export const getDeletedMatchDaysLeft = (deletedAt: string, now = Date.now()): number => {
+  const ts = Date.parse(deletedAt);
+  if (!Number.isFinite(ts)) return 0;
+  const remainingMs = TRASH_RETENTION_MS - (now - ts);
+  if (remainingMs <= 0) return 0;
+  return Math.min(TRASH_RETENTION_DAYS, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
+};
 
 export const uid = (prefix = 'id'): string => `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 
@@ -311,37 +341,52 @@ export const normalizeState = (raw: any): AppState => {
         })
       : createDefaultCourts();
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const normalizeMatchEntry = (m: any): MatchHistoryEntry => {
+      const entryResult: '' | 'W' | 'L' | 'T' =
+        m?.result === 'W' || m?.result === 'L' || m?.result === 'T' ? m.result : '';
+      const entries: MatchHistoryPlayerEntry[] = Array.isArray(m?.entries)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ? m.entries.map((e: any) => ({
+            playerId: typeof e?.playerId === 'string' ? e.playerId : '',
+            format: typeof e?.format === 'string' && e.format ? e.format : 'Doubles',
+            ...(typeof e?.court === 'string' && e.court ? { court: e.court } : {})
+          }))
+        : [];
+      return {
+        id: typeof m?.id === 'string' && m.id ? m.id : uid('match'),
+        date: typeof m?.date === 'string' ? m.date : '',
+        opponent: typeof m?.opponent === 'string' ? m.opponent : '',
+        homeAway: m?.homeAway === 'Away' ? 'Away' : 'Home',
+        result: entryResult,
+        scoreSummary: typeof m?.scoreSummary === 'string' ? m.scoreSummary : '',
+        entries,
+        ...(Array.isArray(m?.availablePlayerIds)
+          ? {
+              availablePlayerIds: m.availablePlayerIds.filter(
+                (id: unknown): id is string => typeof id === 'string'
+              )
+            }
+          : {})
+      };
+    };
+
     const history: MatchHistoryEntry[] = Array.isArray(t.history)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ? t.history.map((m: any) => {
-          const entryResult: '' | 'W' | 'L' | 'T' =
-            m?.result === 'W' || m?.result === 'L' || m?.result === 'T' ? m.result : '';
-          const entries: MatchHistoryPlayerEntry[] = Array.isArray(m?.entries)
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            ? m.entries.map((e: any) => ({
-                playerId: typeof e?.playerId === 'string' ? e.playerId : '',
-                format: typeof e?.format === 'string' && e.format ? e.format : 'Doubles',
-                ...(typeof e?.court === 'string' && e.court ? { court: e.court } : {})
-              }))
-            : [];
-          return {
-            id: typeof m?.id === 'string' && m.id ? m.id : uid('match'),
-            date: typeof m?.date === 'string' ? m.date : '',
-            opponent: typeof m?.opponent === 'string' ? m.opponent : '',
-            homeAway: m?.homeAway === 'Away' ? 'Away' : 'Home',
-            result: entryResult,
-            scoreSummary: typeof m?.scoreSummary === 'string' ? m.scoreSummary : '',
-            entries,
-            ...(Array.isArray(m?.availablePlayerIds)
-              ? {
-                  availablePlayerIds: m.availablePlayerIds.filter(
-                    (id: unknown): id is string => typeof id === 'string'
-                  )
-                }
-              : {})
-          };
-        })
+      ? t.history.map(normalizeMatchEntry)
       : [];
+
+    const deletedHistory: DeletedMatchEntry[] = pruneDeletedHistory(
+      Array.isArray(t.deletedHistory)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        ? t.deletedHistory.map((m: any) => ({
+            ...normalizeMatchEntry(m),
+            deletedAt:
+              typeof m?.deletedAt === 'string' && Number.isFinite(Date.parse(m.deletedAt))
+                ? m.deletedAt
+                : new Date().toISOString()
+          }))
+        : []
+    );
 
     return {
       id: sanitizeFirestoreId(t.id, 'team'),
@@ -349,7 +394,8 @@ export const normalizeState = (raw: any): AppState => {
       matchInfo,
       players,
       courts,
-      history
+      history,
+      deletedHistory
     };
   });
 

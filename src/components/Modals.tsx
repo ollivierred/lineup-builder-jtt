@@ -29,7 +29,7 @@ export function SquadSheetModal({
   const dialogRef = useDialogFocus();
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end justify-center p-3 pb-[calc(0.75rem+max(1.25rem,env(safe-area-inset-bottom)))]"
       role="dialog"
       aria-modal="true"
       aria-labelledby="squad-sheet-title"
@@ -121,7 +121,7 @@ export function ResetWeekModal({
   const dialogRef = useDialogFocus();
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="reset-modal-title"
@@ -227,11 +227,16 @@ export function SlotPickerModal({
   const { cardSurface, subtleText, dividerClass, btnProps } = ui;
   const dialogRef = useDialogFocus();
   const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
-  const waveLabel = activeSlotCourt.timeSlot === '1st Hr' ? 'Doubles' : 'Singles';
+  const waveTime = (
+    activeSlotCourt.timeSlot === '1st Hr'
+      ? activeTeam.matchInfo.doublesTime
+      : activeTeam.matchInfo.singlesTime
+  ).trim();
+  const waveLabel = waveTime || (activeSlotCourt.timeSlot === '1st Hr' ? '1st Hr' : '2nd Hr');
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="slot-picker-title"
@@ -353,7 +358,7 @@ export function ScorecardCourtDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-3 pb-[calc(0.75rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="scorecard-drawer-title"

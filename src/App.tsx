@@ -41,7 +41,8 @@ import type {
   SlotRef,
   StepId,
   Team,
-  TemplateKey
+  TemplateKey,
+  TimeSlot
 } from './types';
 import {
   applyCourtScoreDrafts,
@@ -50,6 +51,7 @@ import {
   createCourt,
   createDefaultCourts,
   normalizeState,
+  pruneDeletedHistory,
   readStorage,
   saveCourtScoreDraft,
   uid,
@@ -1236,6 +1238,53 @@ export default function App() {
     }));
   };
 
+  const moveCourtTimeSlot = (courtId: string, targetSlot: TimeSlot) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const targetCourt = activeTeam.courts.find((c) => c.id === courtId);
+    if (!targetCourt) return;
+    if (targetCourt.timeSlot === targetSlot) {
+      setOpenCourtMenuId(null);
+      return;
+    }
+
+    const busyInTarget = new Set<string>();
+    activeTeam.courts.forEach((c) => {
+      if (c.id !== courtId && c.timeSlot === targetSlot) {
+        c.slots.forEach((pid) => {
+          if (pid) busyInTarget.add(pid);
+        });
+      }
+    });
+
+    const clearedNames: string[] = [];
+    const nextSlots = targetCourt.slots.map((pid) => {
+      if (pid && busyInTarget.has(pid)) {
+        const player = activeTeam.players.find((p) => p.id === pid);
+        clearedNames.push(player?.name || 'a player');
+        return '';
+      }
+      return pid;
+    });
+
+    updateActiveTeam((t) => ({
+      ...t,
+      courts: t.courts.map((c) =>
+        c.id === courtId ? { ...c, timeSlot: targetSlot, slots: nextSlots } : c
+      )
+    }));
+    setOpenCourtMenuId(null);
+    setSwapSource(null);
+    const targetTime = (
+      targetSlot === '1st Hr' ? activeTeam.matchInfo.doublesTime : activeTeam.matchInfo.singlesTime
+    ).trim();
+    const hourLabel = targetTime || (targetSlot === '1st Hr' ? '1st Hour' : '2nd Hour');
+    if (clearedNames.length > 0) {
+      showToast(`Moved ${targetCourt.label} to ${hourLabel} (cleared ${clearedNames.join(', ')} — already playing)`);
+    } else {
+      showToast(`Moved ${targetCourt.label} to ${hourLabel}`);
+    }
+  };
+
   const removeCourt = (courtId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.courts.length <= 1) return showToast('Keep at least one court');
@@ -1311,10 +1360,14 @@ export default function App() {
     setAppState((prev) => ({
       ...prev,
       teams: prev.teams.map((t) => {
-        if (t.id !== snapshot.teamId || t.history.some((m) => m.id === snapshot.match.id)) return t;
+        if (t.id !== snapshot.teamId) return t;
+        const nextDeleted = (t.deletedHistory || []).filter((d) => d.id !== snapshot.match.id);
+        if (t.history.some((m) => m.id === snapshot.match.id)) {
+          return { ...t, deletedHistory: nextDeleted };
+        }
         const nextHistory = [...t.history];
         nextHistory.splice(Math.min(snapshot.index, nextHistory.length), 0, snapshot.match);
-        return { ...t, history: nextHistory };
+        return { ...t, history: nextHistory, deletedHistory: nextDeleted };
       })
     }));
     setLastDeletedMatch((curr) => (curr?.match.id === snapshot.match.id ? null : curr));
@@ -1326,17 +1379,61 @@ export default function App() {
     const teamId = activeTeam.id;
     const removedIdx = activeTeam.history.findIndex((m) => m.id === matchId);
     const removedMatch = removedIdx >= 0 ? activeTeam.history[removedIdx] : null;
-    updateActiveTeam((t) => ({ ...t, history: t.history.filter((m) => m.id !== matchId) }));
+    updateActiveTeam((t) => {
+      const nextHistory = t.history.filter((m) => m.id !== matchId);
+      const nextDeleted = removedMatch
+        ? pruneDeletedHistory([
+            { ...removedMatch, deletedAt: new Date().toISOString() },
+            ...(t.deletedHistory || []).filter((d) => d.id !== removedMatch.id)
+          ])
+        : t.deletedHistory || [];
+      return { ...t, history: nextHistory, deletedHistory: nextDeleted };
+    });
     if (removedMatch) {
       const snapshot = { teamId, index: removedIdx, match: removedMatch };
       setLastDeletedMatch(snapshot);
-      showToast('Match removed', {
+      showToast('Moved to Recently Deleted', {
         label: 'Undo',
         onClick: () => restoreLoggedMatchSnapshot(snapshot)
       });
     } else {
       showToast('Match removed');
     }
+  };
+
+  const restoreDeletedMatch = (matchId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const trashed = (activeTeam.deletedHistory || []).find((m) => m.id === matchId);
+    if (!trashed) return;
+    const { deletedAt: _unusedDeletedAt, ...restoredEntry } = trashed;
+    void _unusedDeletedAt;
+    updateActiveTeam((t) => ({
+      ...t,
+      history: t.history.some((m) => m.id === restoredEntry.id)
+        ? t.history
+        : [restoredEntry, ...t.history],
+      deletedHistory: (t.deletedHistory || []).filter((d) => d.id !== matchId)
+    }));
+    setLastDeletedMatch((curr) => (curr?.match.id === matchId ? null : curr));
+    showToast(`Restored vs ${restoredEntry.opponent || 'Opponent'}`);
+  };
+
+  const permanentlyDeleteMatch = (matchId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      deletedHistory: (t.deletedHistory || []).filter((d) => d.id !== matchId)
+    }));
+    setLastDeletedMatch((curr) => (curr?.match.id === matchId ? null : curr));
+    showToast('Permanently deleted match');
+  };
+
+  const emptyDeletedMatches = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const teamId = activeTeam.id;
+    updateActiveTeam((t) => ({ ...t, deletedHistory: [] }));
+    setLastDeletedMatch((curr) => (curr?.teamId === teamId ? null : curr));
+    showToast('Cleared Recently Deleted');
   };
 
   const updateLoggedMatch = (updated: MatchHistoryEntry) => {
@@ -1706,6 +1803,7 @@ export default function App() {
             setActiveSlotPicker={setActiveSlotPicker}
             smartAutoFillLineup={smartAutoFillLineup}
             addCourt={addCourt}
+            moveCourtTimeSlot={moveCourtTimeSlot}
             removeCourt={removeCourt}
             handleSwapTap={handleSwapTap}
             isDarkMode={isDarkMode}
@@ -1737,6 +1835,9 @@ export default function App() {
             setSelectedLogTeamIds={setSelectedLogTeamIds}
             confirmLogSelectedTeams={confirmLogSelectedTeams}
             deleteLoggedMatch={deleteLoggedMatch}
+            restoreDeletedMatch={restoreDeletedMatch}
+            permanentlyDeleteMatch={permanentlyDeleteMatch}
+            emptyDeletedMatches={emptyDeletedMatches}
             lastDeletedMatch={lastDeletedMatch}
             onUndoDeleteMatch={() => {
               if (lastDeletedMatch) restoreLoggedMatchSnapshot(lastDeletedMatch);

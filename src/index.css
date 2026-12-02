@@ -33,3 +33,8 @@ textarea:focus-visible {
   outline: 2px solid #C4E62D;
   outline-offset: 2px;
 }
+
+input:focus::placeholder,
+textarea:focus::placeholder {
+  color: transparent;
+}
