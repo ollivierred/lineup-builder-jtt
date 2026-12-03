@@ -70,7 +70,7 @@ service cloud.firestore {
     function isValidMatchInfo(m) {
       return m is map
         && m.keys().hasAll(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime'])
-        && m.keys().hasOnly(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'locked'])
+        && m.keys().hasOnly(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'locked', 'lineupLocked'])
         && m.date is string && m.date.size() <= 64
         && m.opponent is string && m.opponent.size() <= 120
         && m.location is string && m.location.size() <= 160
@@ -78,7 +78,8 @@ service cloud.firestore {
         && m.checkInTime is string && m.checkInTime.size() <= 40
         && m.doublesTime is string && m.doublesTime.size() <= 40
         && m.singlesTime is string && m.singlesTime.size() <= 40
-        && (!('locked' in m) || m.locked is bool);
+        && (!('locked' in m) || m.locked is bool)
+        && (!('lineupLocked' in m) || m.lineupLocked is bool);
     }
 
     function isBoundedMapList(listVal, maxLen) {

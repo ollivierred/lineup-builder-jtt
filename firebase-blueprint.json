@@ -92,7 +92,7 @@
         },
         "matchInfo": {
           "type": "object",
-          "description": "Current week match metadata (date, opponent, location, homeAway, checkInTime, doublesTime, singlesTime, and optional boolean locked)."
+          "description": "Current week match metadata (date, opponent, location, homeAway, checkInTime, doublesTime, singlesTime, and optional booleans locked, lineupLocked)."
         },
         "players": {
           "type": "array",

@@ -1144,7 +1144,8 @@ export default function App() {
             checkInTime: '',
             doublesTime: '',
             singlesTime: '',
-            locked: false
+            locked: false,
+            lineupLocked: false
           }
         };
       })
@@ -1179,6 +1180,7 @@ export default function App() {
   };
 
   const isActiveDetailsLocked = isViewOnlyMode || Boolean(activeTeam.matchInfo.locked);
+  const isActiveLineupLocked = isViewOnlyMode || Boolean(activeTeam.matchInfo.lineupLocked);
 
   const toggleDetailsLock = () => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
@@ -1186,6 +1188,21 @@ export default function App() {
       ...t,
       matchInfo: { ...t.matchInfo, locked: !t.matchInfo.locked }
     }));
+  };
+
+  const toggleLineupLock = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const nextLocked = !activeTeam.matchInfo.lineupLocked;
+    updateActiveTeam((t) => ({
+      ...t,
+      matchInfo: { ...t.matchInfo, lineupLocked: nextLocked }
+    }));
+    if (nextLocked) {
+      setSwapSource(null);
+      setOpenCourtMenuId(null);
+      setActiveSlotPicker(null);
+    }
+    showToast(nextLocked ? 'Lineup locked' : 'Lineup unlocked');
   };
 
   const updateMatchInfo = <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => {
@@ -1247,6 +1264,7 @@ export default function App() {
 
   const assignPlayerToSlot = (courtId: string, slotIdx: number, playerId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     updateActiveTeam((t) => {
       const targetCourt = t.courts.find((c) => c.id === courtId);
       if (!targetCourt) return t;
@@ -1269,6 +1287,7 @@ export default function App() {
 
   const handleSwapTap = (courtId: string, slotIdx: number) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     if (!swapSource) {
       setSwapSource({ courtId, slotIdx });
       return;
@@ -1283,10 +1302,17 @@ export default function App() {
       if (!cA || !cB) return t;
       const valA = cA.slots[swapSource.slotIdx];
       const valB = cB.slots[slotIdx];
+      const crossWave = cA.timeSlot !== cB.timeSlot;
       return {
         ...t,
         courts: t.courts.map((c) => {
-          const nextSlots = [...c.slots];
+          let nextSlots = [...c.slots];
+          if (crossWave && valA && c.timeSlot === cB.timeSlot) {
+            nextSlots = nextSlots.map((sid) => (sid === valA ? '' : sid));
+          }
+          if (crossWave && valB && c.timeSlot === cA.timeSlot) {
+            nextSlots = nextSlots.map((sid) => (sid === valB ? '' : sid));
+          }
           if (c.id === cA.id) nextSlots[swapSource.slotIdx] = valB;
           if (c.id === cB.id) nextSlots[slotIdx] = valA;
           return { ...c, slots: nextSlots };
@@ -1297,8 +1323,105 @@ export default function App() {
     showToast('Players swapped');
   };
 
+  const handleLineupDrop = (
+    source: { kind: 'slot'; courtId: string; slotIdx: number } | { kind: 'sub'; playerId: string },
+    target: { kind: 'slot'; courtId: string; slotIdx: number } | { kind: 'subs' }
+  ) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
+
+    if (source.kind === 'sub' && target.kind === 'subs') return;
+
+    if (source.kind === 'slot' && target.kind === 'subs') {
+      const srcCourt = activeTeam.courts.find((c) => c.id === source.courtId);
+      const pid = srcCourt?.slots[source.slotIdx] || '';
+      if (!srcCourt || !pid) return;
+      const pName = activeTeam.players.find((p) => p.id === pid)?.name || 'Player';
+      updateActiveTeam((t) => ({
+        ...t,
+        courts: t.courts.map((c) => {
+          if (c.id !== source.courtId) return c;
+          const nextSlots = [...c.slots];
+          nextSlots[source.slotIdx] = '';
+          return { ...c, slots: nextSlots };
+        })
+      }));
+      setSwapSource(null);
+      showToast(`Moved ${pName} to Subs`);
+      return;
+    }
+
+    if (source.kind === 'sub' && target.kind === 'slot') {
+      const targetCourt = activeTeam.courts.find((c) => c.id === target.courtId);
+      if (!targetCourt) return;
+      const subPlayer = activeTeam.players.find((p) => p.id === source.playerId);
+      if (!subPlayer) return;
+      const prevPid = targetCourt.slots[target.slotIdx];
+      if (prevPid === source.playerId) return;
+      const prevName = prevPid ? activeTeam.players.find((p) => p.id === prevPid)?.name : '';
+      updateActiveTeam((t) => ({
+        ...t,
+        courts: t.courts.map((c) => {
+          let nextSlots = [...c.slots];
+          if (c.timeSlot === targetCourt.timeSlot) {
+            nextSlots = nextSlots.map((sid) => (sid === source.playerId ? '' : sid));
+          }
+          if (c.id === target.courtId) {
+            nextSlots[target.slotIdx] = source.playerId;
+          }
+          return { ...c, slots: nextSlots };
+        })
+      }));
+      setSwapSource(null);
+      showToast(
+        prevName
+          ? `Swapped ${subPlayer.name} in for ${prevName}`
+          : `Assigned ${subPlayer.name} to ${targetCourt.label}`
+      );
+      return;
+    }
+
+    if (source.kind === 'slot' && target.kind === 'slot') {
+      if (source.courtId === target.courtId && source.slotIdx === target.slotIdx) return;
+      const cA = activeTeam.courts.find((c) => c.id === source.courtId);
+      const cB = activeTeam.courts.find((c) => c.id === target.courtId);
+      if (!cA || !cB) return;
+      const valA = cA.slots[source.slotIdx];
+      const valB = cB.slots[target.slotIdx];
+      if (!valA && !valB) return;
+      const crossWave = cA.timeSlot !== cB.timeSlot;
+      const nameA = valA ? activeTeam.players.find((p) => p.id === valA)?.name || 'Player' : '';
+      const nameB = valB ? activeTeam.players.find((p) => p.id === valB)?.name || 'Player' : '';
+
+      updateActiveTeam((t) => ({
+        ...t,
+        courts: t.courts.map((c) => {
+          let nextSlots = [...c.slots];
+          if (crossWave && valA && c.timeSlot === cB.timeSlot) {
+            nextSlots = nextSlots.map((sid) => (sid === valA ? '' : sid));
+          }
+          if (crossWave && valB && c.timeSlot === cA.timeSlot) {
+            nextSlots = nextSlots.map((sid) => (sid === valB ? '' : sid));
+          }
+          if (c.id === cA.id) nextSlots[source.slotIdx] = valB;
+          if (c.id === cB.id) nextSlots[target.slotIdx] = valA;
+          return { ...c, slots: nextSlots };
+        })
+      }));
+      setSwapSource(null);
+      if (nameA && nameB) {
+        showToast(`Swapped ${nameA} & ${nameB}`);
+      } else if (nameA) {
+        showToast(`Moved ${nameA} to ${cB.label}`);
+      } else if (nameB) {
+        showToast(`Moved ${nameB} to ${cA.label}`);
+      }
+    }
+  };
+
   const smartAutoFillLineup = () => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     const stats = computePlayerStats(activeTeam);
     const inPlayers = activeTeam.players
       .filter((p) => p.status === 'in')
@@ -1338,6 +1461,7 @@ export default function App() {
 
   const addCourt = (type: CourtType = 'Doubles') => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     updateActiveTeam((t) => ({
       ...t,
       courts: [...t.courts, createCourt(type, t.courts.filter((c) => c.type === type).length + 1)]
@@ -1346,6 +1470,7 @@ export default function App() {
 
   const moveCourtTimeSlot = (courtId: string, targetSlot: TimeSlot) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     const targetCourt = activeTeam.courts.find((c) => c.id === courtId);
     if (!targetCourt) return;
     if (targetCourt.timeSlot === targetSlot) {
@@ -1393,6 +1518,7 @@ export default function App() {
 
   const removeCourt = (courtId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     if (activeTeam.courts.length <= 1) return showToast('Keep at least one court');
     const teamId = activeTeam.id;
     const removedIdx = activeTeam.courts.findIndex((c) => c.id === courtId);
@@ -2183,6 +2309,8 @@ export default function App() {
             openCourtMenuId={openCourtMenuId}
             setOpenCourtMenuId={setOpenCourtMenuId}
             isViewOnlyMode={isViewOnlyMode}
+            isLineupLocked={isActiveLineupLocked}
+            onToggleLineupLock={toggleLineupLock}
             showToast={showToast}
             setActiveSlotPicker={setActiveSlotPicker}
             smartAutoFillLineup={smartAutoFillLineup}
@@ -2190,6 +2318,7 @@ export default function App() {
             moveCourtTimeSlot={moveCourtTimeSlot}
             removeCourt={removeCourt}
             handleSwapTap={handleSwapTap}
+            onLineupDrop={handleLineupDrop}
             isDarkMode={isDarkMode}
             theme={theme}
             ui={ui}

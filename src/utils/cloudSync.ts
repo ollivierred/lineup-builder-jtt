@@ -199,7 +199,8 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
         checkInTime: clampStr(t.matchInfo.checkInTime, 40),
         doublesTime: clampStr(t.matchInfo.doublesTime, 40),
         singlesTime: clampStr(t.matchInfo.singlesTime, 40),
-        locked: Boolean(t.matchInfo.locked)
+        locked: Boolean(t.matchInfo.locked),
+        lineupLocked: Boolean(t.matchInfo.lineupLocked)
       },
       players: t.players.slice(0, MAX_PLAYERS).map(sanitizePlayer),
       courts: t.courts.slice(0, MAX_COURTS).map(sanitizeCourt),
