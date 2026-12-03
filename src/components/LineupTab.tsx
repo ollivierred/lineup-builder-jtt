@@ -633,102 +633,113 @@ export function LineupTab({
                           data-drop-slot="true"
                           data-court-id={court.id}
                           data-slot-idx={idx}
-                          className={`py-1.5 flex items-center justify-between gap-2 rounded-xl transition-all ${
-                            isDragSource ? 'opacity-40 scale-[0.98]' : ''
-                          }`}
-                          style={
-                            isDropTarget
-                              ? {
-                                  backgroundColor: isDarkMode
-                                    ? `${theme.accent400}1F`
-                                    : `${theme.dark900}12`,
-                                  boxShadow: `inset 0 0 0 2px ${
-                                    isDarkMode ? theme.accent400 : theme.dark900
-                                  }`
-                                }
-                              : undefined
-                          }
+                          className="py-1"
                         >
-                          <button
-                            type="button"
-                            onPointerDown={(e) => {
-                              if (player) {
-                                handleStartHoldDrag(
-                                  e,
-                                  { kind: 'slot', courtId: court.id, slotIdx: idx },
-                                  player.name,
-                                  player.gender || ''
-                                );
-                              }
-                            }}
-                            onContextMenu={(e) => {
-                              if (!isLineupLocked && player) e.preventDefault();
-                            }}
-                            onClick={() => {
-                              if (justDraggedRef.current) return;
-                              if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                              if (isLineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
-                              if (swapSource) {
-                                handleSwapTap(court.id, idx);
-                              } else {
-                                setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
-                              }
-                            }}
-                            className={`flex-1 min-w-0 min-h-[48px] px-2 ${
-                              isDropTarget ? '' : '-ml-2'
-                            } rounded-xl text-left flex flex-col justify-center select-none transition ${
-                              isSwapSelected
-                                ? 'bg-amber-400/20 ring-2 ring-amber-400'
-                                : isLineupLocked
-                                  ? 'cursor-default'
-                                  : isDarkMode
-                                    ? 'hover:bg-slate-800/70'
-                                    : 'hover:bg-slate-100/80'
-                            }`}
+                          <div
+                            className="-mx-1.5 px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 transition-all"
+                            style={
+                              isDropTarget
+                                ? {
+                                    backgroundColor: isDarkMode
+                                      ? `${theme.accent400}22`
+                                      : `${theme.dark900}12`,
+                                    boxShadow: `inset 0 0 0 2px ${
+                                      isDarkMode ? theme.accent400 : theme.dark900
+                                    }`
+                                  }
+                                : isDragSource
+                                  ? {
+                                      backgroundColor: isDarkMode
+                                        ? 'rgba(251, 191, 36, 0.16)'
+                                        : 'rgba(245, 158, 11, 0.14)',
+                                      boxShadow: isDarkMode
+                                        ? 'inset 0 0 0 2px #FBBF24'
+                                        : 'inset 0 0 0 2px #D97706'
+                                    }
+                                  : undefined
+                            }
                           >
-                            {player && pStat ? (
-                              <>
-                                <div className="flex items-baseline gap-1.5 min-w-0">
-                                  <span className="text-[15px] font-extrabold leading-snug truncate">{player.name}</span>
-                                  {player.gender && (
-                                    <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{player.gender}</span>
-                                  )}
-                                </div>
-                                <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
-                                  Played {pStat.totalPlayed} · Out {pStat.timesOut}
-                                </span>
-                              </>
-                            ) : isLineupLocked ? (
-                              <span className={`text-sm font-semibold ${subtleText}`}>Open</span>
-                            ) : (
-                              <span className="text-sm font-bold text-amber-600 dark:text-amber-300">
-                                + Assign player
-                              </span>
-                            )}
-                          </button>
-
-                          {!isLineupLocked && (
                             <button
                               type="button"
-                              onClick={() => handleSwapTap(court.id, idx)}
-                              aria-label={`Swap ${player ? player.name : 'open spot'}`}
-                              aria-pressed={Boolean(isSwapSelected)}
-                              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition ${
+                              onPointerDown={(e) => {
+                                if (player) {
+                                  handleStartHoldDrag(
+                                    e,
+                                    { kind: 'slot', courtId: court.id, slotIdx: idx },
+                                    player.name,
+                                    player.gender || ''
+                                  );
+                                }
+                              }}
+                              onContextMenu={(e) => {
+                                if (!isLineupLocked && player) e.preventDefault();
+                              }}
+                              onClick={() => {
+                                if (justDraggedRef.current) return;
+                                if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                                if (isLineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
+                                if (swapSource) {
+                                  handleSwapTap(court.id, idx);
+                                } else {
+                                  setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
+                                }
+                              }}
+                              className={`flex-1 min-w-0 min-h-[48px] px-1.5 py-0.5 rounded-xl text-left flex flex-col justify-center select-none transition ${
                                 isSwapSelected
-                                  ? 'shadow-sm'
-                                  : isDarkMode
-                                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                                    : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                                  ? 'bg-amber-400/20 ring-2 ring-amber-400 px-2.5'
+                                  : isLineupLocked
+                                    ? 'cursor-default'
+                                    : isDragSource || isDropTarget
+                                      ? ''
+                                      : isDarkMode
+                                        ? 'hover:bg-slate-800/70'
+                                        : 'hover:bg-slate-100/80'
                               }`}
-                              style={
-                                isSwapSelected
-                                  ? { backgroundColor: theme.dark900, color: theme.accent400 }
-                                  : undefined
-                              }
                             >
-                              <ArrowLeftRight className="w-4 h-4" />
+                              {player && pStat ? (
+                                <>
+                                  <div className="flex items-baseline gap-1.5 min-w-0">
+                                    <span className="text-[15px] font-extrabold leading-snug truncate">{player.name}</span>
+                                    {player.gender && (
+                                      <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{player.gender}</span>
+                                    )}
+                                  </div>
+                                  <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
+                                    Played {pStat.totalPlayed} · Out {pStat.timesOut}
+                                  </span>
+                                </>
+                              ) : isLineupLocked ? (
+                                <span className={`text-sm font-semibold ${subtleText}`}>Open</span>
+                              ) : (
+                                <span className="text-sm font-bold text-amber-600 dark:text-amber-300">
+                                  + Assign player
+                                </span>
+                              )}
                             </button>
-                          )}
+
+                            {!isLineupLocked && (
+                              <button
+                                type="button"
+                                onClick={() => handleSwapTap(court.id, idx)}
+                                aria-label={`Swap ${player ? player.name : 'open spot'}`}
+                                aria-pressed={Boolean(isSwapSelected)}
+                                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition ${
+                                  isSwapSelected
+                                    ? 'shadow-sm'
+                                    : isDarkMode
+                                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                      : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                                }`}
+                                style={
+                                  isSwapSelected
+                                    ? { backgroundColor: theme.dark900, color: theme.accent400 }
+                                    : undefined
+                                }
+                              >
+                                <ArrowLeftRight className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
@@ -790,36 +801,45 @@ export function LineupTab({
                 dragState?.source.kind === 'sub' && dragState.source.playerId === sub.id;
 
               return (
-                <div
-                  key={sub.id}
-                  onPointerDown={(e) => {
-                    handleStartHoldDrag(
-                      e,
-                      { kind: 'sub', playerId: sub.id },
-                      sub.name,
-                      sub.gender || ''
-                    );
-                  }}
-                  onContextMenu={(e) => {
-                    if (!isLineupLocked) e.preventDefault();
-                  }}
-                  className={`px-3.5 py-2.5 flex items-center justify-between gap-3 select-none transition ${
-                    isSubBeingDragged
-                      ? 'opacity-40 scale-[0.98]'
-                      : isLineupLocked
-                        ? ''
-                        : 'cursor-grab active:cursor-grabbing'
-                  }`}
-                >
-                  <div className="flex items-baseline gap-1.5 min-w-0">
-                    <span className="text-[15px] font-extrabold leading-snug break-words">{sub.name}</span>
-                    {sub.gender && (
-                      <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{sub.gender}</span>
-                    )}
+                <div key={sub.id} className="px-1.5 py-1">
+                  <div
+                    onPointerDown={(e) => {
+                      handleStartHoldDrag(
+                        e,
+                        { kind: 'sub', playerId: sub.id },
+                        sub.name,
+                        sub.gender || ''
+                      );
+                    }}
+                    onContextMenu={(e) => {
+                      if (!isLineupLocked) e.preventDefault();
+                    }}
+                    className={`px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 select-none transition-all ${
+                      isLineupLocked ? '' : 'cursor-grab active:cursor-grabbing'
+                    }`}
+                    style={
+                      isSubBeingDragged
+                        ? {
+                            backgroundColor: isDarkMode
+                              ? 'rgba(251, 191, 36, 0.16)'
+                              : 'rgba(245, 158, 11, 0.14)',
+                            boxShadow: isDarkMode
+                              ? 'inset 0 0 0 2px #FBBF24'
+                              : 'inset 0 0 0 2px #D97706'
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-baseline gap-1.5 min-w-0">
+                      <span className="text-[15px] font-extrabold leading-snug break-words">{sub.name}</span>
+                      {sub.gender && (
+                        <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{sub.gender}</span>
+                      )}
+                    </div>
+                    <span className={`text-xs font-medium tabular-nums shrink-0 ${subtleText}`}>
+                      Played {sStat.totalPlayed} · Out {sStat.timesOut}
+                    </span>
                   </div>
-                  <span className={`text-xs font-medium tabular-nums shrink-0 ${subtleText}`}>
-                    Played {sStat.totalPlayed} · Out {sStat.timesOut}
-                  </span>
                 </div>
               );
             })
@@ -827,33 +847,38 @@ export function LineupTab({
         </div>
       </section>
 
-      {/* FLOATING DRAG PREVIEW PILL */}
+      {/* PINNED TOP DRAG STATUS BAR */}
       {dragState && (
         <div
-          aria-hidden="true"
-          className="fixed z-[80] pointer-events-none px-4 py-2.5 rounded-2xl border-2 shadow-2xl min-w-[160px] max-w-[260px]"
-          style={{
-            left: dragState.x,
-            top: dragState.y,
-            transform: 'translate(-50%, calc(-100% - 20px))',
-            backgroundColor: theme.dark900,
-            borderColor: theme.accent400,
-            color: '#FFFFFF'
-          }}
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 px-3.5 lg:px-6 pt-2 pointer-events-none"
         >
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-sm font-black truncate">{dragState.playerName}</span>
-            {dragState.playerGender && (
-              <span className="text-[11px] font-bold text-slate-300 shrink-0">
-                {dragState.playerGender}
-              </span>
-            )}
-          </div>
           <div
-            className="text-[11px] font-extrabold mt-0.5 truncate"
-            style={{ color: theme.accent400 }}
+            className="max-w-lg lg:max-w-5xl mx-auto px-3.5 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3"
+            style={{
+              backgroundColor: theme.dark900,
+              borderColor: `${theme.accent400}88`,
+              color: '#FFFFFF'
+            }}
           >
-            {getDragHintLabel()}
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                aria-hidden="true"
+                className="w-2 h-2 rounded-full shrink-0 animate-pulse"
+                style={{ backgroundColor: theme.accent400 }}
+              />
+              <span className="text-xs font-extrabold truncate">
+                {dragState.playerName}
+                {dragState.playerGender ? ` (${dragState.playerGender})` : ''}
+              </span>
+            </div>
+            <span
+              className="text-xs font-black shrink-0 truncate max-w-[55%]"
+              style={{ color: theme.accent400 }}
+            >
+              {getDragHintLabel()}
+            </span>
           </div>
         </div>
       )}
