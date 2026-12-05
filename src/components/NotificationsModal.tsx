@@ -46,7 +46,7 @@ export function NotificationsModal({
   ui
 }: NotificationsModalProps) {
   const { cardSurface, subtleText, btnProps } = ui;
-  const dialogRef = useDialogFocus();
+  const dialogRef = useDialogFocus(onClose);
 
   const priorityItems = notifications.filter((n) => n.group === 'priority');
   const reminderItems = notifications.filter((n) => n.group === 'reminder');
@@ -134,7 +134,7 @@ export function NotificationsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center phone-landscape:items-center justify-center sm:p-4 phone-landscape:p-2"
       onClick={onClose}
     >
       <div
@@ -143,7 +143,7 @@ export function NotificationsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="notifications-modal-title"
-        className={`w-full sm:max-w-md max-h-[85dvh] flex flex-col rounded-t-3xl sm:rounded-2xl border shadow-2xl overflow-hidden outline-none ${cardSurface}`}
+        className={`w-full sm:max-w-md phone-landscape:max-w-lg max-h-[min(85dvh,calc(100dvh-1.5rem))] flex flex-col rounded-t-3xl sm:rounded-2xl phone-landscape:rounded-2xl border shadow-2xl overflow-hidden outline-none ${cardSurface}`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -182,11 +182,7 @@ export function NotificationsModal({
             type="button"
             onClick={onClose}
             aria-label="Close notifications"
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
-              isDarkMode
-                ? 'bg-slate-800/80 hover:bg-slate-700 text-slate-200'
-                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-            }`}
+            {...btnProps('secondary', 'icon')}
           >
             <X className="w-4 h-4" />
           </button>

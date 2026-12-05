@@ -39,17 +39,18 @@ export function MatchDatePicker({
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setIsOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('touchstart', handleOutside);
-    document.addEventListener('keydown', handleKey);
+    document.addEventListener('keydown', handleKey, true);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('touchstart', handleOutside);
-      document.removeEventListener('keydown', handleKey);
+      document.removeEventListener('keydown', handleKey, true);
     };
   }, [isOpen]);
 
@@ -104,7 +105,7 @@ export function MatchDatePicker({
         <div
           role="dialog"
           aria-label="Choose match date"
-          className={`absolute left-0 top-full mt-2 z-50 w-[min(296px,calc(100vw-3rem))] rounded-2xl border shadow-xl p-3 space-y-2.5 ${cardSurface}`}
+          className={`absolute left-0 top-full mt-2 z-50 w-[min(296px,calc(100vw-3rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border shadow-xl p-3 space-y-2.5 ${cardSurface}`}
         >
           <div className="flex items-center justify-between gap-2">
             <button
@@ -176,7 +177,7 @@ export function MatchDatePicker({
           </div>
 
           {teamCount > 1 && (
-            <div className="pt-2 border-t border-slate-200/30">
+            <div className={`pt-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200/80'}`}>
               <button
                 type="button"
                 role="switch"
@@ -214,7 +215,7 @@ export function MatchDatePicker({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/30">
+          <div className={`flex items-center justify-between gap-2 pt-2 border-t ${isDarkMode ? 'border-slate-800' : 'border-slate-200/80'}`}>
             <div>
               {value && (
                 <button

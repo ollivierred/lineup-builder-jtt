@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MutableRefObject, PointerEvent as ReactPointerEvent } from 'react';
+import type { Dispatch, MutableRefObject, PointerEvent as ReactPointerEvent, SetStateAction } from 'react';
 import type {
   AppTheme,
+  CoachContact,
   Court,
   ExportMessageMode,
   ExportSubTab,
@@ -17,10 +18,18 @@ import type {
 } from '../types';
 import { shareOrDownloadScorecardImage } from '../utils/scorecardImage';
 import { getDeletedMatchDaysLeft, uid } from '../utils/storage';
-import { getPlayerName } from '../utils/teamHelpers';
+import {
+  buildPersonalizedCheckInMessage,
+  buildSmsHref,
+  formatPhoneInput,
+  getPlayerName,
+  getPlayerPhones,
+  hasPlayerNameTag
+} from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { Check, ChevronDown, ChevronRight, Copy, Info, Plus, RotateCcw, Share, Trash, X } from './Icons';
+import { Check, ChevronDown, ChevronRight, Copy, Info, MessageSquare, Phone, Plus, RotateCcw, Share, Trash, X } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
+import { HighlightedMessagePreview, PlayerTextRows } from './MessageTools';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -204,7 +213,7 @@ function SwipeableHistoryRow({
           onEdit(match);
         }}
         className={`relative py-3 pr-1 flex items-center justify-between gap-2 touch-pan-y cursor-pointer ${
-          isDarkMode ? 'bg-slate-900 hover:bg-slate-800' : 'bg-white hover:bg-slate-50'
+          isDarkMode ? 'bg-slate-900 md:bg-[#091220] hover:bg-slate-800' : 'bg-white hover:bg-slate-50'
         } ${isDragging ? '' : 'transition-transform duration-200 ease-out'}`}
         style={{ transform: `translateX(${offsetX}px)` }}
       >
@@ -268,7 +277,7 @@ function EditMatchModal({
   ui
 }: EditMatchModalProps) {
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
-  const dialogRef = useDialogFocus();
+  const dialogRef = useDialogFocus(onClose);
   const isAddMode = mode === 'add';
 
   const [opponent, setOpponent] = useState(match.opponent || '');
@@ -367,7 +376,7 @@ function EditMatchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center sm:p-4 phone-landscape:p-2"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-match-modal-title"
@@ -376,7 +385,7 @@ function EditMatchModal({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-3xl border shadow-2xl flex flex-col overflow-hidden outline-none ${cardSurface}`}
+        className={`relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[min(85vh,calc(100dvh-1.5rem))] phone-landscape:h-[calc(100dvh-1rem)] sm:max-w-md phone-landscape:max-w-xl sm:rounded-3xl phone-landscape:rounded-2xl border shadow-2xl flex flex-col overflow-hidden outline-none ${cardSurface}`}
       >
         <div className={`px-4 py-3.5 border-b flex items-center justify-between gap-2 shrink-0 ${borderLineClass}`}>
           <div className="min-w-0">
@@ -591,7 +600,9 @@ function EditMatchModal({
                               }`}
                               style={
                                 isOn
-                                  ? { backgroundColor: theme.dark900, color: theme.accent400 }
+                                  ? isDarkMode
+                                    ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                    : { backgroundColor: theme.dark900, color: theme.accent400 }
                                   : undefined
                               }
                             >
@@ -640,7 +651,7 @@ interface ExportTabProps {
   isLogTeamPickerOpen: boolean;
   setIsLogTeamPickerOpen: (open: boolean) => void;
   selectedLogTeamIds: Set<string>;
-  setSelectedLogTeamIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  setSelectedLogTeamIds: Dispatch<SetStateAction<Set<string>>>;
   confirmLogSelectedTeams: () => void;
   deleteLoggedMatch: (matchId: string) => void;
   restoreDeletedMatch: (matchId: string) => void;
@@ -652,7 +663,12 @@ interface ExportTabProps {
   updateLoggedMatch: (updated: MatchHistoryEntry) => void;
   addPastMatch: (entry: MatchHistoryEntry, position?: 'top' | 'bottom') => void;
   lineupTextMessage: string;
+  lineupTemplate: string;
   coachTextMessage: string;
+  coachContacts: CoachContact[];
+  onAddCoachContact: (contact: Omit<CoachContact, 'id'>) => void;
+  onUpdateCoachContact: (contact: CoachContact) => void;
+  onDeleteCoachContact: (id: string) => void;
   copyPlainText: (text: string, label?: string) => void;
   setSettingsTemplateTab: (tab: TemplateKey) => void;
   openSettingsModal: (tab?: SettingsTab) => void;
@@ -696,7 +712,12 @@ export function ExportTab({
   updateLoggedMatch,
   addPastMatch,
   lineupTextMessage,
+  lineupTemplate,
   coachTextMessage,
+  coachContacts,
+  onAddCoachContact,
+  onUpdateCoachContact,
+  onDeleteCoachContact,
   copyPlainText,
   setSettingsTemplateTab,
   openSettingsModal,
@@ -717,6 +738,13 @@ export function ExportTab({
   const [isTrashOpen, setIsTrashOpen] = useState(false);
   const [confirmDeleteTrashId, setConfirmDeleteTrashId] = useState<string | null>(null);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [sentLineupIds, setSentLineupIds] = useState<Set<string>>(() => new Set());
+  const [sentCoachIds, setSentCoachIds] = useState<Set<string>>(() => new Set());
+  const [isCoachFormOpen, setIsCoachFormOpen] = useState(false);
+  const [editingCoachId, setEditingCoachId] = useState<string | null>(null);
+  const [coachNameDraft, setCoachNameDraft] = useState('');
+  const [coachTeamDraft, setCoachTeamDraft] = useState('');
+  const [coachPhoneDraft, setCoachPhoneDraft] = useState('');
   useEffect(() => {
     setOpenSwipeMatchId(null);
     setEditingMatchId(null);
@@ -724,6 +752,8 @@ export function ExportTab({
     setIsTrashOpen(false);
     setConfirmDeleteTrashId(null);
     setConfirmEmptyTrash(false);
+    setSentLineupIds(new Set());
+    setSentCoachIds(new Set());
   }, [activeTeam.id]);
   const deletedMatches = activeTeam.deletedHistory || [];
   const editingMatch = editingMatchId
@@ -766,11 +796,12 @@ export function ExportTab({
   ];
 
   return (
-    <div className="space-y-3.5">
+    <div className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0">
+      {/* MOBILE & TABLET PORTRAIT SUB-TAB BAR (< lg) */}
       <div
         role="tablist"
         aria-label="Export sections"
-        className={`max-w-lg mx-auto w-full grid grid-cols-3 p-1 rounded-2xl border shadow-sm gap-1 ${cardSurface}`}
+        className={`lg:hidden shrink-0 w-full grid grid-cols-3 p-1 phone-landscape:p-0.5 rounded-2xl phone-landscape:rounded-xl border shadow-sm gap-1 ${cardSurface}`}
       >
         {subTabs.map(([id, lbl]) => (
           <button
@@ -779,10 +810,12 @@ export function ExportTab({
             role="tab"
             aria-selected={exportSubTab === id}
             onClick={() => setExportSubTab(id)}
-            className="min-h-[38px] py-2 px-1.5 rounded-xl text-sm transition truncate font-bold"
+            className="min-h-[38px] phone-landscape:min-h-[32px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition truncate font-bold"
             style={
               exportSubTab === id
-                ? { backgroundColor: theme.dark900, color: theme.accent400 }
+                ? isDarkMode
+                  ? { backgroundColor: theme.accent400, color: theme.accentText }
+                  : { backgroundColor: theme.dark900, color: theme.accent400 }
                 : { color: isDarkMode ? '#94A3B8' : '#475569' }
             }
           >
@@ -791,87 +824,253 @@ export function ExportTab({
         ))}
       </div>
 
+      {/* DESKTOP TOP UNDERLINE SUB-NAV BAR (lg+) */}
+      <div
+        className={`hidden lg:flex shrink-0 items-center justify-between gap-4 px-6 xl:px-8 border-b ${
+          isDarkMode
+            ? 'bg-[#0F1B2E] border-slate-800 text-white'
+            : 'bg-white border-slate-200 text-slate-900'
+        }`}
+      >
+        <div role="tablist" aria-label="Export sections" className="flex items-center gap-6">
+          {subTabs.map(([id, lbl]) => {
+            const active = exportSubTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setExportSubTab(id)}
+                className={`relative py-4 text-sm whitespace-nowrap transition ${
+                  active
+                    ? isDarkMode
+                      ? 'font-black text-white'
+                      : 'font-black text-[#0B192C]'
+                    : isDarkMode
+                      ? 'font-semibold text-slate-400 hover:text-white'
+                      : 'font-semibold text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                {lbl}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-full"
+                    style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2.5 text-xs font-bold tabular-nums min-w-0">
+          <span className="truncate font-extrabold">{activeTeam.name}</span>
+          <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
+          <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{m.homeAway || 'Home'}</span>
+          {m.date && (
+            <>
+              <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
+              <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{m.date}</span>
+            </>
+          )}
+        </div>
+      </div>
+
       {/* SUB-TAB: SCORECARD */}
       {exportSubTab === 'scorecard' && (
         (m.homeAway || 'Home') === 'Away' ? (
-          <section className={`max-w-2xl mx-auto w-full rounded-2xl border shadow-sm p-5 text-center space-y-3 ${cardSurface}`}>
-            {teams.length > 1 && (
-              <div className={`pb-2 border-b text-center ${borderLineClass}`}>
-                <div className="text-sm font-extrabold break-words">{activeTeam.name}</div>
-                <div className={`text-xs font-semibold ${subtleText}`}>Away Match</div>
-              </div>
-            )}
+          <div className="lg:flex-1 flex items-center justify-center lg:p-8">
+            <section className={`max-w-lg w-full rounded-2xl border shadow-sm p-6 text-center space-y-3 ${cardSurface}`}>
+              {teams.length > 1 && (
+                <div className={`pb-2 border-b text-center ${borderLineClass}`}>
+                  <div className="text-sm font-extrabold break-words">{activeTeam.name}</div>
+                  <div className={`text-xs font-semibold ${subtleText}`}>Away Match</div>
+                </div>
+              )}
 
-            <div className={`w-11 h-11 rounded-2xl mx-auto flex items-center justify-center ${mutedSurface}`}>
-              <Info className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <h2 className="text-base font-extrabold">No Scorecard or Scores Recorded for Away Matches</h2>
-              <p className={`text-sm max-w-xs mx-auto leading-relaxed ${subtleText}`}>
-                Scorecards and game scores are only tracked for Home matches. You can log this match from History or the Home dashboard, or share Coach Text below.
-              </p>
-            </div>
-            <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setExportSubTab('messages');
-                  setExportMessageMode('coach');
-                }}
-                {...btnProps('secondary', 'md')}
-              >
-                View Coach Text
-              </button>
-            </div>
-          </section>
+              <div className={`w-11 h-11 rounded-2xl mx-auto flex items-center justify-center ${mutedSurface}`}>
+                <Info className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold">No Scorecard or Scores Recorded for Away Matches</h2>
+                <p className={`text-sm max-w-xs mx-auto leading-relaxed ${subtleText}`}>
+                  Scorecards and game scores are only tracked for Home matches. You can log this match from History or the Home dashboard, or share Coach Text below.
+                </p>
+              </div>
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportSubTab('messages');
+                    setExportMessageMode('coach');
+                  }}
+                  {...btnProps('secondary', 'md')}
+                >
+                  View Coach Text
+                </button>
+              </div>
+            </section>
+          </div>
         ) : (
-          <section className="max-w-2xl mx-auto w-full space-y-3">
-            <div className="flex items-center justify-between gap-2 px-0.5">
-              <span className={`text-xs font-semibold truncate ${subtleText}`}>
-                Tap any court for opponents &amp; tiebreaks
-              </span>
-              <button
-                type="button"
-                disabled={isExportingImage}
-                onClick={handleShareScorecardImage}
-                {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap')}
-              >
-                <Share className="w-3.5 h-3.5" />
-                <span>{isExportingImage ? 'Creating...' : 'Share Image'}</span>
-              </button>
-            </div>
-            <div className={`rounded-2xl border shadow-sm overflow-hidden ${cardSurface}`}>
-              <div className={`border-b px-3.5 py-3.5 text-center space-y-1.5 ${mutedSurface}`}>
-                <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
-                  Total Games Won
+          <div
+            className={`lg:flex-1 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden phone-landscape:overflow-clip grid grid-cols-1 phone-landscape:grid-cols-12 lg:grid-cols-12 ${cardSurface} ${
+              isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+            }`}
+          >
+            {/* RIGHT COLS: BROADCAST DESK / STICKY SCOREBOARD TOWER */}
+            <aside
+              className={`phone-landscape:col-span-5 phone-landscape:order-2 phone-landscape:border-l lg:col-span-4 lg:order-2 lg:border-l flex flex-col justify-between ${
+                isDarkMode
+                  ? 'phone-landscape:bg-[#0F1B2E]/85 phone-landscape:border-slate-800 lg:bg-[#0F1B2E] lg:border-slate-800 lg:text-white'
+                  : 'phone-landscape:bg-[#F4F6FA] phone-landscape:border-slate-200 lg:bg-[#F4F6FA] lg:border-slate-200 lg:text-slate-900'
+              }`}
+            >
+              <div className="flex-1 phone-landscape:flex-none phone-landscape:sticky phone-landscape:top-0 flex flex-col justify-between phone-landscape:justify-start">
+                {/* Top Action Bar */}
+                <div
+                  className={`px-4 md:px-6 phone-landscape:px-3 py-2.5 phone-landscape:py-2 lg:py-4 border-b flex items-center justify-between gap-2 shrink-0 ${borderLineClass} ${
+                    isDarkMode
+                      ? 'bg-[#132238]/60 lg:bg-transparent lg:border-white/10'
+                      : 'bg-[#F8FAFC] lg:bg-transparent lg:border-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`text-xs phone-landscape:text-[11px] font-semibold phone-landscape:font-extrabold phone-landscape:uppercase phone-landscape:tracking-[0.1em] lg:font-extrabold lg:uppercase lg:tracking-[0.12em] truncate ${subtleText}`}
+                  >
+                    <span className="lg:hidden phone-landscape:hidden">Tap any court for opponents &amp; tiebreaks</span>
+                    <span className="hidden phone-landscape:inline lg:hidden">Scoreboard</span>
+                    <span className="hidden lg:inline">Broadcast Desk</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isExportingImage}
+                    onClick={handleShareScorecardImage}
+                    {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap phone-landscape:min-h-[30px] phone-landscape:px-2.5')}
+                  >
+                    <Share className="w-3.5 h-3.5" />
+                    <span className="phone-landscape:hidden">{isExportingImage ? 'Creating...' : 'Share Image'}</span>
+                    <span className="hidden phone-landscape:inline">{isExportingImage ? 'Saving...' : 'Share'}</span>
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm font-extrabold leading-snug">
-                  <span className="break-words text-right">{activeTeam.name || 'My JTT Team'}</span>
-                  <span className={`text-xs font-bold ${subtleText}`}>vs</span>
-                  <span className="break-words text-left">{m.opponent.trim() || 'Opponent'}</span>
+                {/* Big Tournament Scoreboard Readout */}
+                <div
+                  className={`border-b phone-landscape:border-b-0 lg:border-b-0 px-4 md:px-6 phone-landscape:px-3 py-4 md:py-5 phone-landscape:py-3.5 lg:py-10 text-center space-y-2 phone-landscape:space-y-1.5 lg:space-y-4 ${mutedSurface} phone-landscape:bg-transparent lg:bg-transparent`}
+                >
+                  <div className={`text-xs phone-landscape:text-[10px] font-extrabold uppercase tracking-[0.14em] ${subtleText}`}>
+                    Total Games Won
+                  </div>
+
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] phone-landscape:flex phone-landscape:flex-col phone-landscape:gap-0.5 items-center gap-2 text-sm phone-landscape:text-xs font-extrabold leading-snug phone-landscape:leading-tight">
+                    <span className="break-words text-right phone-landscape:text-center">{activeTeam.name || 'My JTT Team'}</span>
+                    <span className={`text-xs phone-landscape:text-[10px] font-bold phone-landscape:uppercase ${subtleText}`}>vs</span>
+                    <span className="break-words text-left phone-landscape:text-center">{m.opponent.trim() || 'Opponent'}</span>
+                  </div>
+
+                  <div className="flex items-center justify-center gap-3 text-3xl md:text-4xl phone-landscape:text-4xl lg:text-6xl font-black leading-none pt-1 phone-landscape:pt-0.5 tabular-nums">
+                    <span
+                      className={
+                        ourGames > oppGames
+                          ? isDarkMode
+                            ? 'text-lime-400'
+                            : 'text-emerald-700'
+                          : isDarkMode
+                            ? 'text-white'
+                            : 'text-[#0B192C]'
+                      }
+                    >
+                      {ourGames}
+                    </span>
+                    <span className="text-slate-400 font-bold" aria-hidden="true">-</span>
+                    <span
+                      className={
+                        oppGames > ourGames
+                          ? isDarkMode
+                            ? 'text-lime-400'
+                            : 'text-emerald-700'
+                          : isDarkMode
+                            ? 'text-white'
+                            : 'text-[#0B192C]'
+                      }
+                    >
+                      {oppGames}
+                    </span>
+                  </div>
+
+                  <div className={`pt-1 phone-landscape:pt-0.5 text-xs phone-landscape:text-[11px] font-medium tabular-nums ${subtleText}`}>
+                    {m.date || 'Match Day'} · {m.location.trim() || '—'}
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-center gap-3 text-3xl font-black leading-none pt-1 tabular-nums">
-                  <span className={ourGames > oppGames ? 'text-emerald-600 dark:text-emerald-400' : ''}>{ourGames}</span>
-                  <span className="text-slate-400 font-bold" aria-hidden="true">-</span>
-                  <span className={oppGames > ourGames ? 'text-emerald-600 dark:text-emerald-400' : ''}>{oppGames}</span>
-                </div>
-
-                <div className={`pt-1 text-xs font-medium tabular-nums ${subtleText}`}>
-                  {m.date || 'Match Day'} · {m.location.trim() || '—'}
+                {/* Desktop & Phone Landscape Log Controls */}
+                <div
+                  className={`hidden phone-landscape:flex lg:flex items-center gap-2 lg:gap-3 shrink-0 mt-auto phone-landscape:mt-0 px-6 phone-landscape:px-3 py-4 phone-landscape:py-2.5 border-t justify-between ${
+                    isDarkMode ? 'border-white/10' : 'border-slate-200'
+                  }`}
+                >
+                  {isTeamLogged ? (
+                    <>
+                      <div
+                        className={`min-w-0 flex items-center gap-1.5 text-xs font-extrabold ${
+                          isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+                        }`}
+                      >
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span className="truncate">Logged</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setExportSubTab('history')}
+                        {...btnProps('secondary', 'sm', 'shrink-0')}
+                      >
+                        History
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        className={`text-xs phone-landscape:text-[11px] font-semibold leading-snug ${
+                          isDarkMode ? 'text-slate-300' : 'text-slate-600'
+                        }`}
+                      >
+                        Done scoring?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={logActiveTeamFromScorecard}
+                        {...btnProps('primary', 'sm', 'shrink-0 whitespace-nowrap phone-landscape:min-h-[30px] phone-landscape:px-2.5')}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Log Match</span>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
+            </aside>
 
-              <div className={`divide-y ${dividerClass}`}>
+            {/* LEFT COLS: COURT SCORING SHEET */}
+            <section className="phone-landscape:col-span-7 phone-landscape:order-1 lg:col-span-8 lg:order-1 flex flex-col min-w-0">
+              <div className={`hidden lg:flex px-6 xl:px-8 py-4 border-b items-center justify-between gap-2 shrink-0 ${borderLineClass}`}>
+                <h2 className="text-sm font-black tracking-tight">Court Scores</h2>
+                <span className={`text-xs font-semibold ${subtleText}`}>
+                  Click any court to add opponent names or tiebreaks
+                </span>
+              </div>
+
+              <div className={`flex-1 divide-y ${dividerClass}`}>
                 {[
-                  { title: `${m.doublesTime || 'Time TBD'} - Doubles`, courts: doublesCourts },
-                  { title: `${m.singlesTime || 'Time TBD'} - Singles`, courts: singlesCourts }
+                  { title: `${m.doublesTime || 'Time TBD'} · Doubles`, courts: doublesCourts },
+                  { title: `${m.singlesTime || 'Time TBD'} · Singles`, courts: singlesCourts }
                 ]
                   .filter((sec) => sec.courts.length > 0)
                   .map((sec) => (
                     <div key={sec.title}>
-                      <div className={`px-3.5 py-2.5 border-b text-xs font-extrabold uppercase tracking-wide ${borderLineClass} ${subtleText} ${mutedSurface}`}>
+                      <div
+                        className={`px-4 md:px-6 phone-landscape:px-3 xl:px-8 py-2.5 phone-landscape:py-1.5 border-b text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-[0.12em] ${borderLineClass} ${subtleText} ${mutedSurface}`}
+                      >
                         {sec.title}
                       </div>
                       <div className={`divide-y ${dividerClass}`}>
@@ -893,31 +1092,29 @@ export function ExportTab({
                           return (
                             <div
                               key={c.id}
-                              className="px-3.5 py-3 flex items-center justify-between gap-2.5"
+                              className="px-4 md:px-6 phone-landscape:px-3 xl:px-8 py-3.5 phone-landscape:py-2 flex items-center justify-between gap-3 phone-landscape:gap-2"
                             >
                               <button
                                 type="button"
                                 onClick={openDrawer}
                                 aria-label={`Edit opponents and tiebreak for ${c.label}`}
-                                className="min-w-0 flex-1 text-left space-y-1 rounded-xl -my-1 -ml-1.5 px-1.5 py-1 hover:bg-slate-500/5 active:bg-slate-500/10 transition"
+                                className="min-w-0 flex-1 text-left space-y-1 phone-landscape:space-y-0.5 rounded-xl -my-1 -ml-1.5 px-1.5 py-1 hover:bg-slate-500/5 active:bg-slate-500/10 transition"
                               >
-                                <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
+                                <div className={`text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-wide ${subtleText}`}>
                                   {c.label}
                                 </div>
-                                <div className="space-y-0.5">
-                                  {ourNames.map((n, nIdx) => (
-                                    <div key={nIdx} className="text-sm font-extrabold break-words leading-snug">
-                                      {n}
-                                    </div>
-                                  ))}
+                                <div className="space-y-0.5 md:space-y-0 md:flex md:items-baseline md:gap-1.5 md:flex-wrap">
+                                  <span className="text-sm md:text-[15px] phone-landscape:text-[13px] font-extrabold break-words leading-snug">
+                                    {ourNames.join(' / ')}
+                                  </span>
                                 </div>
-                                <div className={`text-xs font-medium break-words leading-snug ${subtleText}`}>
+                                <div className={`text-xs phone-landscape:text-[11px] font-medium break-words leading-snug ${subtleText}`}>
                                   vs {oppNames.join(' / ') || 'Tap to add opponent'}
                                 </div>
                               </button>
 
                               <div className="flex flex-col items-center gap-1 shrink-0">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 phone-landscape:gap-1">
                                   <input
                                     ref={(el) => {
                                       quickScoreRefs.current[ourInputIdx] = el;
@@ -933,7 +1130,7 @@ export function ExportTab({
                                       if (isViewOnlyMode) showToast('View-Only Mode is active');
                                     }}
                                     onChange={(e) => handleQuickScoreInput(c.id, 'our', e.target.value, ourInputIdx)}
-                                    className={`w-11 h-11 rounded-xl border text-center text-base font-black tabular-nums ${
+                                    className={`w-11 h-11 phone-landscape:w-9 phone-landscape:h-9 rounded-xl border text-center text-base phone-landscape:text-sm font-black tabular-nums ${
                                       weWon
                                         ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
                                         : inputSurface
@@ -955,7 +1152,7 @@ export function ExportTab({
                                       if (isViewOnlyMode) showToast('View-Only Mode is active');
                                     }}
                                     onChange={(e) => handleQuickScoreInput(c.id, 'opp', e.target.value, oppInputIdx)}
-                                    className={`w-11 h-11 rounded-xl border text-center text-base font-black tabular-nums ${inputSurface}`}
+                                    className={`w-11 h-11 phone-landscape:w-9 phone-landscape:h-9 rounded-xl border text-center text-base phone-landscape:text-sm font-black tabular-nums ${inputSurface}`}
                                   />
                                 </div>
                                 {hasTb && (
@@ -977,54 +1174,68 @@ export function ExportTab({
               </div>
 
               {subs.length > 0 && (
-                <div className={`px-3.5 py-3 border-t text-xs leading-relaxed ${borderLineClass} ${mutedSurface}`}>
-                  <span className="font-extrabold">Matchplay / Subs:</span> {subs.map((s) => s.name).join(', ')}
+                <div className={`mt-auto px-4 md:px-6 xl:px-8 py-3.5 border-t text-xs leading-relaxed ${borderLineClass} ${mutedSurface}`}>
+                  <span className="font-extrabold">Matchplay / Subs:</span> {subs.map((s) => s.name).join(' · ')}
                 </div>
               )}
-            </div>
 
-            <div className={`rounded-2xl border shadow-sm px-3.5 py-3 flex items-center justify-between gap-2.5 ${cardSurface}`}>
-              {isTeamLogged ? (
-                <>
-                  <div className="min-w-0 flex items-center gap-1.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                    <Check className="w-4 h-4 shrink-0" />
-                    <span className="truncate">Match logged to History</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setExportSubTab('history')}
-                    {...btnProps('secondary', 'sm', 'shrink-0')}
-                  >
-                    View History
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span className={`text-sm font-bold leading-snug ${subtleText}`}>
-                    Done scoring? Save to Season History
-                  </span>
-                  <button
-                    type="button"
-                    onClick={logActiveTeamFromScorecard}
-                    {...btnProps('primary', 'sm', 'shrink-0 whitespace-nowrap')}
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Log Match</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </section>
+              {/* Mobile & Tablet Portrait Bottom Log Action (< lg, hidden in phone-landscape since Scoreboard panel hosts it) */}
+              <div
+                className={`lg:hidden phone-landscape:hidden px-4 md:px-6 py-3 border-t flex items-center justify-between gap-2.5 ${borderLineClass} ${
+                  isDarkMode ? 'bg-[#132238]/60' : 'bg-[#F8FAFC]'
+                }`}
+              >
+                {isTeamLogged ? (
+                  <>
+                    <div className="min-w-0 flex items-center gap-1.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Match logged to History</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setExportSubTab('history')}
+                      {...btnProps('secondary', 'sm', 'shrink-0')}
+                    >
+                      View History
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className={`text-sm font-bold leading-snug ${subtleText}`}>
+                      Done scoring? Save to Season History
+                    </span>
+                    <button
+                      type="button"
+                      onClick={logActiveTeamFromScorecard}
+                      {...btnProps('primary', 'sm', 'shrink-0 whitespace-nowrap')}
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Log Match</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </section>
+          </div>
         )
       )}
 
       {/* SUB-TAB: HISTORY */}
       {exportSubTab === 'history' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-5 items-start">
-          <section className={`lg:col-span-7 min-w-0 rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className={`lg:flex-1 min-w-0 flex flex-col ${
+            isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+          }`}
+        >
+          <div
+            className={`lg:flex-1 grid grid-cols-1 phone-landscape:grid-cols-12 lg:grid-cols-12 gap-3.5 md:gap-4 phone-landscape:gap-3 lg:gap-0 lg:divide-x ${dividerClass}`}
+          >
+            <section
+              className={`phone-landscape:col-span-7 lg:col-span-7 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} lg:bg-transparent`}
+            >
+            <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div>
-                <h2 className="text-base font-extrabold">Match Log</h2>
+                <h2 className="text-base md:text-lg font-black tracking-tight">Match Log</h2>
                 <p className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
                   {activeTeam.history.length} match{activeTeam.history.length === 1 ? '' : 'es'} recorded
                   {activeTeam.history.length > 0 ? ' · Tap to edit · Swipe to delete' : ''}
@@ -1134,7 +1345,7 @@ export function ExportTab({
               </div>
             )}
 
-            <div className={`divide-y ${dividerClass}`}>
+            <div className={`flex-1 divide-y ${dividerClass}`}>
               {activeTeam.history.length === 0 ? (
                 <p className={`py-4 text-center text-sm ${subtleText}`}>No matches logged yet.</p>
               ) : (
@@ -1156,7 +1367,7 @@ export function ExportTab({
             </div>
 
             {deletedMatches.length > 0 && (
-              <div className={`pt-2 border-t ${borderLineClass} space-y-2`}>
+              <div className={`mt-auto pt-2 border-t ${borderLineClass} space-y-2 shrink-0`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -1278,92 +1489,493 @@ export function ExportTab({
             )}
           </section>
 
-          <section className={`lg:col-span-5 min-w-0 rounded-2xl border shadow-sm p-4 space-y-2.5 ${cardSurface}`}>
-            <h2 className="text-base font-extrabold">Season Roster Summary</h2>
-            <div className={`divide-y ${dividerClass}`}>
+          <section
+            className={`phone-landscape:col-span-5 lg:col-span-5 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3 phone-landscape:gap-2.5 ${cardSurface} ${
+              isDarkMode ? 'lg:bg-[#0F1B2E]/65' : 'lg:bg-[#F4F6FA]'
+            }`}
+          >
+            <div className="flex items-baseline justify-between gap-2 shrink-0">
+              <h2 className="text-base md:text-lg font-black tracking-tight">Season Roster Summary</h2>
+              <span className={`hidden md:inline text-[11px] font-bold ${subtleText}`}>
+                Dbl · Sgl · Out
+              </span>
+            </div>
+            <div className={`flex-1 divide-y ${dividerClass}`}>
               {activeTeam.players.map((p) => {
                 const st = playerStats[p.id] || { totalPlayed: 0, doubles: 0, singles: 0, timesOut: 0 };
+                const totalEvents = st.doubles + st.singles + st.timesOut;
                 return (
-                  <div key={p.id} className="py-2.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                    <span className="text-sm font-bold break-words">{p.name}</span>
-                    <span className={`text-xs font-semibold shrink-0 tabular-nums ${subtleText}`}>
-                      Played {st.totalPlayed} ({st.doubles}D / {st.singles}S) · Out {st.timesOut}
-                    </span>
+                  <div key={p.id} className="py-3 space-y-1.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                      <span className="text-sm font-extrabold break-words">{p.name}</span>
+                      <span className={`text-xs font-semibold shrink-0 tabular-nums ${subtleText}`}>
+                        Played {st.totalPlayed} ({st.doubles}D / {st.singles}S) · Out {st.timesOut}
+                      </span>
+                    </div>
+                    {totalEvents > 0 && (
+                      <div className="hidden md:flex h-1.5 rounded-full overflow-hidden bg-slate-500/15 gap-px">
+                        {st.doubles > 0 && (
+                          <div
+                            title={`${st.doubles} Doubles`}
+                            style={{
+                              width: `${(st.doubles / totalEvents) * 100}%`,
+                              backgroundColor: isDarkMode ? theme.accent400 : theme.dark900
+                            }}
+                          />
+                        )}
+                        {st.singles > 0 && (
+                          <div
+                            title={`${st.singles} Singles`}
+                            className="bg-sky-500"
+                            style={{ width: `${(st.singles / totalEvents) * 100}%` }}
+                          />
+                        )}
+                        {st.timesOut > 0 && (
+                          <div
+                            title={`${st.timesOut} Out`}
+                            className="bg-slate-400/50"
+                            style={{ width: `${(st.timesOut / totalEvents) * 100}%` }}
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           </section>
+          </div>
         </div>
       )}
 
       {/* SUB-TAB: MESSAGES */}
-      {exportSubTab === 'messages' && (
-        <section className={`max-w-2xl mx-auto w-full rounded-2xl border shadow-sm p-4 space-y-3 ${cardSurface}`}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2 className="text-base font-extrabold">Match Messages</h2>
-              <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-                {exportMessageMode === 'lineup'
-                  ? 'Formatted lineup & subs for parents and players'
-                  : 'Clean court matchups to text the opposing coach'}
-              </p>
-            </div>
-            {exportMessageMode === 'lineup' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSettingsTemplateTab('lineup');
-                  openSettingsModal('templates');
-                }}
-                {...btnProps('secondary', 'sm', 'shrink-0')}
+      {exportSubTab === 'messages' && (() => {
+        const playersWithPhones = activeTeam.players
+          .map((player) => ({ player, phones: getPlayerPhones(player) }))
+          .filter((item) => item.phones.length > 0);
+        const lineupUsesName = hasPlayerNameTag(lineupTemplate);
+        const markSent = (id: string) => {
+          setSentLineupIds((prev) => {
+            if (prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.add(id);
+            return next;
+          });
+        };
+        const lineupContactEntries = playersWithPhones.map(({ player, phones }) => ({
+          player,
+          phones,
+          message: lineupUsesName
+            ? buildPersonalizedCheckInMessage(lineupTemplate, activeTeam, player.name)
+            : lineupTextMessage,
+          wasSent: sentLineupIds.has(player.id)
+        }));
+
+        const opponentQuery = (m.opponent || '').trim().toLowerCase();
+        const isCoachMatchForOpponent = (c: CoachContact) => {
+          const teamStr = (c.team || '').trim().toLowerCase();
+          if (!opponentQuery || !teamStr) return false;
+          return teamStr.includes(opponentQuery) || opponentQuery.includes(teamStr);
+        };
+        const sortedCoachContacts = [...coachContacts].sort((a, b) => {
+          const aMatch = isCoachMatchForOpponent(a) ? 0 : 1;
+          const bMatch = isCoachMatchForOpponent(b) ? 0 : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+          return a.name.localeCompare(b.name);
+        });
+        const markCoachSent = (id: string) => {
+          setSentCoachIds((prev) => {
+            if (prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.add(id);
+            return next;
+          });
+        };
+        const openAddCoachForm = () => {
+          if (isViewOnlyMode) return showToast('View-Only Mode is active');
+          setEditingCoachId(null);
+          setCoachNameDraft('');
+          setCoachTeamDraft((m.opponent || '').trim());
+          setCoachPhoneDraft('');
+          setIsCoachFormOpen(true);
+        };
+        const openEditCoachForm = (c: CoachContact) => {
+          if (isViewOnlyMode) return showToast('View-Only Mode is active');
+          setEditingCoachId(c.id);
+          setCoachNameDraft(c.name);
+          setCoachTeamDraft(c.team || '');
+          setCoachPhoneDraft(c.phone);
+          setIsCoachFormOpen(true);
+        };
+        const closeCoachForm = () => {
+          setIsCoachFormOpen(false);
+          setEditingCoachId(null);
+          setCoachNameDraft('');
+          setCoachTeamDraft('');
+          setCoachPhoneDraft('');
+        };
+        const handleSaveCoachContact = () => {
+          const name = coachNameDraft.trim();
+          const phone = formatPhoneInput(coachPhoneDraft);
+          if (!name || !phone) {
+            showToast('Enter a coach name and phone number');
+            return;
+          }
+          const team = coachTeamDraft.trim();
+          if (editingCoachId) {
+            onUpdateCoachContact({
+              id: editingCoachId,
+              name,
+              ...(team ? { team } : {}),
+              phone
+            });
+          } else {
+            onAddCoachContact({
+              name,
+              ...(team ? { team } : {}),
+              phone
+            });
+          }
+          closeCoachForm();
+        };
+        const sentCoachClasses = isDarkMode
+          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400 shadow-sm'
+          : 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-sm';
+        const secondaryBtnClasses = btnProps('secondary', 'sm').className;
+
+        return (
+          <div
+            className={`lg:flex-1 min-w-0 grid grid-cols-1 phone-landscape:grid-cols-2 lg:grid-cols-12 gap-3.5 md:gap-4 phone-landscape:gap-3 lg:gap-0 lg:divide-x ${dividerClass} ${
+              isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+            }`}
+          >
+            <section
+              className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} lg:bg-transparent`}
+            >
+              <div className="flex items-start justify-between gap-2 shrink-0">
+                <div className="min-w-0">
+                  <h2 className="text-base md:text-lg font-black tracking-tight">Match Messages</h2>
+                  <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
+                    {exportMessageMode === 'lineup'
+                      ? 'Formatted lineup & subs for parents and players'
+                      : 'Clean court matchups to text the opposing coach'}
+                  </p>
+                </div>
+                {exportMessageMode === 'lineup' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsTemplateTab('lineup');
+                      openSettingsModal('templates');
+                    }}
+                    {...btnProps('secondary', 'sm', 'shrink-0')}
+                  >
+                    Edit Template
+                  </button>
+                )}
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Export message type"
+                className={`shrink-0 grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
               >
-                Edit Template
-              </button>
+                {messageModes.map(([id, lbl]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={exportMessageMode === id}
+                    onClick={() => setExportMessageMode(id)}
+                    {...segmentedTabProps(exportMessageMode === id, 'py-2 text-sm')}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+
+              {exportMessageMode === 'lineup' ? (
+                <HighlightedMessagePreview
+                  message={lineupTextMessage}
+                  isDarkMode={isDarkMode}
+                  theme={theme}
+                  mutedSurface={mutedSurface}
+                  className="flex-1"
+                />
+              ) : (
+                <pre className={`flex-1 p-4 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
+                  {coachTextMessage}
+                </pre>
+              )}
+
+              <div className={`mt-auto pt-3 border-t flex justify-end shrink-0 ${borderLineClass}`}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyPlainText(
+                      exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage,
+                      exportMessageMode === 'lineup' ? 'Lineup text' : 'Coach text'
+                    )
+                  }
+                  aria-label="Copy message"
+                  {...btnProps('primary', 'sm', 'shrink-0')}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Message</span>
+                </button>
+              </div>
+            </section>
+
+            {exportMessageMode === 'lineup' ? (
+              <section
+                className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} ${
+                  isDarkMode ? 'lg:bg-[#0F1B2E]/65' : 'lg:bg-[#F4F6FA]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 shrink-0">
+                  <div className="min-w-0">
+                    <h3 className="text-base md:text-lg font-black tracking-tight">Contacts</h3>
+                    <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
+                      {lineupUsesName
+                        ? 'Name fills automatically · Tap Text to message individually'
+                        : 'Tap Text to message each player individually'}
+                    </p>
+                  </div>
+                  {playersWithPhones.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openSettingsModal('roster')}
+                      {...btnProps('secondary', 'sm', 'shrink-0')}
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex-1">
+                  {playersWithPhones.length === 0 ? (
+                    <div className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
+                      <p className={`text-xs leading-snug ${subtleText}`}>
+                        Add contact numbers in Roster &amp; Contacts to text lineups directly from the app.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => openSettingsModal('roster')}
+                        {...btnProps('primary', 'sm', 'shrink-0')}
+                      >
+                        Add Phones
+                      </button>
+                    </div>
+                  ) : (
+                    <PlayerTextRows
+                      key={activeTeam.id}
+                      entries={lineupContactEntries}
+                      showPersonalizedCopy={lineupUsesName}
+                      onMarkSent={markSent}
+                      onCopyPersonalized={(player, msg) => copyPlainText(msg, `${player.name} lineup`)}
+                      tabletTwoCol={true}
+                      isDarkMode={isDarkMode}
+                      ui={ui}
+                    />
+                  )}
+                </div>
+              </section>
+            ) : (
+              <section
+                className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} ${
+                  isDarkMode ? 'lg:bg-[#0F1B2E]/65' : 'lg:bg-[#F4F6FA]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2 shrink-0">
+                  <div className="min-w-0">
+                    <h3 className="text-base md:text-lg font-black tracking-tight">Contacts</h3>
+                    <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
+                      Opposing coaches · Tap Text to send the coach lineup
+                    </p>
+                  </div>
+                  {!isCoachFormOpen && (
+                    <button
+                      type="button"
+                      onClick={openAddCoachForm}
+                      {...btnProps('secondary', 'sm', 'shrink-0')}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Coach</span>
+                    </button>
+                  )}
+                </div>
+
+                {isCoachFormOpen && (
+                  <div className={`rounded-xl border p-3.5 space-y-3 shrink-0 ${mutedSurface}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wide">
+                        {editingCoachId ? 'Edit Coach Contact' : 'New Coach Contact'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={closeCoachForm}
+                        aria-label="Close coach contact form"
+                        className={`p-1 rounded-lg transition ${subtleText} hover:opacity-80`}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block min-w-0">
+                        <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                          Coach Name
+                        </span>
+                        <input
+                          type="text"
+                          value={coachNameDraft}
+                          onChange={(e) => setCoachNameDraft(e.target.value)}
+                          placeholder="e.g. Coach Rivera"
+                          className={`mt-1 h-[38px] w-full rounded-xl border px-3 text-sm font-semibold ${inputSurface}`}
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                          Team / Club (Optional)
+                        </span>
+                        <input
+                          type="text"
+                          value={coachTeamDraft}
+                          onChange={(e) => setCoachTeamDraft(e.target.value)}
+                          placeholder="e.g. Westside Club"
+                          className={`mt-1 h-[38px] w-full rounded-xl border px-3 text-sm font-semibold ${inputSurface}`}
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block min-w-0">
+                      <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                        Phone Number
+                      </span>
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        value={coachPhoneDraft}
+                        onChange={(e) => setCoachPhoneDraft(e.target.value)}
+                        onBlur={() => {
+                          if (coachPhoneDraft.trim()) {
+                            setCoachPhoneDraft(formatPhoneInput(coachPhoneDraft));
+                          }
+                        }}
+                        placeholder="(555) 123-4567"
+                        className={`mt-1 h-[38px] w-full rounded-xl border px-3 text-sm font-semibold tabular-nums ${inputSurface}`}
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-end gap-2 pt-0.5">
+                      <button type="button" onClick={closeCoachForm} {...btnProps('secondary', 'sm')}>
+                        Cancel
+                      </button>
+                      <button type="button" onClick={handleSaveCoachContact} {...btnProps('primary', 'sm')}>
+                        {editingCoachId ? 'Save Changes' : 'Save Coach'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex-1">
+                  {sortedCoachContacts.length === 0 ? (
+                    !isCoachFormOpen && (
+                      <div className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
+                        <p className={`text-xs leading-snug ${subtleText}`}>
+                          Save opposing coaches&apos; phone numbers to text match lineups in one tap.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={openAddCoachForm}
+                          {...btnProps('primary', 'sm', 'shrink-0')}
+                        >
+                          Add Coach
+                        </button>
+                      </div>
+                    )
+                  ) : (
+                    <div className={`divide-y ${dividerClass}`}>
+                      {sortedCoachContacts.map((c) => {
+                        const wasSent = sentCoachIds.has(c.id);
+                        const isCurrentOpponent = isCoachMatchForOpponent(c);
+                        const smsHref = buildSmsHref([c.phone], coachTextMessage);
+                        return (
+                          <div key={c.id} className="py-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-extrabold truncate">{c.name}</div>
+                              <div className={`text-xs font-medium tabular-nums truncate ${subtleText}`}>
+                                <span>{c.phone}</span>
+                                {c.team && <span> · {c.team}</span>}
+                                {isCurrentOpponent && (
+                                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                                    {' '}· Current opponent
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditCoachForm(c)}
+                                aria-label={`Edit ${c.name}`}
+                                className={`min-h-[34px] px-2.5 rounded-full text-xs font-bold transition ${
+                                  isDarkMode
+                                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
+                                }`}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteCoachContact(c.id)}
+                                aria-label={`Remove ${c.name}`}
+                                title={`Remove ${c.name}`}
+                                className={`w-[34px] h-[34px] rounded-full inline-flex items-center justify-center transition ${
+                                  isDarkMode
+                                    ? 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/10'
+                                    : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50'
+                                }`}
+                              >
+                                <Trash className="w-3.5 h-3.5" />
+                              </button>
+                              <a
+                                href={smsHref}
+                                onClick={() => markCoachSent(c.id)}
+                                aria-label={`Text coach ${c.name}`}
+                                className={
+                                  wasSent
+                                    ? `min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full font-extrabold text-xs px-3 py-1.5 border shrink-0 transition ${sentCoachClasses}`
+                                    : `${secondaryBtnClasses} shrink-0`
+                                }
+                              >
+                                {wasSent ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Sent</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>Text</span>
+                                  </>
+                                )}
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </section>
             )}
           </div>
-
-          <div
-            role="tablist"
-            aria-label="Export message type"
-            className={`grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
-          >
-            {messageModes.map(([id, lbl]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={exportMessageMode === id}
-                onClick={() => setExportMessageMode(id)}
-                {...segmentedTabProps(exportMessageMode === id, 'py-2 text-sm')}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-
-          <pre className={`p-3.5 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
-            {exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage}
-          </pre>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() =>
-                copyPlainText(
-                  exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage,
-                  exportMessageMode === 'lineup' ? 'Lineup text' : 'Coach text'
-                )
-              }
-              aria-label="Copy message"
-              {...btnProps('secondary', 'sm', 'shrink-0')}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy Message</span>
-            </button>
-          </div>
-        </section>
-      )}
+        );
+      })()}
 
       {editingMatch && (
         <EditMatchModal

@@ -10,6 +10,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
+      injectRegister: null,
       manifest: {
         id: './',
         name: 'JTT Lineup Builder',
@@ -81,8 +82,51 @@ export default defineConfig({
         enabled: true,
         type: 'module'
       }
-    })
+    }),
+    {
+      name: 'strip-pwa-dev-hmr-script',
+      apply: 'serve',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html) {
+          return html.replace(
+            /<script id="vite-plugin-pwa:register-dev-sw"[^>]*>[\s\S]*?<\/script>/g,
+            ''
+          );
+        }
+      }
+    }
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 30
+            },
+            {
+              name: 'vendor-firebase-firestore',
+              test: /node_modules[\\/](firebase[\\/]firestore|@firebase[\\/]firestore)/,
+              priority: 25
+            },
+            {
+              name: 'vendor-firebase-auth',
+              test: /node_modules[\\/](firebase[\\/]auth|@firebase[\\/]auth)/,
+              priority: 20
+            },
+            {
+              name: 'vendor-firebase-core',
+              test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+              priority: 10
+            }
+          ]
+        }
+      }
+    }
+  },
   server: {
     port: 3000,
     host: '0.0.0.0',

@@ -8,46 +8,39 @@ import { Check, ChevronRight, Download, Share, X } from './Icons';
 interface PWAInstallButtonProps {
   theme: AppTheme;
   isDarkMode: boolean;
-  variant?: 'header' | 'settings-row';
   onInstalled?: () => void;
 }
 
 export function PWAInstallButton({
   theme,
   isDarkMode,
-  variant = 'header',
   onInstalled
 }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
   const [showGuide, setShowGuide] = useState(false);
 
-  // When already running as an installed standalone PWA:
-  // hide the header button, but show an "App Installed" status row in Settings.
   if (isInstalled) {
-    if (variant === 'settings-row') {
-      return (
-        <div className="w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left">
-          <Check className="w-5 h-5 shrink-0 text-emerald-500" />
-          <div className="flex-1 min-w-0">
-            <div className="text-[15px] font-semibold truncate">App Installed</div>
-            <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {isOnline
-                ? 'Installed on home screen · Offline ready'
-                : 'Installed · Offline until reconnected'}
-            </div>
+    return (
+      <div className="w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left">
+        <Check className="w-5 h-5 shrink-0 text-emerald-500" />
+        <div className="flex-1 min-w-0">
+          <div className="text-[15px] font-semibold truncate">App Installed</div>
+          <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            {isOnline
+              ? 'Installed on home screen · Offline ready'
+              : 'Installed · Offline until reconnected'}
           </div>
-          <span
-            className={`text-xs font-bold shrink-0 ${
-              isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
-            }`}
-          >
-            Active
-          </span>
         </div>
-      );
-    }
-    return null;
+        <span
+          className={`text-xs font-bold shrink-0 ${
+            isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+          }`}
+        >
+          Active
+        </span>
+      </div>
+    );
   }
 
   const handleActionClick = async () => {
@@ -63,52 +56,31 @@ export function PWAInstallButton({
 
   return (
     <>
-      {variant === 'settings-row' ? (
-        <button
-          type="button"
-          onClick={handleActionClick}
-          className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
-            isDarkMode
-              ? 'hover:bg-slate-800/60 active:bg-slate-800'
-              : 'hover:bg-slate-50 active:bg-slate-100/80'
-          }`}
-        >
-          <Download
-            className="w-5 h-5 shrink-0"
-            style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-          />
-          <div className="flex-1 min-w-0">
-            <div className="text-[15px] font-semibold truncate">
-              {isIOS ? 'Install on iPhone / iPad' : 'Install App'}
-            </div>
-            <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Add to home screen for offline courtside access
-            </div>
+      <button
+        type="button"
+        onClick={handleActionClick}
+        className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+          isDarkMode
+            ? 'hover:bg-slate-800/60 active:bg-slate-800'
+            : 'hover:bg-slate-50 active:bg-slate-100/80'
+        }`}
+      >
+        <Download
+          className="w-5 h-5 shrink-0"
+          style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+        />
+        <div className="flex-1 min-w-0">
+          <div className="text-[15px] font-semibold truncate">
+            {isIOS ? 'Install on iPhone / iPad' : 'Install App'}
           </div>
-          <ChevronRight
-            className={`w-4 h-4 shrink-0 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}
-          />
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={handleActionClick}
-          aria-label="Install JTT Lineup Builder app"
-          className="min-h-[36px] px-3 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-sm transition active:scale-95"
-          style={
-            isInstallable
-              ? { backgroundColor: theme.accent400, color: theme.accentText }
-              : {
-                  backgroundColor: 'rgba(255, 255, 255, 0.12)',
-                  color: theme.accent400,
-                  border: '1px solid rgba(255, 255, 255, 0.18)'
-                }
-          }
-        >
-          <Download className="w-3.5 h-3.5 shrink-0" />
-          <span>Install</span>
-        </button>
-      )}
+          <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            Add to home screen for offline courtside access
+          </div>
+        </div>
+        <ChevronRight
+          className={`w-4 h-4 shrink-0 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}
+        />
+      </button>
 
       {showGuide && (
         <InstallGuideModal
@@ -130,7 +102,7 @@ interface InstallGuideModalProps {
 }
 
 function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideModalProps) {
-  const dialogRef = useDialogFocus();
+  const dialogRef = useDialogFocus(onClose);
   const isAndroid =
     typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
   const isEmbedded =
@@ -144,7 +116,7 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4 phone-landscape:p-2"
       onClick={onClose}
     >
       <div
@@ -154,10 +126,7 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
         aria-labelledby="pwa-install-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose();
-        }}
-        className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl space-y-4 ${
+        className={`w-full max-w-sm phone-landscape:max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl border p-5 phone-landscape:p-4 shadow-2xl space-y-4 phone-landscape:space-y-3 outline-none ${
           isDarkMode
             ? 'bg-slate-900 border-slate-700 text-slate-100'
             : 'bg-white border-slate-200 text-slate-900'
@@ -176,8 +145,10 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
             type="button"
             onClick={onClose}
             aria-label="Close install instructions"
-            className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition ${
-              isDarkMode ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-slate-100 text-slate-500'
+            className={`w-9 h-9 rounded-full border shadow-sm inline-flex items-center justify-center shrink-0 transition active:scale-[0.98] ${
+              isDarkMode
+                ? 'bg-slate-800 hover:bg-slate-700/80 border-slate-700 text-slate-100'
+                : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-800'
             }`}
           >
             <X className="w-4 h-4" />
@@ -303,11 +274,12 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
         <button
           type="button"
           onClick={onClose}
-          className="w-full min-h-[44px] rounded-xl text-sm font-extrabold transition active:scale-[0.99]"
-          style={{
-            backgroundColor: isDarkMode ? theme.accent400 : theme.dark900,
-            color: isDarkMode ? theme.accentText : '#FFFFFF'
-          }}
+          className="w-full min-h-[42px] px-4 py-2 rounded-full border border-transparent shadow-sm text-sm font-extrabold transition hover:brightness-95 active:scale-[0.98]"
+          style={
+            isDarkMode
+              ? { backgroundColor: theme.accent400, color: theme.accentText }
+              : { backgroundColor: theme.dark900, color: theme.accent400 }
+          }
         >
           Got it
         </button>
@@ -318,9 +290,10 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
 
 interface OfflineIndicatorProps {
   isDarkMode: boolean;
+  edgeToEdgeDesktop?: boolean;
 }
 
-export function OfflineIndicator({ isDarkMode }: OfflineIndicatorProps) {
+export function OfflineIndicator({ isDarkMode, edgeToEdgeDesktop = false }: OfflineIndicatorProps) {
   const isOnline = useOnlineStatus();
 
   if (isOnline) return null;
@@ -330,6 +303,8 @@ export function OfflineIndicator({ isDarkMode }: OfflineIndicatorProps) {
       role="status"
       aria-live="polite"
       className={`mb-3 rounded-xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-bold shadow-xs ${
+        edgeToEdgeDesktop ? 'lg:mb-0 lg:rounded-none lg:border-x-0 lg:border-t-0 lg:px-6' : ''
+      } ${
         isDarkMode
           ? 'bg-amber-500/15 border-amber-400/40 text-amber-100'
           : 'bg-amber-50 border-amber-300 text-amber-950'

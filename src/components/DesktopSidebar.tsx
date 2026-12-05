@@ -1,0 +1,224 @@
+import type { AppTheme, StepId, Team } from '../types';
+import { getTeamCoverageMetrics } from '../utils/teamHelpers';
+import {
+  Bell,
+  LayoutGrid,
+  Lock,
+  Send,
+  Settings,
+  TennisBall,
+  Users
+} from './Icons';
+
+interface DesktopSidebarProps {
+  teams: Team[];
+  activeTeam: Team;
+  currentStep: StepId;
+  navigateStep: (step: StepId) => void;
+  selectTeam: (teamId: string) => void;
+  sessionLoggedTeamIds: Set<string>;
+  isViewOnlyMode: boolean;
+  hasUnreadNotificationDot: boolean;
+  notificationsCount: number;
+  openNotificationsModal: () => void;
+  openSettingsModal: (section: 'hub' | 'roster' | 'backup') => void;
+  isDarkMode: boolean;
+  theme: AppTheme;
+}
+
+export function DesktopSidebar({
+  teams,
+  activeTeam,
+  currentStep,
+  navigateStep,
+  selectTeam,
+  sessionLoggedTeamIds,
+  isViewOnlyMode,
+  hasUnreadNotificationDot,
+  notificationsCount,
+  openNotificationsModal,
+  openSettingsModal,
+  isDarkMode,
+  theme
+}: DesktopSidebarProps) {
+  const navItems: Array<{ id: StepId; label: string; Icon: typeof TennisBall }> = [
+    { id: 0, label: 'Home', Icon: TennisBall },
+    { id: 1, label: 'Check-In', Icon: Users },
+    { id: 2, label: 'Lineup', Icon: LayoutGrid },
+    { id: 3, label: 'Export', Icon: Send }
+  ];
+
+  const deskSurface = isDarkMode
+    ? 'bg-[#09111E] border-slate-800/90 text-slate-100'
+    : 'bg-[#F4F6FA] border-slate-200/90 text-slate-900';
+  const subtle = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+  const lineClass = isDarkMode ? 'border-slate-800/90' : 'border-slate-200/90';
+
+  return (
+    <aside
+      aria-label="Desktop navigation"
+      className={`hidden lg:flex lg:flex-col fixed inset-y-0 left-0 z-30 w-56 xl:w-64 border-r select-none ${deskSurface}`}
+    >
+      {/* Editorial Tournament Masthead */}
+      <div className={`px-5 pt-5 pb-4 border-b ${lineClass}`}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-base font-black tracking-tight">JTT Match Desk</span>
+          <span
+            aria-hidden="true"
+            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+            style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
+          >
+            <TennisBall className="w-3.5 h-3.5" />
+          </span>
+        </div>
+        <div className={`text-[11px] font-semibold mt-1 truncate ${subtle}`}>
+          {activeTeam.name} · {activeTeam.matchInfo.homeAway || 'Home'}
+        </div>
+      </div>
+
+      {/* Primary Workspace Navigation */}
+      <nav aria-label="Main navigation" className={`px-3 py-4 space-y-1 border-b ${lineClass}`}>
+        {navItems.map(({ id, label, Icon }) => {
+          const active = currentStep === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => navigateStep(id)}
+              aria-current={active ? 'page' : undefined}
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-lg flex items-center gap-3 text-sm transition ${
+                active
+                  ? isDarkMode
+                    ? 'bg-[#132238] text-white font-black ring-1 ring-slate-700/60'
+                    : 'bg-[#0B192C] text-white font-black shadow-2xs'
+                  : isDarkMode
+                    ? 'text-slate-400 hover:text-white hover:bg-[#132238]/55 font-semibold'
+                    : 'text-slate-600 hover:text-slate-950 hover:bg-slate-200/65 font-semibold'
+              }`}
+            >
+              <Icon
+                className="w-[17px] h-[17px] shrink-0"
+                style={active ? { color: theme.accent400 } : undefined}
+              />
+              <span className="truncate">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Squads Switcher Ledger */}
+      <div className="flex-1 min-h-0 flex flex-col px-3 py-4 overflow-y-auto">
+        <div className={`px-2.5 pb-2 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider ${subtle}`}>
+          <span>Squads</span>
+          <span className="tabular-nums">{teams.length}</span>
+        </div>
+        <div className="space-y-1">
+          {teams.map((t) => {
+            const isSelected = t.id === activeTeam.id;
+            const m = getTeamCoverageMetrics(t);
+            const isLogged = sessionLoggedTeamIds.has(t.id);
+            const statusLabel = isLogged
+              ? 'Logged'
+              : m.isShortPlayers
+                ? `Short ${Math.max(1, m.playableMinPlayers - m.inCount)}`
+                : m.pendingCount > 0
+                  ? `${m.pendingCount} ?`
+                  : m.isSplitHourPlayable
+                    ? 'Split Hr'
+                    : m.isPlayable && m.totalMatches > 0 && m.filledMatches === m.totalMatches
+                      ? 'Ready'
+                      : `${m.filledMatches}/${m.totalMatches}`;
+            const statusColor = isLogged
+              ? isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+              : m.isShortPlayers
+                ? isDarkMode ? 'text-rose-400' : 'text-rose-600'
+                : m.pendingCount > 0 || m.isSplitHourPlayable
+                  ? isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                  : m.isPlayable && m.totalMatches > 0 && m.filledMatches === m.totalMatches
+                    ? isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+                    : subtle;
+
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => selectTeam(t.id)}
+                aria-current={isSelected ? 'true' : undefined}
+                className={`w-full px-2.5 py-2.5 rounded-lg text-left transition flex items-center justify-between gap-2 ${
+                  isSelected
+                    ? isDarkMode
+                      ? 'bg-[#132238] text-white ring-1 ring-slate-700/70'
+                      : 'bg-white text-slate-950 shadow-2xs ring-1 ring-slate-200/90'
+                    : isDarkMode
+                      ? 'text-slate-300 hover:bg-[#132238]/45'
+                      : 'text-slate-700 hover:bg-white/75'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className={`text-xs truncate ${isSelected ? 'font-black' : 'font-bold'}`}>
+                    {t.name}
+                  </div>
+                  <div className={`text-[11px] truncate tabular-nums mt-0.5 ${subtle}`}>
+                    {t.matchInfo.date || 'Date TBD'} · {m.inCount} IN
+                  </div>
+                </div>
+                <span className={`text-[11px] font-extrabold tabular-nums shrink-0 ${statusColor}`}>
+                  {statusLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Bottom Utility Links */}
+      <div className={`mt-auto px-3 py-3 border-t space-y-1 ${lineClass}`}>
+        {isViewOnlyMode && (
+          <button
+            type="button"
+            onClick={() => openSettingsModal('hub')}
+            className="w-full min-h-[38px] px-3 py-1.5 mb-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-600 dark:text-amber-300 text-xs font-extrabold flex items-center gap-2 transition"
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">View-Only Mode</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={openNotificationsModal}
+          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-sm font-semibold transition ${
+            isDarkMode
+              ? 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-200/60'
+          }`}
+        >
+          <span className="flex items-center gap-3 min-w-0">
+            <Bell className="w-[17px] h-[17px] shrink-0" />
+            <span className="truncate">Notifications</span>
+          </span>
+          {notificationsCount > 0 && (
+            <span
+              className={`text-xs font-black tabular-nums ${
+                hasUnreadNotificationDot ? 'text-emerald-600 dark:text-lime-400' : subtle
+              }`}
+            >
+              {notificationsCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => openSettingsModal('hub')}
+          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-semibold transition ${
+            isDarkMode
+              ? 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-200/60'
+          }`}
+        >
+          <Settings className="w-[17px] h-[17px] shrink-0" />
+          <span className="truncate">Settings</span>
+        </button>
+      </div>
+    </aside>
+  );
+}

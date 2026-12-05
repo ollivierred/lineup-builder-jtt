@@ -1,20 +1,13 @@
-import { onAuthStateChanged } from 'firebase/auth';
 import type { User } from 'firebase/auth';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, MouseEvent as ReactMouseEvent, TouchEvent } from 'react';
 import { BottomDock } from './components/BottomDock';
-import { CheckInTab } from './components/CheckInTab';
-import { ExportTab } from './components/ExportTab';
+import { DesktopSidebar } from './components/DesktopSidebar';
 import { HomeTab } from './components/HomeTab';
-import { Bell, Lock, Settings } from './components/Icons';
-import { LineupTab } from './components/LineupTab';
-import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal, SquadSheetModal } from './components/Modals';
-import { NotificationsModal } from './components/NotificationsModal';
+import { Bell, ChevronDown, Lock, Settings, TennisBall } from './components/Icons';
+import { MobileLandscapeRail } from './components/MobileLandscapeRail';
 import type { AppNotification } from './components/NotificationsModal';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
-import { SettingsModal } from './components/SettingsModal';
-import { useAppUpdate } from './hooks/useAppUpdate';
-import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { OfflineIndicator } from './components/PWAControls';
 import {
   ACTIVE_WORKSPACE_KEY,
   DARK_MODE_KEY,
@@ -26,11 +19,13 @@ import {
   THEME,
   VIEW_ONLY_KEY
 } from './constants';
-import { auth, signInWithGoogle, signOutUser } from './firebase';
+import { useAppUpdate } from './hooks/useAppUpdate';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import type {
   AppState,
   CheckInSubTab,
   CheckInTextMode,
+  CoachContact,
   Court,
   CourtType,
   ExportMessageMode,
@@ -39,7 +34,6 @@ import type {
   MatchHistoryEntry,
   MatchInfo,
   PlayerStatus,
-  RosterFilter,
   SettingsTab,
   SlotRef,
   StepId,
@@ -47,6 +41,12 @@ import type {
   TemplateKey,
   TimeSlot
 } from './types';
+import type { CoachInviteRecord } from './utils/cloudSync';
+import {
+  applyPhonesToPlayer,
+  findMatchingContact,
+  parseRosterCsv
+} from './utils/phoneDirectory';
 import {
   applyCourtScoreDrafts,
   clearAllScoreDrafts,
@@ -61,31 +61,70 @@ import {
   writeStorage
 } from './utils/storage';
 import {
-  applyTemplateTags,
-  buildCoachTextMessage,
-  buildMatchHistoryEntry,
-  computePlayerStats,
-  formatPhoneInput,
-  computeScorecardTotals,
-  computeSeasonRecord,
-  getAvailabilityCounts,
-  getUnassignedAvailablePlayers
-} from './utils/teamHelpers';
-import {
-  bootstrapCloudWorkspace,
   computeStateSignature,
   computeTeamSignature,
   computeWorkspaceMetaSignature,
-  inviteCoCoach,
-  leaveSharedWorkspaceInvite,
-  normalizeEmail,
-  pushStateToCloud,
-  removeCoCoach,
-  subscribeToCloudWorkspace,
-  subscribeToCoachInvites
-} from './utils/cloudSync';
-import type { CoachInviteRecord } from './utils/cloudSync';
+  normalizeEmail
+} from './utils/syncSignatures';
+import {
+  applyTemplateTags,
+  buildAutoFilledCourts,
+  buildCoachTextMessage,
+  buildMatchHistoryEntry,
+  computePlayerStats,
+  computeScorecardTotals,
+  computeSeasonRecord,
+  formatPhoneInput,
+  getAvailabilityCounts,
+  getPlayerPhones,
+  getTeamCoverageMetrics,
+  getUnassignedAvailablePlayers
+} from './utils/teamHelpers';
 import { getUiStyles } from './utils/uiHelpers';
+
+const CheckInTab = lazy(() =>
+  import('./components/CheckInTab').then((m) => ({ default: m.CheckInTab }))
+);
+const LineupTab = lazy(() =>
+  import('./components/LineupTab').then((m) => ({ default: m.LineupTab }))
+);
+const ExportTab = lazy(() =>
+  import('./components/ExportTab').then((m) => ({ default: m.ExportTab }))
+);
+const NotificationsModal = lazy(() =>
+  import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const SquadSheetModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.SquadSheetModal }))
+);
+const ResetWeekModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ResetWeekModal }))
+);
+const SlotPickerModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.SlotPickerModal }))
+);
+const ScorecardCourtDrawer = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ScorecardCourtDrawer }))
+);
+
+let firebasePromise: Promise<typeof import('./firebase')> | null = null;
+const loadFirebase = () => {
+  if (!firebasePromise) {
+    firebasePromise = import('./firebase');
+  }
+  return firebasePromise;
+};
+
+let cloudSyncPromise: Promise<typeof import('./utils/cloudSync')> | null = null;
+const loadCloudSync = () => {
+  if (!cloudSyncPromise) {
+    cloudSyncPromise = import('./utils/cloudSync');
+  }
+  return cloudSyncPromise;
+};
 
 interface HeaderSwipeState {
   x: number;
@@ -105,7 +144,7 @@ interface ToastAction {
 
 export default function App() {
   const [appState, setAppState] = useState<AppState>(() => {
-    const base = applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)));
+    let base = applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)));
     const legacyLocked = readStorage<unknown>(DETAILS_LOCK_KEY, null, true);
     if (Array.isArray(legacyLocked) && legacyLocked.length > 0) {
       const legacySet = new Set(legacyLocked.filter((id): id is string => typeof id === 'string'));
@@ -115,7 +154,7 @@ export default function App() {
         // Ignore storage errors
       }
       if (legacySet.size > 0) {
-        return {
+        base = {
           ...base,
           teams: base.teams.map((t) =>
             legacySet.has(t.id) ? { ...t, matchInfo: { ...t.matchInfo, locked: true } } : t
@@ -131,7 +170,6 @@ export default function App() {
   const [exportSubTab, setExportSubTab] = useState<ExportSubTab>('messages');
   const [exportMessageMode, setExportMessageMode] = useState<ExportMessageMode>('lineup');
   const [checkInTextMode, setCheckInTextMode] = useState<CheckInTextMode>('initial');
-  const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => readStorage<string>(DARK_MODE_KEY, '0') === '1');
   const [isHomeCourtPeekOpen, setIsHomeCourtPeekOpen] = useState(false);
   const [openCourtMenuId, setOpenCourtMenuId] = useState<string | null>(null);
@@ -293,26 +331,24 @@ export default function App() {
   }, [updateAvailable, applyUpdate]);
 
   const teamNotificationStats = appState.teams.map((t) => {
-    const counts = getAvailabilityCounts(t);
-    const tTotalSlots = t.courts.reduce((sum, c) => sum + c.slots.length, 0);
-    const tFilledSlots = t.courts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
-    const tOpenSlots = Math.max(0, tTotalSlots - tFilledSlots);
+    const cov = getTeamCoverageMetrics(t);
     const tScoreTotals = computeScorecardTotals(t);
     const isAwayReady =
-      (t.matchInfo.homeAway || 'Home') === 'Away' && tTotalSlots > 0 && tFilledSlots === tTotalSlots;
+      (t.matchInfo.homeAway || 'Home') === 'Away' && cov.totalSlots > 0 && cov.filledSlots === cov.totalSlots;
     const isUnlogged = !sessionLoggedTeamIds.has(t.id) && (tScoreTotals.hasAnyScore || isAwayReady);
-    const isShortPlayers = tTotalSlots > 0 && counts.inCount + counts.pendingCount < tTotalSlots;
+    const isShortPlayers = cov.isRosterShortPotential;
     const missingPhoneCount = t.players.filter(
       (p) => p.status !== 'out' && !p.parentPhone?.trim()
     ).length;
 
     return {
       team: t,
-      inCount: counts.inCount,
-      pendingCount: counts.pendingCount,
-      totalSlots: tTotalSlots,
-      filledSlots: tFilledSlots,
-      openSlots: tOpenSlots,
+      inCount: cov.inCount,
+      pendingCount: cov.pendingCount,
+      totalSlots: cov.totalSlots,
+      playableMinPlayers: cov.playableMinPlayers,
+      filledSlots: cov.filledSlots,
+      openSlots: cov.openSlots,
       isUnlogged,
       isShortPlayers,
       missingPhoneCount
@@ -369,27 +405,15 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    if (!openCourtMenuId) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (isSquadSheetOpen) setIsSquadSheetOpen(false);
-      else if (activeSlotPicker) setActiveSlotPicker(null);
-      else if (activeScorecardCourtId) setActiveScorecardCourtId(null);
-      else if (isResetModalOpen) setIsResetModalOpen(false);
-      else if (isNotificationsOpen) setIsNotificationsOpen(false);
-      else if (isSettingsOpen) setIsSettingsOpen(false);
-      else if (openCourtMenuId) setOpenCourtMenuId(null);
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      setOpenCourtMenuId(null);
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [
-    isSquadSheetOpen,
-    activeSlotPicker,
-    activeScorecardCourtId,
-    isResetModalOpen,
-    isNotificationsOpen,
-    isSettingsOpen,
-    openCourtMenuId
-  ]);
+  }, [openCourtMenuId]);
 
   useEffect(() => {
     return () => {
@@ -434,11 +458,25 @@ export default function App() {
   }, [activeWorkspaceOwnerId]);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setCloudUser(user);
-      setIsAuthReady(true);
-    });
-    return () => unsub();
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
+
+    Promise.all([import('firebase/auth'), loadFirebase()])
+      .then(([{ onAuthStateChanged }, { auth }]) => {
+        if (cancelled) return;
+        unsub = onAuthStateChanged(auth, (user) => {
+          setCloudUser(user);
+          setIsAuthReady(true);
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setIsAuthReady(true);
+      });
+
+    return () => {
+      cancelled = true;
+      if (unsub) unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -453,41 +491,54 @@ export default function App() {
     const emailLower = normalizeEmail(cloudUser.email);
     if (!emailLower) return;
 
-    const unsubInvites = subscribeToCoachInvites(cloudUser.uid, emailLower, {
-      onOutgoing: (invites) => {
-        setOutgoingInvites(invites);
-      },
-      onIncoming: (invites) => {
-        setIncomingInvites(invites);
-        invitesLoadedRef.current = true;
+    let cancelled = false;
+    let unsubInvites: (() => void) | null = null;
 
-        if (
-          activeWorkspaceOwnerId &&
-          activeWorkspaceOwnerId !== cloudUser.uid &&
-          !invites.some((inv) => inv.workspaceOwnerId === activeWorkspaceOwnerId)
-        ) {
-          setActiveWorkspaceOwnerId(cloudUser.uid);
-          showToast('Shared access ended — switched to your teams');
-          return;
-        }
+    loadCloudSync()
+      .then(({ subscribeToCoachInvites }) => {
+        if (cancelled) return;
+        unsubInvites = subscribeToCoachInvites(cloudUser.uid, emailLower, {
+          onOutgoing: (invites) => {
+            setOutgoingInvites(invites);
+          },
+          onIncoming: (invites) => {
+            setIncomingInvites(invites);
+            invitesLoadedRef.current = true;
 
-        if (!autoSwitchedSharedRef.current && !activeWorkspaceOwnerId && invites.length > 0) {
-          const cur = appStateRef.current;
-          const isBlankLocal =
-            cur.teams.length <= 1 && cur.teams[0].players.length === 0 && cur.teams[0].history.length === 0;
-          if (isBlankLocal) {
-            autoSwitchedSharedRef.current = true;
-            setActiveWorkspaceOwnerId(invites[0].workspaceOwnerId);
-            showToast(`Opened shared teams from ${invites[0].ownerName}`);
+            if (
+              activeWorkspaceOwnerId &&
+              activeWorkspaceOwnerId !== cloudUser.uid &&
+              !invites.some((inv) => inv.workspaceOwnerId === activeWorkspaceOwnerId)
+            ) {
+              setActiveWorkspaceOwnerId(cloudUser.uid);
+              showToast('Shared access ended — switched to your teams');
+              return;
+            }
+
+            if (!autoSwitchedSharedRef.current && !activeWorkspaceOwnerId && invites.length > 0) {
+              const cur = appStateRef.current;
+              const isBlankLocal =
+                cur.teams.length <= 1 && cur.teams[0].players.length === 0 && cur.teams[0].history.length === 0;
+              if (isBlankLocal) {
+                autoSwitchedSharedRef.current = true;
+                setActiveWorkspaceOwnerId(invites[0].workspaceOwnerId);
+                showToast(`Opened shared teams from ${invites[0].ownerName}`);
+              }
+            }
+          },
+          onError: (err) => {
+            reportCloudError(err);
           }
-        }
-      },
-      onError: (err) => {
-        reportCloudError(err);
-      }
-    });
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) reportCloudError(err);
+      });
 
-    return () => unsubInvites();
+    return () => {
+      cancelled = true;
+      if (unsubInvites) unsubInvites();
+    };
   }, [isAuthReady, cloudUser?.uid, cloudUser?.email, cloudUser?.emailVerified, activeWorkspaceOwnerId]);
 
   useEffect(() => {
@@ -528,6 +579,8 @@ export default function App() {
 
     (async () => {
       try {
+        const { bootstrapCloudWorkspace, subscribeToCloudWorkspace } = await loadCloudSync();
+        if (cancelled) return;
         const result = await bootstrapCloudWorkspace(targetOwnerId, actorUid, actorEmailLower, appStateRef.current);
         if (cancelled) return;
 
@@ -664,6 +717,7 @@ export default function App() {
       }
       isPushingToCloudRef.current = true;
       try {
+        const { pushStateToCloud } = await loadCloudSync();
         do {
           pendingPushAfterFlightRef.current = false;
           const pushed = await pushStateToCloud(appStateRef.current, {
@@ -698,6 +752,7 @@ export default function App() {
     if (!isAuthReady || isCloudBusy) return;
     setIsCloudBusy(true);
     try {
+      const { signInWithGoogle } = await loadFirebase();
       await signInWithGoogle();
     } catch (err) {
       const code =
@@ -723,6 +778,7 @@ export default function App() {
     if (isCloudBusy) return;
     setIsCloudBusy(true);
     try {
+      const { signOutUser } = await loadFirebase();
       await signOutUser();
       setActiveWorkspaceOwnerId(null);
       showToast('Signed out — local copy kept on this device');
@@ -739,6 +795,7 @@ export default function App() {
     if (isCloudBusy) return;
     setIsCloudBusy(true);
     try {
+      const { pushStateToCloud } = await loadCloudSync();
       const pushed = await pushStateToCloud(appStateRef.current, {
         workspaceOwnerId: effectiveWorkspaceOwnerId,
         actorUid: cloudUser.uid,
@@ -781,6 +838,7 @@ export default function App() {
     const ownerEmailLower = normalizeEmail(cloudUser.email);
     setIsCloudBusy(true);
     try {
+      const { inviteCoCoach, pushStateToCloud } = await loadCloudSync();
       if (!workspaceExistsRef.current) {
         const pushed = await pushStateToCloud(appStateRef.current, {
           workspaceOwnerId: cloudUser.uid,
@@ -831,6 +889,7 @@ export default function App() {
     if (isCloudBusy) return;
     setIsCloudBusy(true);
     try {
+      const { removeCoCoach } = await loadCloudSync();
       const nextEditors = await removeCoCoach({
         ownerUid: cloudUser.uid,
         inviteId: invite.id,
@@ -850,6 +909,7 @@ export default function App() {
     if (!cloudUser || isCloudBusy) return;
     setIsCloudBusy(true);
     try {
+      const { leaveSharedWorkspaceInvite } = await loadCloudSync();
       await leaveSharedWorkspaceInvite(invite.id);
       if (effectiveWorkspaceOwnerId === invite.workspaceOwnerId) {
         setActiveWorkspaceOwnerId(cloudUser.uid);
@@ -1422,41 +1482,34 @@ export default function App() {
   const smartAutoFillLineup = () => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
-    const stats = computePlayerStats(activeTeam);
-    const inPlayers = activeTeam.players
-      .filter((p) => p.status === 'in')
-      .sort((a, b) => (stats[a.id]?.totalPlayed || 0) - (stats[b.id]?.totalPlayed || 0));
-
-    if (inPlayers.length === 0) {
+    const inCountNow = activeTeam.players.filter((p) => p.status === 'in').length;
+    if (inCountNow === 0) {
       showToast('Mark players IN on Check-In first');
       return;
     }
 
-    updateActiveTeam((t) => {
-      const nextCourts = t.courts.map((c) => ({ ...c, slots: [...c.slots] }));
-      (['1st Hr', '2nd Hr'] as const).forEach((wave, waveIdx) => {
-        const usedInWave = new Set<string>();
-        const orderedPool = waveIdx === 0 ? inPlayers : [...inPlayers].reverse();
-        nextCourts
-          .filter((c) => c.timeSlot === wave)
-          .forEach((court) => {
-            court.slots = court.slots.map((existing) => {
-              if (existing && t.players.some((p) => p.id === existing && p.status === 'in') && !usedInWave.has(existing)) {
-                usedInWave.add(existing);
-                return existing;
-              }
-              const pick = orderedPool.find((p) => !usedInWave.has(p.id));
-              if (pick) {
-                usedInWave.add(pick.id);
-                return pick.id;
-              }
-              return '';
-            });
-          });
-      });
-      return { ...t, courts: nextCourts };
-    });
-    showToast('Auto-filled available players');
+    const result = buildAutoFilledCourts(activeTeam);
+    updateActiveTeam((t) => ({
+      ...t,
+      courts: result.courts
+    }));
+
+    const subsLeft = Math.max(0, result.inCount - result.distinctPlayersScheduled);
+    if (result.autoSplitHours) {
+      showToast('Auto-split 1D + 1S per hour for 3 players — different Doubles & Singles each hour');
+    } else if (result.filledSlots < result.totalSlots && result.inCount === 3) {
+      showToast('All 3 IN players scheduled — move 1 Doubles to 2nd Hr for Split Hr');
+    } else if (subsLeft === 0) {
+      showToast(
+        `Scheduled all ${result.distinctPlayersScheduled} IN players — balanced by Singles & Doubles history`
+      );
+    } else {
+      showToast(
+        `Auto-filled ${result.distinctPlayersScheduled} players (${subsLeft} ${
+          subsLeft === 1 ? 'sub' : 'subs'
+        }) — balanced by play & format history`
+      );
+    }
   };
 
   const addCourt = (type: CourtType = 'Doubles') => {
@@ -1728,32 +1781,65 @@ export default function App() {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      const lines = String(reader.result || '')
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
-      const parsed: Team['players'] = [];
-      lines.forEach((line, idx) => {
-        const [rawName, rawGender, rawPhone] = line.split(',').map((s) => (s || '').trim());
-        if (!rawName) return;
-        if (idx === 0 && /^name$/i.test(rawName)) return;
-        const g = /^f/i.test(rawGender || '') ? 'F' : /^m/i.test(rawGender || '') ? 'M' : '';
-        const parentPhone = formatPhoneInput(rawPhone || '');
-        parsed.push({
-          id: uid('p'),
-          name: rawName,
-          gender: g,
-          ...(parentPhone ? { parentPhone } : {}),
-          status: 'pending',
-          available: false
-        });
-      });
-      if (parsed.length === 0) {
+      const entries = parseRosterCsv(String(reader.result || ''));
+      if (entries.length === 0) {
         showToast('No valid rows found in CSV');
         return;
       }
-      updateActiveTeam((t) => ({ ...t, players: [...t.players, ...parsed] }));
-      showToast(`Imported ${parsed.length} player${parsed.length > 1 ? 's' : ''}`);
+
+      let matchedCount = 0;
+      let addedPhonesCount = 0;
+      let addedPlayersCount = 0;
+
+      updateActiveTeam((t) => {
+        const matchedEntrySet = new Set<number>();
+        const updatedPlayers = t.players.map((pl) => {
+          const idx = entries.findIndex((entry) => Boolean(findMatchingContact(pl.name, [entry])));
+          if (idx < 0) return pl;
+          matchedEntrySet.add(idx);
+          const entry = entries[idx];
+          if (entry.phones.length === 0) return pl;
+
+          const existing = getPlayerPhones(pl);
+          const updated = applyPhonesToPlayer(pl, [...existing, ...entry.phones]);
+          const nextPhones = getPlayerPhones(updated);
+          const diff = Math.max(0, nextPhones.length - existing.length);
+          if (diff > 0) {
+            matchedCount++;
+            addedPhonesCount += diff;
+          }
+          return updated;
+        });
+
+        const newPlayers: Team['players'] = [];
+        entries.forEach((entry, idx) => {
+          if (matchedEntrySet.has(idx)) return;
+          const basePlayer: Team['players'][number] = {
+            id: uid('p'),
+            name: entry.name,
+            gender: entry.gender || '',
+            status: 'pending',
+            available: false
+          };
+          newPlayers.push(entry.phones.length > 0 ? applyPhonesToPlayer(basePlayer, entry.phones) : basePlayer);
+          addedPlayersCount++;
+          addedPhonesCount += entry.phones.length;
+        });
+
+        return { ...t, players: [...updatedPlayers, ...newPlayers] };
+      });
+
+      if (addedPlayersCount > 0 && matchedCount > 0) {
+        showToast(`Added ${addedPlayersCount} new · updated phones for ${matchedCount}`);
+      } else if (matchedCount > 0) {
+        showToast(
+          `Updated ${addedPhonesCount} phone${addedPhonesCount === 1 ? '' : 's'} across ${matchedCount} player${matchedCount === 1 ? '' : 's'}`
+        );
+      } else if (addedPlayersCount > 0) {
+        showToast(`Imported ${addedPlayersCount} player${addedPlayersCount === 1 ? '' : 's'}`);
+      } else {
+        showToast('All matching players already have these phone numbers');
+      }
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -1771,6 +1857,56 @@ export default function App() {
       templates: { ...prev.templates, [key]: defaults[key] || '' }
     }));
     showToast('Template reset to default');
+  };
+
+  const addCoachContact = (contact: Omit<CoachContact, 'id'>) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const name = contact.name.trim();
+    const team = (contact.team || '').trim();
+    const phone = formatPhoneInput(contact.phone);
+    if (!name || !phone) {
+      showToast('Enter a coach name and phone number');
+      return;
+    }
+    setAppState((prev) => {
+      const existing = prev.coachContacts || [];
+      if (existing.length >= 100) return prev;
+      const entry: CoachContact = {
+        id: uid('coach'),
+        name,
+        ...(team ? { team } : {}),
+        phone
+      };
+      return { ...prev, coachContacts: [...existing, entry] };
+    });
+    showToast('Coach contact added');
+  };
+
+  const updateCoachContact = (updated: CoachContact) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const name = updated.name.trim();
+    const team = (updated.team || '').trim();
+    const phone = formatPhoneInput(updated.phone);
+    if (!name || !phone) {
+      showToast('Enter a coach name and phone number');
+      return;
+    }
+    setAppState((prev) => ({
+      ...prev,
+      coachContacts: (prev.coachContacts || []).map((c) =>
+        c.id === updated.id ? { id: c.id, name, ...(team ? { team } : {}), phone } : c
+      )
+    }));
+    showToast('Coach contact updated');
+  };
+
+  const deleteCoachContact = (id: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    setAppState((prev) => ({
+      ...prev,
+      coachContacts: (prev.coachContacts || []).filter((c) => c.id !== id)
+    }));
+    showToast('Coach contact removed');
   };
 
   const downloadBackupJson = () => {
@@ -2015,8 +2151,8 @@ export default function App() {
           : `${shortfallTeamStats.length} Teams Short on Players`,
       message:
         shortfallTeamStats.length === 1
-          ? `${firstShort.team.name} has ${firstShort.inCount} IN (${firstShort.pendingCount} ?) for ${firstShort.totalSlots} lineup spots.`
-          : `${teamList} don't have enough available players to fill all lineup spots.`,
+          ? `${firstShort.team.name} has ${firstShort.inCount} IN (${firstShort.pendingCount} ?), below the ${firstShort.playableMinPlayers}-player minimum.`
+          : `${teamList} don't have enough available players to cover all matches.`,
       tone: 'amber',
       badge: 'Short',
       actionLabel: 'Open Check-In',
@@ -2081,9 +2217,9 @@ export default function App() {
       group: 'reminder',
       title:
         totalMissingPhones === 1
-          ? '1 Missing Parent Phone'
-          : `${totalMissingPhones} Missing Parent Phones`,
-      message: `Active players in ${teamList} don't have a parent phone saved for 1-on-1 SMS check-ins.`,
+          ? '1 Missing Contact Number'
+          : `${totalMissingPhones} Missing Contact Numbers`,
+      message: `Active players in ${teamList} don't have a phone number saved for SMS check-ins.`,
       tone: 'neutral',
       actionLabel: 'Add Phones',
       onAction: () => {
@@ -2151,17 +2287,40 @@ export default function App() {
       className="min-h-screen flex flex-col font-sans transition-colors"
       style={{ backgroundColor: isDarkMode ? '#070D17' : theme.bg, color: isDarkMode ? '#F1F5F9' : '#0F172A' }}
     >
-      {/* FIXED TOP HEADER */}
+      {/* DESKTOP LEFT SIDEBAR & MOBILE LANDSCAPE RAIL NAVIGATION */}
+      <DesktopSidebar
+        teams={appState.teams}
+        activeTeam={activeTeam}
+        currentStep={currentStep}
+        navigateStep={navigateStep}
+        selectTeam={selectTeam}
+        sessionLoggedTeamIds={sessionLoggedTeamIds}
+        isViewOnlyMode={isViewOnlyMode}
+        hasUnreadNotificationDot={hasUnreadNotificationDot}
+        notificationsCount={appNotifications.length}
+        openNotificationsModal={openNotificationsModal}
+        openSettingsModal={openSettingsModal}
+        isDarkMode={isDarkMode}
+        theme={theme}
+      />
+      <MobileLandscapeRail
+        currentStep={currentStep}
+        navigateStep={navigateStep}
+        isDarkMode={isDarkMode}
+        theme={theme}
+      />
+
+      {/* FIXED TOP HEADER (PORTRAIT MOBILE / TABLET) */}
       <header
         onTouchStart={handleHeaderTouchStart}
         onTouchMove={handleHeaderTouchMove}
         onTouchEnd={handleHeaderTouchEnd}
         onTouchCancel={handleHeaderTouchEnd}
         onClickCapture={handleHeaderClickCapture}
-        className="fixed top-0 inset-x-0 z-30 border-b border-white/10 shadow-sm touch-pan-y pt-[env(safe-area-inset-top)]"
+        className="lg:hidden phone-landscape:hidden fixed top-0 inset-x-0 z-30 border-b border-white/10 shadow-sm touch-pan-y pt-[env(safe-area-inset-top)]"
         style={{ backgroundColor: theme.dark900 }}
       >
-        <div className="max-w-lg lg:max-w-5xl mx-auto px-3.5 lg:px-6 h-14 flex items-center justify-between gap-2">
+        <div className="max-w-lg md:max-w-3xl lg:max-w-6xl mx-auto px-3.5 md:px-6 h-14 flex items-center justify-between gap-2">
           <h1 className="sr-only">JTT Lineup Builder</h1>
           <div className="flex-1 min-w-0 flex items-center gap-2">
             <span
@@ -2174,24 +2333,18 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isViewOnlyMode && (
               <button
                 type="button"
                 onClick={() => openSettingsModal('hub')}
                 aria-label="View-Only Mode is active. Open Settings to unlock."
-                className="min-h-[36px] px-2.5 py-1 rounded-full bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                className="min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
               >
                 <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>View-Only</span>
+                <span className="hidden sm:inline">View-Only</span>
               </button>
             )}
-            <PWAInstallButton
-              theme={theme}
-              isDarkMode={isDarkMode}
-              variant="header"
-              onInstalled={() => showToast('App installed!')}
-            />
             <button
               type="button"
               onClick={openNotificationsModal}
@@ -2228,151 +2381,281 @@ export default function App() {
       </header>
 
       {/* MAIN CONTENT VIEWPORT */}
-      <main
-        className={`flex-1 pt-[calc(68px+env(safe-area-inset-top))] ${
-          appState.teams.length > 1 && currentStep !== 0
-            ? 'pb-[calc(10.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
-            : 'pb-[calc(7.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
-        } px-3.5 lg:px-6 max-w-lg lg:max-w-5xl w-full mx-auto`}
-      >
-        <OfflineIndicator isDarkMode={isDarkMode} />
-        {currentStep === 0 && (
-          <HomeTab
-            teams={appState.teams}
-            activeTeam={activeTeam}
-            selectTeam={selectTeam}
-            seasonRecord={seasonRecord}
-            inCount={inCount}
-            pendingCount={pendingCount}
-            outCount={outCount}
-            totalSlots={totalSlots}
-            filledSlots={filledSlots}
-            isTeamLogged={isTeamLogged}
-            isDetailsLocked={isActiveDetailsLocked}
-            sessionLoggedTeamIds={sessionLoggedTeamIds}
-            doublesCourts={doublesCourts}
-            singlesCourts={singlesCourts}
-            subs={subs}
-            homeNudge={homeNudge}
-            isHomeCourtPeekOpen={isHomeCourtPeekOpen}
-            setIsHomeCourtPeekOpen={setIsHomeCourtPeekOpen}
-            openResetConfirmModal={openResetConfirmModal}
-            logActiveTeamFromScorecard={logActiveTeamFromScorecard}
-            navigateStep={navigateStep}
-            setCheckInSubTab={setCheckInSubTab}
-            setCheckInTextMode={setCheckInTextMode}
-            setExportSubTab={setExportSubTab}
-            setExportMessageMode={setExportMessageMode}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            ui={ui}
-          />
-        )}
+      <div className="flex-1 flex flex-col min-w-0 phone-landscape:pl-[calc(4rem+env(safe-area-inset-left))] lg:pl-56 xl:pl-64">
+        <main
+          className={`flex-1 flex flex-col w-full mx-auto pt-[calc(68px+env(safe-area-inset-top))] lg:pt-0 phone-landscape:pt-1.5 ${
+            appState.teams.length > 1 && currentStep !== 0
+              ? 'pb-[calc(10.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
+              : 'pb-[calc(7.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
+          } lg:pb-0 phone-landscape:pb-3 px-3.5 md:px-6 lg:px-0 phone-landscape:pl-3 phone-landscape:pr-[max(0.75rem,env(safe-area-inset-right))] max-w-lg md:max-w-3xl lg:max-w-none phone-landscape:max-w-none`}
+        >
+          {/* SLIM IN-FLOW TOP CONTEXT BAR FOR MOBILE LANDSCAPE (scrolls naturally, full-size controls) */}
+          <div className="hidden phone-landscape:flex items-center justify-between gap-2 mb-2 min-h-[34px] shrink-0">
+            <div className="min-w-0 flex items-center gap-2">
+              {currentStep === 0 ? (
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
+                  >
+                    <TennisBall className="w-3.5 h-3.5" />
+                  </span>
+                  <span
+                    className={`text-xs font-extrabold tracking-tight truncate ${
+                      isDarkMode ? 'text-slate-200' : 'text-slate-700'
+                    }`}
+                  >
+                    JTT Match Desk
+                  </span>
+                </div>
+              ) : appState.teams.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => setIsSquadSheetOpen(true)}
+                  aria-haspopup="dialog"
+                  aria-label={`Switch squad, current: ${activeTeam.name}`}
+                  className={`h-8 px-2.5 rounded-full border inline-flex items-center gap-1.5 text-xs font-extrabold tracking-tight max-w-[260px] transition active:scale-[0.98] ${
+                    isDarkMode
+                      ? 'bg-[#0F1B2E] border-slate-800 text-white hover:bg-[#132238]'
+                      : 'bg-white border-slate-200/90 text-slate-900 shadow-2xs hover:bg-slate-50'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: theme.accent400 }}
+                  />
+                  <span className="truncate">{activeTeam.name}</span>
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: theme.accent400 }}
+                  />
+                  <span
+                    className={`text-xs font-extrabold tracking-tight truncate ${
+                      isDarkMode ? 'text-slate-100' : 'text-slate-900'
+                    }`}
+                  >
+                    {activeTeam.name}
+                  </span>
+                </div>
+              )}
+            </div>
 
-        {currentStep === 1 && (
-          <CheckInTab
-            activeTeam={activeTeam}
-            teamCount={appState.teams.length}
-            checkInSubTab={checkInSubTab}
-            setCheckInSubTab={setCheckInSubTab}
-            checkInTextMode={checkInTextMode}
-            setCheckInTextMode={setCheckInTextMode}
-            rosterFilter={rosterFilter}
-            setRosterFilter={setRosterFilter}
-            inCount={inCount}
-            pendingCount={pendingCount}
-            outCount={outCount}
-            activeCheckInMessage={activeCheckInMessage}
-            activeCheckInTemplate={activeCheckInTemplate}
-            updateMatchInfo={updateMatchInfo}
-            updateMatchDate={updateMatchDate}
-            isDetailsLocked={isActiveDetailsLocked}
-            onToggleDetailsLock={toggleDetailsLock}
-            setPlayerStatus={setPlayerStatus}
-            markAllStatus={markAllStatus}
-            copyPlainText={copyPlainText}
-            setSettingsTemplateTab={setSettingsTemplateTab}
-            openSettingsModal={openSettingsModal}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            ui={ui}
-          />
-        )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isViewOnlyMode && (
+                <button
+                  type="button"
+                  onClick={() => openSettingsModal('hub')}
+                  aria-label="View-Only Mode is active. Open Settings to unlock."
+                  className="h-8 px-2.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
+                >
+                  <Lock className="w-3 h-3 shrink-0" />
+                  <span>View-Only</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNotificationsModal}
+                aria-label={
+                  hasUnreadNotificationDot
+                    ? `Notifications (${appNotifications.length} active)`
+                    : 'Notifications'
+                }
+                className={`relative w-8 h-8 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                  isDarkMode
+                    ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
+                    : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+                {hasUnreadNotificationDot && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
+                    style={{
+                      backgroundColor: isDarkMode ? theme.accent400 : '#059669'
+                    }}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => openSettingsModal('hub')}
+                aria-label="Settings"
+                className={`w-8 h-8 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                  isDarkMode
+                    ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
+                    : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
 
-        {currentStep === 2 && (
-          <LineupTab
-            activeTeam={activeTeam}
-            playerStats={playerStats}
-            subs={subs}
-            swapSource={swapSource}
-            setSwapSource={setSwapSource}
-            openCourtMenuId={openCourtMenuId}
-            setOpenCourtMenuId={setOpenCourtMenuId}
-            isViewOnlyMode={isViewOnlyMode}
-            isLineupLocked={isActiveLineupLocked}
-            onToggleLineupLock={toggleLineupLock}
-            showToast={showToast}
-            setActiveSlotPicker={setActiveSlotPicker}
-            smartAutoFillLineup={smartAutoFillLineup}
-            addCourt={addCourt}
-            moveCourtTimeSlot={moveCourtTimeSlot}
-            removeCourt={removeCourt}
-            handleSwapTap={handleSwapTap}
-            onLineupDrop={handleLineupDrop}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            ui={ui}
-          />
-        )}
+          <OfflineIndicator isDarkMode={isDarkMode} edgeToEdgeDesktop />
 
-        {currentStep === 3 && (
-          <ExportTab
-            activeTeam={activeTeam}
-            teams={appState.teams}
-            doublesCourts={doublesCourts}
-            singlesCourts={singlesCourts}
-            subs={subs}
-            playerStats={playerStats}
-            ourGames={ourGames}
-            oppGames={oppGames}
-            exportSubTab={exportSubTab}
-            setExportSubTab={setExportSubTab}
-            exportMessageMode={exportMessageMode}
-            setExportMessageMode={setExportMessageMode}
-            quickScoreRefs={quickScoreRefs}
-            handleQuickScoreInput={handleQuickScoreInput}
-            setActiveScorecardCourtId={setActiveScorecardCourtId}
-            isLogTeamPickerOpen={isLogTeamPickerOpen}
-            setIsLogTeamPickerOpen={setIsLogTeamPickerOpen}
-            selectedLogTeamIds={selectedLogTeamIds}
-            setSelectedLogTeamIds={setSelectedLogTeamIds}
-            confirmLogSelectedTeams={confirmLogSelectedTeams}
-            deleteLoggedMatch={deleteLoggedMatch}
-            restoreDeletedMatch={restoreDeletedMatch}
-            permanentlyDeleteMatch={permanentlyDeleteMatch}
-            emptyDeletedMatches={emptyDeletedMatches}
-            lastDeletedMatch={lastDeletedMatch}
-            onUndoDeleteMatch={() => {
-              if (lastDeletedMatch) restoreLoggedMatchSnapshot(lastDeletedMatch);
-            }}
-            onDismissDeletedMatch={() => setLastDeletedMatch(null)}
-            updateLoggedMatch={updateLoggedMatch}
-            addPastMatch={addPastMatch}
-            lineupTextMessage={lineupTextMessage}
-            coachTextMessage={coachTextMessage}
-            copyPlainText={copyPlainText}
-            setSettingsTemplateTab={setSettingsTemplateTab}
-            openSettingsModal={openSettingsModal}
-            isTeamLogged={isTeamLogged}
-            logActiveTeamFromScorecard={logActiveTeamFromScorecard}
-            isViewOnlyMode={isViewOnlyMode}
-            showToast={showToast}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            ui={ui}
-          />
-        )}
-      </main>
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center py-16">
+              <div
+                className={`text-xs font-bold tracking-wide uppercase animate-pulse ${
+                  isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                Loading view...
+              </div>
+            </div>
+          }
+        >
+            {currentStep === 0 && (
+              <HomeTab
+                teams={appState.teams}
+                activeTeam={activeTeam}
+                selectTeam={selectTeam}
+                seasonRecord={seasonRecord}
+                inCount={inCount}
+                pendingCount={pendingCount}
+                outCount={outCount}
+                totalSlots={totalSlots}
+                filledSlots={filledSlots}
+                isTeamLogged={isTeamLogged}
+                isDetailsLocked={isActiveDetailsLocked}
+                sessionLoggedTeamIds={sessionLoggedTeamIds}
+                doublesCourts={doublesCourts}
+                singlesCourts={singlesCourts}
+                subs={subs}
+                homeNudge={homeNudge}
+                isHomeCourtPeekOpen={isHomeCourtPeekOpen}
+                setIsHomeCourtPeekOpen={setIsHomeCourtPeekOpen}
+                openResetConfirmModal={openResetConfirmModal}
+                logActiveTeamFromScorecard={logActiveTeamFromScorecard}
+                navigateStep={navigateStep}
+                setCheckInSubTab={setCheckInSubTab}
+                setCheckInTextMode={setCheckInTextMode}
+                setExportSubTab={setExportSubTab}
+                setExportMessageMode={setExportMessageMode}
+                isDarkMode={isDarkMode}
+                theme={theme}
+                ui={ui}
+              />
+            )}
+
+            {currentStep === 1 && (
+              <CheckInTab
+                activeTeam={activeTeam}
+                teamCount={appState.teams.length}
+                checkInSubTab={checkInSubTab}
+                setCheckInSubTab={setCheckInSubTab}
+                checkInTextMode={checkInTextMode}
+                setCheckInTextMode={setCheckInTextMode}
+                inCount={inCount}
+                pendingCount={pendingCount}
+                outCount={outCount}
+                activeCheckInMessage={activeCheckInMessage}
+                activeCheckInTemplate={activeCheckInTemplate}
+                updateMatchInfo={updateMatchInfo}
+                updateMatchDate={updateMatchDate}
+                isDetailsLocked={isActiveDetailsLocked}
+                onToggleDetailsLock={toggleDetailsLock}
+                setPlayerStatus={setPlayerStatus}
+                markAllStatus={markAllStatus}
+                copyPlainText={copyPlainText}
+                setSettingsTemplateTab={setSettingsTemplateTab}
+                openSettingsModal={openSettingsModal}
+                isDarkMode={isDarkMode}
+                theme={theme}
+                ui={ui}
+              />
+            )}
+
+            {currentStep === 2 && (
+              <LineupTab
+                activeTeam={activeTeam}
+                playerStats={playerStats}
+                subs={subs}
+                swapSource={swapSource}
+                setSwapSource={setSwapSource}
+                openCourtMenuId={openCourtMenuId}
+                setOpenCourtMenuId={setOpenCourtMenuId}
+                isViewOnlyMode={isViewOnlyMode}
+                isLineupLocked={isActiveLineupLocked}
+                onToggleLineupLock={toggleLineupLock}
+                showToast={showToast}
+                setActiveSlotPicker={setActiveSlotPicker}
+                smartAutoFillLineup={smartAutoFillLineup}
+                addCourt={addCourt}
+                moveCourtTimeSlot={moveCourtTimeSlot}
+                removeCourt={removeCourt}
+                handleSwapTap={handleSwapTap}
+                onLineupDrop={handleLineupDrop}
+                isDarkMode={isDarkMode}
+                theme={theme}
+                ui={ui}
+              />
+            )}
+
+            {currentStep === 3 && (
+              <ExportTab
+                activeTeam={activeTeam}
+                teams={appState.teams}
+                doublesCourts={doublesCourts}
+                singlesCourts={singlesCourts}
+                subs={subs}
+                playerStats={playerStats}
+                ourGames={ourGames}
+                oppGames={oppGames}
+                exportSubTab={exportSubTab}
+                setExportSubTab={setExportSubTab}
+                exportMessageMode={exportMessageMode}
+                setExportMessageMode={setExportMessageMode}
+                quickScoreRefs={quickScoreRefs}
+                handleQuickScoreInput={handleQuickScoreInput}
+                setActiveScorecardCourtId={setActiveScorecardCourtId}
+                isLogTeamPickerOpen={isLogTeamPickerOpen}
+                setIsLogTeamPickerOpen={setIsLogTeamPickerOpen}
+                selectedLogTeamIds={selectedLogTeamIds}
+                setSelectedLogTeamIds={setSelectedLogTeamIds}
+                confirmLogSelectedTeams={confirmLogSelectedTeams}
+                deleteLoggedMatch={deleteLoggedMatch}
+                restoreDeletedMatch={restoreDeletedMatch}
+                permanentlyDeleteMatch={permanentlyDeleteMatch}
+                emptyDeletedMatches={emptyDeletedMatches}
+                lastDeletedMatch={lastDeletedMatch}
+                onUndoDeleteMatch={() => {
+                  if (lastDeletedMatch) restoreLoggedMatchSnapshot(lastDeletedMatch);
+                }}
+                onDismissDeletedMatch={() => setLastDeletedMatch(null)}
+                updateLoggedMatch={updateLoggedMatch}
+                addPastMatch={addPastMatch}
+                lineupTextMessage={lineupTextMessage}
+                lineupTemplate={appState.templates.lineup}
+                coachTextMessage={coachTextMessage}
+                coachContacts={appState.coachContacts || []}
+                onAddCoachContact={addCoachContact}
+                onUpdateCoachContact={updateCoachContact}
+                onDeleteCoachContact={deleteCoachContact}
+                copyPlainText={copyPlainText}
+                setSettingsTemplateTab={setSettingsTemplateTab}
+                openSettingsModal={openSettingsModal}
+                isTeamLogged={isTeamLogged}
+                logActiveTeamFromScorecard={logActiveTeamFromScorecard}
+                isViewOnlyMode={isViewOnlyMode}
+                showToast={showToast}
+                isDarkMode={isDarkMode}
+                theme={theme}
+                ui={ui}
+              />
+            )}
+        </Suspense>
+        </main>
+      </div>
 
       {/* FIXED BOTTOM NAVIGATION DOCK (+ THUMB-ZONE SQUAD SWITCHER) */}
       <BottomDock
@@ -2402,134 +2685,146 @@ export default function App() {
 
       {/* MODALS & DRAWERS */}
       {isSquadSheetOpen && (
-        <SquadSheetModal
-          teams={appState.teams}
-          activeTeam={activeTeam}
-          selectTeam={selectTeam}
-          onClose={() => setIsSquadSheetOpen(false)}
-          openSettingsModal={openSettingsModal}
-          isDarkMode={isDarkMode}
-          theme={theme}
-          ui={ui}
-        />
+        <Suspense fallback={null}>
+          <SquadSheetModal
+            teams={appState.teams}
+            activeTeam={activeTeam}
+            selectTeam={selectTeam}
+            onClose={() => setIsSquadSheetOpen(false)}
+            openSettingsModal={openSettingsModal}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        </Suspense>
       )}
 
       {isResetModalOpen && (
-        <ResetWeekModal
-          teams={appState.teams}
-          selectedResetTeamIds={selectedResetTeamIds}
-          setSelectedResetTeamIds={setSelectedResetTeamIds}
-          toggleResetTeamSelection={toggleResetTeamSelection}
-          confirmFullReset={confirmFullReset}
-          onClose={() => setIsResetModalOpen(false)}
-          ui={ui}
-        />
+        <Suspense fallback={null}>
+          <ResetWeekModal
+            teams={appState.teams}
+            selectedResetTeamIds={selectedResetTeamIds}
+            setSelectedResetTeamIds={setSelectedResetTeamIds}
+            toggleResetTeamSelection={toggleResetTeamSelection}
+            confirmFullReset={confirmFullReset}
+            onClose={() => setIsResetModalOpen(false)}
+            ui={ui}
+          />
+        </Suspense>
       )}
 
       {activeSlotPicker && activeSlotCourt && (
-        <SlotPickerModal
-          activeTeam={activeTeam}
-          activeSlotPicker={activeSlotPicker}
-          activeSlotCourt={activeSlotCourt}
-          playerStats={playerStats}
-          assignPlayerToSlot={assignPlayerToSlot}
-          onClose={() => setActiveSlotPicker(null)}
-          theme={theme}
-          ui={ui}
-        />
+        <Suspense fallback={null}>
+          <SlotPickerModal
+            activeTeam={activeTeam}
+            activeSlotPicker={activeSlotPicker}
+            activeSlotCourt={activeSlotCourt}
+            playerStats={playerStats}
+            assignPlayerToSlot={assignPlayerToSlot}
+            onClose={() => setActiveSlotPicker(null)}
+            theme={theme}
+            ui={ui}
+          />
+        </Suspense>
       )}
 
       {activeCourtDrawer && (
-        <ScorecardCourtDrawer
-          activeTeam={activeTeam}
-          activeCourtDrawer={activeCourtDrawer}
-          updateCourtById={updateCourtById}
-          onClose={() => setActiveScorecardCourtId(null)}
-          ui={ui}
-        />
+        <Suspense fallback={null}>
+          <ScorecardCourtDrawer
+            activeTeam={activeTeam}
+            activeCourtDrawer={activeCourtDrawer}
+            updateCourtById={updateCourtById}
+            onClose={() => setActiveScorecardCourtId(null)}
+            ui={ui}
+          />
+        </Suspense>
       )}
 
       {isNotificationsOpen && (
-        <NotificationsModal
-          notifications={appNotifications}
-          updateAvailable={updateAvailable}
-          isCheckingUpdate={isCheckingUpdate}
-          lastUpdateCheckAt={lastUpdateCheckAt}
-          onCheckForUpdates={() => {
-            void handleCheckForUpdates();
-          }}
-          onClose={() => setIsNotificationsOpen(false)}
-          isDarkMode={isDarkMode}
-          theme={theme}
-          ui={ui}
-        />
+        <Suspense fallback={null}>
+          <NotificationsModal
+            notifications={appNotifications}
+            updateAvailable={updateAvailable}
+            isCheckingUpdate={isCheckingUpdate}
+            lastUpdateCheckAt={lastUpdateCheckAt}
+            onCheckForUpdates={() => {
+              void handleCheckForUpdates();
+            }}
+            onClose={() => setIsNotificationsOpen(false)}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        </Suspense>
       )}
 
       {isSettingsOpen && (
-        <SettingsModal
-          appState={appState}
-          setAppState={setAppState}
-          activeTeam={activeTeam}
-          updateActiveTeam={updateActiveTeam}
-          selectTeam={selectTeam}
-          deleteTeam={deleteTeam}
-          settingsTab={settingsTab}
-          setSettingsTab={setSettingsTab}
-          settingsTemplateTab={settingsTemplateTab}
-          setSettingsTemplateTab={setSettingsTemplateTab}
-          newPlayerName={newPlayerName}
-          setNewPlayerName={setNewPlayerName}
-          newPlayerGender={newPlayerGender}
-          setNewPlayerGender={setNewPlayerGender}
-          newTeamName={newTeamName}
-          setNewTeamName={setNewTeamName}
-          cloudUser={cloudUser}
-          isAuthReady={isAuthReady}
-          isCloudBusy={isCloudBusy}
-          isWorkspaceOwner={isWorkspaceOwner}
-          effectiveWorkspaceOwnerId={effectiveWorkspaceOwnerId}
-          activeSharedOwnerName={activeSharedInvite?.ownerName || ''}
-          outgoingInvites={outgoingInvites}
-          incomingInvites={incomingInvites}
-          newCoachEmail={newCoachEmail}
-          setNewCoachEmail={setNewCoachEmail}
-          onCloudSignIn={handleCloudSignIn}
-          onCloudSignOut={handleCloudSignOut}
-          onPushLocalToCloud={handlePushLocalToCloud}
-          onSwitchWorkspace={handleSwitchWorkspace}
-          onInviteCoCoach={handleInviteCoCoach}
-          onRemoveCoCoach={handleRemoveCoCoach}
-          onLeaveSharedWorkspace={handleLeaveSharedWorkspace}
-          pendingDeletePlayerId={pendingDeletePlayerId}
-          setPendingDeletePlayerId={setPendingDeletePlayerId}
-          pendingDeleteTeamId={pendingDeleteTeamId}
-          setPendingDeleteTeamId={setPendingDeleteTeamId}
-          settingsFileError={settingsFileError}
-          setSettingsFileError={setSettingsFileError}
-          isViewOnlyMode={isViewOnlyMode}
-          setIsViewOnlyMode={setIsViewOnlyMode}
-          handleCsvRosterUpload={handleCsvRosterUpload}
-          resetTemplateToDefault={resetTemplateToDefault}
-          downloadBackupJson={downloadBackupJson}
-          handleJsonBackupUpload={handleJsonBackupUpload}
-          openResetConfirmModal={openResetConfirmModal}
-          updateAvailable={updateAvailable}
-          isCheckingUpdate={isCheckingUpdate}
-          isUpdatingApp={isUpdatingApp}
-          lastUpdateCheckAt={lastUpdateCheckAt}
-          onCheckForUpdates={() => {
-            void handleCheckForUpdates();
-          }}
-          onApplyUpdate={() => {
-            void applyUpdate();
-          }}
-          showToast={showToast}
-          onClose={() => setIsSettingsOpen(false)}
-          isDarkMode={isDarkMode}
-          setIsDarkMode={setIsDarkMode}
-          theme={theme}
-          ui={ui}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            appState={appState}
+            setAppState={setAppState}
+            activeTeam={activeTeam}
+            updateActiveTeam={updateActiveTeam}
+            selectTeam={selectTeam}
+            deleteTeam={deleteTeam}
+            settingsTab={settingsTab}
+            setSettingsTab={setSettingsTab}
+            settingsTemplateTab={settingsTemplateTab}
+            setSettingsTemplateTab={setSettingsTemplateTab}
+            newPlayerName={newPlayerName}
+            setNewPlayerName={setNewPlayerName}
+            newPlayerGender={newPlayerGender}
+            setNewPlayerGender={setNewPlayerGender}
+            newTeamName={newTeamName}
+            setNewTeamName={setNewTeamName}
+            cloudUser={cloudUser}
+            isAuthReady={isAuthReady}
+            isCloudBusy={isCloudBusy}
+            isWorkspaceOwner={isWorkspaceOwner}
+            effectiveWorkspaceOwnerId={effectiveWorkspaceOwnerId}
+            activeSharedOwnerName={activeSharedInvite?.ownerName || ''}
+            outgoingInvites={outgoingInvites}
+            incomingInvites={incomingInvites}
+            newCoachEmail={newCoachEmail}
+            setNewCoachEmail={setNewCoachEmail}
+            onCloudSignIn={handleCloudSignIn}
+            onCloudSignOut={handleCloudSignOut}
+            onPushLocalToCloud={handlePushLocalToCloud}
+            onSwitchWorkspace={handleSwitchWorkspace}
+            onInviteCoCoach={handleInviteCoCoach}
+            onRemoveCoCoach={handleRemoveCoCoach}
+            onLeaveSharedWorkspace={handleLeaveSharedWorkspace}
+            pendingDeletePlayerId={pendingDeletePlayerId}
+            setPendingDeletePlayerId={setPendingDeletePlayerId}
+            pendingDeleteTeamId={pendingDeleteTeamId}
+            setPendingDeleteTeamId={setPendingDeleteTeamId}
+            settingsFileError={settingsFileError}
+            setSettingsFileError={setSettingsFileError}
+            isViewOnlyMode={isViewOnlyMode}
+            setIsViewOnlyMode={setIsViewOnlyMode}
+            handleCsvRosterUpload={handleCsvRosterUpload}
+            resetTemplateToDefault={resetTemplateToDefault}
+            downloadBackupJson={downloadBackupJson}
+            handleJsonBackupUpload={handleJsonBackupUpload}
+            openResetConfirmModal={openResetConfirmModal}
+            updateAvailable={updateAvailable}
+            isCheckingUpdate={isCheckingUpdate}
+            isUpdatingApp={isUpdatingApp}
+            lastUpdateCheckAt={lastUpdateCheckAt}
+            onCheckForUpdates={() => {
+              void handleCheckForUpdates();
+            }}
+            onApplyUpdate={() => {
+              void applyUpdate();
+            }}
+            showToast={showToast}
+            onClose={() => setIsSettingsOpen(false)}
+            isDarkMode={isDarkMode}
+            setIsDarkMode={setIsDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        </Suspense>
       )}
 
       {/* TOAST NOTIFICATION (WITH OPTIONAL UNDO) */}
@@ -2540,9 +2835,9 @@ export default function App() {
           aria-atomic="true"
           className={`fixed ${
             appState.teams.length > 1 && currentStep !== 0
-              ? 'bottom-[calc(9.5rem+max(1.25rem,env(safe-area-inset-bottom)))]'
-              : 'bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
-          } left-1/2 -translate-x-1/2 z-[60] ${
+              ? 'bottom-[calc(9.5rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3'
+              : 'bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3'
+          } left-1/2 phone-landscape:left-[calc(50%+2rem)] lg:left-[calc(50%+7rem)] xl:left-[calc(50%+8rem)] -translate-x-1/2 z-[60] ${
             toastAction ? 'pl-4 pr-2 py-1.5 border-2' : 'px-4 py-2.5 border border-white/20'
           } rounded-full text-sm font-extrabold shadow-2xl max-w-[calc(100vw-2rem)] flex items-center gap-3`}
           style={{

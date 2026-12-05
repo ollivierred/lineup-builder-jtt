@@ -11,7 +11,8 @@ import type {
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
-import { formatPhoneInput } from '../utils/teamHelpers';
+import { formatPhoneInput, getPlayerPhones, MAX_PLAYER_PHONES, normalizePlayerPhones } from '../utils/teamHelpers';
+import { applyPhonesToPlayer } from '../utils/phoneDirectory';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   MessageSquare,
   Moon,
   Phone,
+  Plus,
   RefreshCw,
   RotateCcw,
   Sun,
@@ -98,7 +100,7 @@ interface SettingsModalProps {
 
 const SECTION_TITLES: Record<SettingsTab, string> = {
   hub: 'Settings',
-  roster: 'Roster & Phones',
+  roster: 'Roster & Contacts',
   templates: 'Message Templates',
   teams: 'Teams',
   sync: 'Co-Coaches & Workspaces',
@@ -175,10 +177,10 @@ export function SettingsModal({
   ui
 }: SettingsModalProps) {
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
-  const dialogRef = useDialogFocus();
+  const dialogRef = useDialogFocus(onClose);
   const [newPlayerPhone, setNewPlayerPhone] = useState('');
   const [editingPhonePlayerId, setEditingPhonePlayerId] = useState<string | null>(null);
-  const [editingPhoneDraft, setEditingPhoneDraft] = useState('');
+  const [editingPhonesDraft, setEditingPhonesDraft] = useState<string[]>(['']);
   const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
@@ -205,7 +207,7 @@ export function SettingsModal({
     setPendingDeletePlayerId(null);
     setPendingDeleteTeamId(null);
     setEditingPhonePlayerId(null);
-    setEditingPhoneDraft('');
+    setEditingPhonesDraft(['']);
     setIsAddPlayerOpen(false);
   };
 
@@ -240,22 +242,22 @@ export function SettingsModal({
     showToast(`Added ${clean}`);
   };
 
-  const savePlayerPhone = (playerId: string) => {
+  const savePlayerPhones = (playerId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    const formatted = formatPhoneInput(editingPhoneDraft);
+    const normalized = normalizePlayerPhones(editingPhonesDraft);
     updateActiveTeam((t) => ({
       ...t,
-      players: t.players.map((pl) => {
-        if (pl.id !== playerId) return pl;
-        if (formatted) return { ...pl, parentPhone: formatted };
-        const rest = { ...pl };
-        delete rest.parentPhone;
-        return rest;
-      })
+      players: t.players.map((pl) => (pl.id === playerId ? applyPhonesToPlayer(pl, normalized) : pl))
     }));
     setEditingPhonePlayerId(null);
-    setEditingPhoneDraft('');
-    showToast(formatted ? 'Parent phone saved' : 'Parent phone cleared');
+    setEditingPhonesDraft(['']);
+    showToast(
+      normalized.length === 0
+        ? 'Contact numbers cleared'
+        : normalized.length === 1
+          ? 'Contact number saved'
+          : `Saved ${normalized.length} contact numbers`
+    );
   };
 
   const createTeam = () => {
@@ -288,8 +290,7 @@ export function SettingsModal({
     showToast(`Created ${clean}`);
   };
 
-  // Hub summary metrics
-  const totalPlayers = activeTeam.players.length;
+  // Hub summary metadata
 
   const accountSubtitle = !cloudUser
     ? 'Sync teams & co-coaches across devices'
@@ -303,7 +304,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 sm:p-4 phone-landscape:p-2"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
@@ -312,7 +313,7 @@ export function SettingsModal({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`relative z-10 w-full h-[100dvh] sm:h-[660px] sm:max-w-lg sm:rounded-3xl shadow-2xl border flex flex-col overflow-hidden outline-none ${sheetBg}`}
+        className={`relative z-10 w-full h-[100dvh] sm:h-[min(660px,calc(100dvh-1.5rem))] phone-landscape:h-[calc(100dvh-1rem)] sm:max-w-lg phone-landscape:max-w-xl sm:rounded-3xl phone-landscape:rounded-2xl shadow-2xl border flex flex-col overflow-hidden outline-none ${sheetBg}`}
         style={isDarkMode ? undefined : { backgroundColor: theme.bg }}
       >
         {/* TOP HEADER */}
@@ -429,10 +430,7 @@ export function SettingsModal({
                   className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                 >
                   <Users className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Roster &amp; Parent Phones</span>
-                  <span className={`text-sm font-medium tabular-nums shrink-0 ${rowMetaTone}`}>
-                    {totalPlayers}
-                  </span>
+                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Roster &amp; Contacts</span>
                   <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
@@ -443,7 +441,6 @@ export function SettingsModal({
                 >
                   <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Message Templates</span>
-                  <span className={`text-sm font-medium tabular-nums shrink-0 ${rowMetaTone}`}>3</span>
                   <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
@@ -454,9 +451,6 @@ export function SettingsModal({
                 >
                   <LayoutGrid className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Teams</span>
-                  <span className={`text-sm font-medium truncate max-w-[125px] shrink-0 ${rowMetaTone}`}>
-                    {activeTeam.name}
-                  </span>
                   <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
@@ -467,7 +461,6 @@ export function SettingsModal({
                 >
                   <Download className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Backups &amp; Restore</span>
-                  <span className={`text-sm font-medium shrink-0 ${rowMetaTone}`}>.json</span>
                   <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
 
@@ -547,7 +540,6 @@ export function SettingsModal({
                 <PWAInstallButton
                   theme={theme}
                   isDarkMode={isDarkMode}
-                  variant="settings-row"
                   onInstalled={() => showToast('App installed!')}
                 />
                 <button
@@ -649,12 +641,12 @@ export function SettingsModal({
               0,
               appState.teams.findIndex((t) => t.id === activeTeam.id)
             );
-            const phoneCount = activeTeam.players.filter((p) => Boolean(p.parentPhone)).length;
+            const phoneCount = activeTeam.players.filter((p) => getPlayerPhones(p).length > 0).length;
 
             const switchRosterTeam = (teamId: string) => {
               selectTeam(teamId);
               setEditingPhonePlayerId(null);
-              setEditingPhoneDraft('');
+              setEditingPhonesDraft(['']);
               setPendingDeletePlayerId(null);
               setIsAddPlayerOpen(false);
             };
@@ -685,27 +677,9 @@ export function SettingsModal({
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <div className="flex-1 min-w-0 text-center">
-                      <div className="relative inline-flex items-center justify-center max-w-full">
-                        <select
-                          aria-label="Select team roster"
-                          value={activeTeam.id}
-                          onChange={(e) => switchRosterTeam(e.target.value)}
-                          className="appearance-none bg-transparent pl-2 pr-6 py-0.5 text-base sm:text-sm font-extrabold text-center max-w-full truncate focus:outline-none cursor-pointer"
-                        >
-                          {appState.teams.map((t) => (
-                            <option
-                              key={t.id}
-                              value={t.id}
-                              className={isDarkMode ? 'bg-slate-900 text-slate-100' : 'bg-white text-slate-900'}
-                            >
-                              {t.name}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 ${rowMetaTone}`}
-                        />
+                    <div className="flex-1 min-w-0 text-center px-1">
+                      <div className="text-base sm:text-sm font-extrabold truncate">
+                        {activeTeam.name}
                       </div>
                       <div className={`text-[11px] font-medium tabular-nums truncate ${rowMetaTone}`}>
                         {phoneCount}/{activeTeam.players.length} phones · Team {activeIdx + 1} of{' '}
@@ -752,7 +726,7 @@ export function SettingsModal({
                         onClick={() => {
                           if (isViewOnlyMode) return showToast('View-Only Mode is active');
                           setEditingPhonePlayerId(null);
-                          setEditingPhoneDraft('');
+                          setEditingPhonesDraft(['']);
                           setPendingDeletePlayerId(null);
                           setIsAddPlayerOpen((v) => !v);
                         }}
@@ -766,51 +740,89 @@ export function SettingsModal({
 
                 {editingPhonePlayer && (
                   <div
-                    className={`rounded-2xl border-2 p-3 space-y-2 shrink-0 shadow-sm ${cardSurface}`}
+                    className={`rounded-2xl border-2 p-3 space-y-2.5 shrink-0 shadow-sm ${cardSurface}`}
                     style={{ borderColor: isDarkMode ? theme.accent400 : theme.dark900 }}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0 flex items-center gap-1.5">
                         <Phone className="w-3.5 h-3.5 shrink-0" />
                         <span className="text-xs font-extrabold truncate">
-                          Parent Phone — {editingPhonePlayer.name}
+                          Contacts — {editingPhonePlayer.name}
                         </span>
                       </div>
                       <button
                         type="button"
                         onClick={() => {
                           setEditingPhonePlayerId(null);
-                          setEditingPhoneDraft('');
+                          setEditingPhonesDraft(['']);
                         }}
                         className={`text-xs font-bold shrink-0 ${subtleText}`}
                       >
                         Cancel
                       </button>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        key={editingPhonePlayer.id}
-                        type="tel"
-                        inputMode="tel"
-                        autoFocus
-                        enterKeyHint="done"
-                        aria-label={`Parent phone for ${editingPhonePlayer.name}`}
-                        value={editingPhoneDraft}
-                        onChange={(e) => setEditingPhoneDraft(e.target.value)}
-                        onBlur={() => setEditingPhoneDraft((prev) => formatPhoneInput(prev))}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') savePlayerPhone(editingPhonePlayer.id);
-                          if (e.key === 'Escape') {
-                            setEditingPhonePlayerId(null);
-                            setEditingPhoneDraft('');
-                          }
-                        }}
-                        placeholder="(555) 123-4567"
-                        className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
-                      />
+                    <div className="space-y-2">
+                      {editingPhonesDraft.map((draftVal, idx) => (
+                        <div key={`${editingPhonePlayer.id}-${idx}`} className="flex items-center gap-1.5">
+                          <input
+                            type="tel"
+                            inputMode="tel"
+                            autoFocus={idx === 0}
+                            enterKeyHint={idx === editingPhonesDraft.length - 1 ? 'done' : 'next'}
+                            aria-label={`Contact phone ${idx + 1} for ${editingPhonePlayer.name}`}
+                            value={draftVal}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditingPhonesDraft((prev) => prev.map((item, i) => (i === idx ? val : item)));
+                            }}
+                            onBlur={() => {
+                              setEditingPhonesDraft((prev) =>
+                                prev.map((item, i) => (i === idx ? formatPhoneInput(item) : item))
+                              );
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') savePlayerPhones(editingPhonePlayer.id);
+                              if (e.key === 'Escape') {
+                                setEditingPhonePlayerId(null);
+                                setEditingPhonesDraft(['']);
+                              }
+                            }}
+                            placeholder={idx === 0 ? '(555) 123-4567' : `Contact #${idx + 1} phone`}
+                            className={`flex-1 min-w-0 px-3 py-2 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+                          />
+                          {editingPhonesDraft.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingPhonesDraft((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              aria-label={`Remove phone ${idx + 1}`}
+                              {...btnProps('secondary', 'icon')}
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      {editingPhonesDraft.length < MAX_PLAYER_PHONES ? (
+                        <button
+                          type="button"
+                          onClick={() => setEditingPhonesDraft((prev) => [...prev, ''])}
+                          {...btnProps('secondary', 'sm')}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Number</span>
+                        </button>
+                      ) : (
+                        <span className={`text-[11px] font-semibold ${subtleText}`}>
+                          Max {MAX_PLAYER_PHONES} numbers
+                        </span>
+                      )}
                       <button
                         type="button"
-                        onClick={() => savePlayerPhone(editingPhonePlayer.id)}
+                        onClick={() => savePlayerPhones(editingPhonePlayer.id)}
                         {...btnProps('primary', 'sm', 'shrink-0')}
                       >
                         Save
@@ -854,7 +866,7 @@ export function SettingsModal({
                     <input
                       type="tel"
                       inputMode="tel"
-                      aria-label="Parent phone number (optional)"
+                      aria-label="Contact phone number (optional)"
                       value={newPlayerPhone}
                       onChange={(e) => setNewPlayerPhone(e.target.value)}
                       onFocus={(e) => scrollInputIntoView(e.currentTarget)}
@@ -862,7 +874,7 @@ export function SettingsModal({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') addPlayer();
                       }}
-                      placeholder="Parent phone (optional)"
+                      placeholder="Contact phone (optional)"
                       className={`w-full px-3 py-2 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
                     />
                   </div>
@@ -878,16 +890,17 @@ export function SettingsModal({
                       activeTeam.players.map((p) => {
                         const isPending = pendingDeletePlayerId === p.id;
                         const isEditingPhone = editingPhonePlayerId === p.id;
+                        const playerPhones = getPlayerPhones(p);
                         const startPhoneEdit = () => {
                           if (isViewOnlyMode) return showToast('View-Only Mode is active');
                           setPendingDeletePlayerId(null);
                           setIsAddPlayerOpen(false);
                           if (isEditingPhone) {
                             setEditingPhonePlayerId(null);
-                            setEditingPhoneDraft('');
+                            setEditingPhonesDraft(['']);
                           } else {
                             setEditingPhonePlayerId(p.id);
-                            setEditingPhoneDraft(p.parentPhone || '');
+                            setEditingPhonesDraft(playerPhones.length > 0 ? playerPhones : ['']);
                           }
                         };
                         return (
@@ -908,14 +921,16 @@ export function SettingsModal({
                                   <span className={`text-xs font-bold shrink-0 ${rowMetaTone}`}>{p.gender}</span>
                                 )}
                               </div>
-                              {p.parentPhone && (
+                              {playerPhones.length > 0 && (
                                 <button
                                   type="button"
                                   onClick={startPhoneEdit}
-                                  className={`text-xs font-semibold mt-0.5 inline-flex items-center gap-1 ${rowMetaTone}`}
+                                  className={`text-xs font-semibold mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-left ${rowMetaTone}`}
                                 >
-                                  <Phone className="w-3 h-3 shrink-0" />
-                                  <span>{p.parentPhone}</span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Phone className="w-3 h-3 shrink-0" />
+                                    <span>{playerPhones.join(' · ')}</span>
+                                  </span>
                                 </button>
                               )}
                             </div>
@@ -954,8 +969,16 @@ export function SettingsModal({
                                   <button
                                     type="button"
                                     onClick={startPhoneEdit}
-                                    aria-label={p.parentPhone ? `Edit phone for ${p.name}` : `Add phone for ${p.name}`}
-                                    title={p.parentPhone ? `Edit phone (${p.parentPhone})` : 'Add parent phone'}
+                                    aria-label={
+                                      playerPhones.length > 0
+                                        ? `Edit phones for ${p.name}`
+                                        : `Add phone for ${p.name}`
+                                    }
+                                    title={
+                                      playerPhones.length > 0
+                                        ? `Edit phones (${playerPhones.join(', ')})`
+                                        : 'Add contact phone'
+                                    }
                                     {...btnProps(isEditingPhone ? 'primary' : 'secondary', 'icon')}
                                   >
                                     <Phone className="w-4 h-4" />
@@ -982,7 +1005,7 @@ export function SettingsModal({
                     )}
                   </div>
                   <p className={`text-center text-[11px] ${rowMetaTone}`}>
-                    CSV format: Name, M/F, Phone (optional)
+                    CSV: first,last,phone or Name, M/F, Phone (matches existing players)
                   </p>
                 </div>
               </div>
@@ -1064,9 +1087,13 @@ export function SettingsModal({
                     isDarkMode ? 'border-slate-800' : 'border-slate-200/70'
                   }`}
                 >
-                  <div className={`text-[11px] font-bold uppercase tracking-wider ${rowMetaTone}`}>Available Tags</div>
+                  <div className={`text-[11px] font-bold uppercase tracking-wider ${rowMetaTone}`}>
+                    Available Tags (tap to insert)
+                  </div>
                   <div className="flex flex-wrap gap-1">
                     {[
+                      '[First Name]',
+                      '[Full Name]',
                       '[<First Name/>]',
                       '[Team]',
                       '[Opponent]',
@@ -1077,12 +1104,24 @@ export function SettingsModal({
                       '[Lineup]',
                       '[Subs]'
                     ].map((tag) => (
-                      <span
+                      <button
                         key={tag}
-                        className={`px-2 py-0.5 rounded-md border text-xs font-mono font-semibold ${mutedSurface}`}
+                        type="button"
+                        onClick={() => {
+                          if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                          setAppState((prev) => {
+                            const cur = prev.templates[settingsTemplateTab] || '';
+                            const sep = cur && !/\s$/.test(cur) ? ' ' : '';
+                            return {
+                              ...prev,
+                              templates: { ...prev.templates, [settingsTemplateTab]: `${cur}${sep}${tag}` }
+                            };
+                          });
+                        }}
+                        className={`px-2 py-0.5 rounded-md border text-xs font-mono font-semibold hover:opacity-80 active:scale-95 transition ${mutedSurface}`}
                       >
                         {tag}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 </div>

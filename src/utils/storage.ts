@@ -3,10 +3,14 @@ import {
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_LINEUP_TEMPLATE,
   DEFAULT_SYNC_CODE,
+  LEGACY_DEFAULT_AVAILABILITY_TEMPLATES,
+  LEGACY_DEFAULT_FOLLOWUP_TEMPLATES,
+  LEGACY_DEFAULT_LINEUP_TEMPLATES,
   SCORECARD_DRAFTS_KEY
 } from '../constants';
 import type {
   AppState,
+  CoachContact,
   Court,
   CourtType,
   DeletedMatchEntry,
@@ -54,6 +58,19 @@ export const sanitizeFirestoreId = (raw: unknown, prefix = 'id'): string => {
   if (typeof raw !== 'string') return uid(prefix);
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 128);
   return cleaned || uid(prefix);
+};
+
+export const formatStandardPhone = (raw: string): string => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const withoutPlusOne = trimmed.replace(/^\+1[\s.-]*/, '').trim();
+  const digits = withoutPlusOne.replace(/\D/g, '');
+  if (!digits) return '';
+  const normalizedDigits = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (normalizedDigits.length === 10) {
+    return `(${normalizedDigits.slice(0, 3)}) ${normalizedDigits.slice(3, 6)}-${normalizedDigits.slice(6)}`;
+  }
+  return withoutPlusOne.slice(0, 32);
 };
 
 export const readStorage = <T,>(key: string, fallback: T, parseJson = false): T => {
@@ -184,20 +201,20 @@ export const createDefaultCourts = (): Court[] => [
 
 export const createSeedTeams = (): Team[] => {
   const t1Players: Player[] = [
-    { id: 'p_gab', name: 'Gabrielle Fenemore', gender: 'F', status: 'in', available: true },
-    { id: 'p_mil', name: 'Miles Beckmann', gender: 'M', status: 'in', available: true },
-    { id: 'p_mit', name: 'Mitchell James', gender: 'M', status: 'in', available: true },
-    { id: 'p_isa', name: 'Isaac Cornell', gender: 'M', status: 'in', available: true },
-    { id: 'p_sam', name: 'Sam Wilkinson', gender: 'M', status: 'in', available: true },
-    { id: 'p_emm', name: 'Emmett Munsey', gender: 'M', status: 'in', available: true },
+    { id: 'p_sam1', name: 'Jordan Ellis', gender: 'F', status: 'in', available: true },
+    { id: 'p_sam2', name: 'Owen Brooks', gender: 'M', status: 'in', available: true },
+    { id: 'p_sam3', name: 'Maya Chen', gender: 'F', status: 'in', available: true },
+    { id: 'p_sam4', name: 'Lucas Hayes', gender: 'M', status: 'in', available: true },
+    { id: 'p_sam5', name: 'Harper Reid', gender: 'F', status: 'in', available: true },
+    { id: 'p_sam6', name: 'Caleb Foster', gender: 'M', status: 'in', available: true },
     { id: 'p_cla', name: 'Clara Vance', gender: 'F', status: 'pending', available: false },
     { id: 'p_leo', name: 'Leo Takahashi', gender: 'M', status: 'out', available: false }
   ];
   const t1Courts: Court[] = [
-    { id: 'c_d1', type: 'Doubles', label: 'Doubles #1', timeSlot: '1st Hr', slots: ['p_gab', 'p_mil'], oppNames: ['', ''], ourScore: '8', oppScore: '4', ourTb: '', oppTb: '', showTb: false },
-    { id: 'c_d2', type: 'Doubles', label: 'Doubles #2', timeSlot: '1st Hr', slots: ['p_mit', 'p_isa'], oppNames: ['', ''], ourScore: '8', oppScore: '3', ourTb: '', oppTb: '', showTb: false },
-    { id: 'c_s1', type: 'Singles', label: 'Singles #1', timeSlot: '2nd Hr', slots: ['p_sam'], oppNames: [''], ourScore: '8', oppScore: '2', ourTb: '', oppTb: '', showTb: false },
-    { id: 'c_s2', type: 'Singles', label: 'Singles #2', timeSlot: '2nd Hr', slots: ['p_emm'], oppNames: [''], ourScore: '8', oppScore: '3', ourTb: '', oppTb: '', showTb: false }
+    { id: 'c_d1', type: 'Doubles', label: 'Doubles #1', timeSlot: '1st Hr', slots: ['p_sam1', 'p_sam2'], oppNames: ['', ''], ourScore: '8', oppScore: '4', ourTb: '', oppTb: '', showTb: false },
+    { id: 'c_d2', type: 'Doubles', label: 'Doubles #2', timeSlot: '1st Hr', slots: ['p_sam3', 'p_sam4'], oppNames: ['', ''], ourScore: '8', oppScore: '3', ourTb: '', oppTb: '', showTb: false },
+    { id: 'c_s1', type: 'Singles', label: 'Singles #1', timeSlot: '2nd Hr', slots: ['p_sam5'], oppNames: [''], ourScore: '8', oppScore: '2', ourTb: '', oppTb: '', showTb: false },
+    { id: 'c_s2', type: 'Singles', label: 'Singles #2', timeSlot: '2nd Hr', slots: ['p_sam6'], oppNames: [''], ourScore: '8', oppScore: '3', ourTb: '', oppTb: '', showTb: false }
   ];
   const t2Players: Player[] = [
     { id: 'p2_ava', name: 'Ava Lin', gender: 'F', status: 'in', available: true },
@@ -209,12 +226,12 @@ export const createSeedTeams = (): Team[] => {
   ];
   return [
     {
-      id: 'team_14s_dirt',
-      name: "14's - Dirt Ballers",
+      id: 'team_14s_demo',
+      name: "14's - Baseline Club",
       matchInfo: {
         date: 'Sun, Nov 22',
-        opponent: 'Round Hill',
-        location: 'KCRC Merriam',
+        opponent: 'Oakridge Tennis',
+        location: 'Metro Park Courts',
         homeAway: 'Home',
         checkInTime: '3:45 PM',
         doublesTime: '4:00 PM',
@@ -228,15 +245,15 @@ export const createSeedTeams = (): Team[] => {
         {
           id: 'm_seed_1',
           date: 'Sun, Nov 15',
-          opponent: 'Blue Valley',
+          opponent: 'Lakeside Club',
           homeAway: 'Away',
           result: 'W',
           scoreSummary: '26-18',
           entries: [
-            { playerId: 'p_gab', format: 'Doubles' },
-            { playerId: 'p_mil', format: 'Doubles' },
-            { playerId: 'p_sam', format: 'Singles' },
-            { playerId: 'p_emm', format: 'Singles' }
+            { playerId: 'p_sam1', format: 'Doubles' },
+            { playerId: 'p_sam2', format: 'Doubles' },
+            { playerId: 'p_sam5', format: 'Singles' },
+            { playerId: 'p_sam6', format: 'Singles' }
           ]
         }
       ]
@@ -246,8 +263,8 @@ export const createSeedTeams = (): Team[] => {
       name: "12's - Ace Squad",
       matchInfo: {
         date: 'Sat, Nov 28',
-        opponent: 'Genesis South',
-        location: 'Overland Park Racquet',
+        opponent: 'Summit South',
+        location: 'Westside Racquet',
         homeAway: 'Away',
         checkInTime: '1:45 PM',
         doublesTime: '2:00 PM',
@@ -262,43 +279,75 @@ export const createSeedTeams = (): Team[] => {
   ];
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export const normalizeState = (raw: any): AppState => {
-  const state = raw && typeof raw === 'object' ? { ...raw } : {};
-  const rawTeams = Array.isArray(state.teams) && state.teams.length > 0 ? state.teams : createSeedTeams();
+const asRecord = (val: unknown): Record<string, unknown> =>
+  val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : {};
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const teams: Team[] = rawTeams.map((t: any) => {
-    const homeAway: HomeAway = t.matchInfo?.homeAway === 'Away' ? 'Away' : 'Home';
+const asString = (val: unknown, fallback = ''): string =>
+  typeof val === 'string' ? val : fallback;
+
+export const normalizeState = (raw: unknown): AppState => {
+  const state = asRecord(raw);
+  const rawTeams: unknown[] =
+    Array.isArray(state.teams) && state.teams.length > 0 ? state.teams : createSeedTeams();
+
+  const teams: Team[] = rawTeams.map((rawTeam) => {
+    const t = asRecord(rawTeam);
+    const rawMatchInfo = asRecord(t.matchInfo);
+    const homeAway: HomeAway = rawMatchInfo.homeAway === 'Away' ? 'Away' : 'Home';
     const matchInfo = {
-      date: '',
-      opponent: '',
-      location: '',
-      checkInTime: '',
-      doublesTime: '',
-      singlesTime: '',
-      ...(t.matchInfo || {}),
+      date: asString(rawMatchInfo.date),
+      opponent: asString(rawMatchInfo.opponent),
+      location: asString(rawMatchInfo.location),
+      checkInTime: asString(rawMatchInfo.checkInTime),
+      doublesTime: asString(rawMatchInfo.doublesTime),
+      singlesTime: asString(rawMatchInfo.singlesTime),
       homeAway,
-      locked: Boolean(t.matchInfo?.locked),
-      lineupLocked: Boolean(t.matchInfo?.lineupLocked)
+      locked: Boolean(rawMatchInfo.locked),
+      lineupLocked: Boolean(rawMatchInfo.lineupLocked)
     };
 
     const players: Player[] = Array.isArray(t.players)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ? t.players.map((p: any) => {
-          const hasExplicitStatus = p.status === 'in' || p.status === 'out' || p.status === 'pending';
-          const status: PlayerStatus = hasExplicitStatus
-            ? p.status
-            : p.available === true
-              ? 'in'
-              : 'out';
-          const parentPhone =
+      ? t.players.map((rawPlayer) => {
+          const p = asRecord(rawPlayer);
+          const rawStatus = p.status;
+          const status: PlayerStatus =
+            rawStatus === 'in' || rawStatus === 'out' || rawStatus === 'pending'
+              ? rawStatus
+              : p.available === true
+                ? 'in'
+                : 'out';
+          const rawSingle =
             typeof p.parentPhone === 'string' ? p.parentPhone.trim().slice(0, 32) : '';
+          const rawList = Array.isArray(p.parentPhones)
+            ? p.parentPhones
+                .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+                .map((item) => item.trim().slice(0, 32))
+            : [];
+          const dedupedPhones: string[] = [];
+          const seenPhoneKeys = new Set<string>();
+          for (const candidate of rawSingle ? [rawSingle, ...rawList] : rawList) {
+            const formatted = formatStandardPhone(candidate);
+            if (!formatted) continue;
+            const digits = formatted.replace(/\D/g, '');
+            const key =
+              digits.length === 11 && digits.startsWith('1')
+                ? digits.slice(1)
+                : digits || formatted.toLowerCase();
+            if (seenPhoneKeys.has(key)) continue;
+            seenPhoneKeys.add(key);
+            dedupedPhones.push(formatted);
+            if (dedupedPhones.length >= 4) break;
+          }
+          const parentPhone = dedupedPhones[0] || '';
+          const rawGender = p.gender;
+          const gender =
+            rawGender === 'M' || rawGender === 'F' || rawGender === '' ? rawGender : '';
           return {
-            id: p.id || uid('p'),
-            name: p.name || 'Player',
-            gender: p.gender || '',
+            id: asString(p.id) || uid('p'),
+            name: asString(p.name) || 'Player',
+            gender,
             ...(parentPhone ? { parentPhone } : {}),
+            ...(dedupedPhones.length > 1 ? { parentPhones: dedupedPhones } : {}),
             status,
             available: status === 'in'
           };
@@ -306,68 +355,80 @@ export const normalizeState = (raw: any): AppState => {
       : [];
 
     const typeCounts: Record<CourtType, number> = { Doubles: 0, Singles: 0, Mixed: 0 };
-    const courts: Court[] = Array.isArray(t.courts) && t.courts.length > 0
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ? t.courts.map((c: any) => {
-          const type: CourtType = c.type === 'Singles' || c.type === 'Mixed' ? c.type : 'Doubles';
-          typeCounts[type] += 1;
-          const courtNum =
-            typeof c.number === 'number' && Number.isFinite(c.number) && c.number > 0
-              ? c.number
-              : typeCounts[type];
-          const timeSlot: TimeSlot = c.timeSlot === '1st Hr' || c.timeSlot === '2nd Hr'
-            ? c.timeSlot
-            : type === 'Singles'
-              ? '2nd Hr'
-              : '1st Hr';
-          const ourScore = c.ourScore != null ? String(c.ourScore) : '';
-          const oppScore = c.oppScore != null ? String(c.oppScore) : '';
-          const ourTb = c.ourTb != null ? String(c.ourTb) : '';
-          const oppTb = c.oppTb != null ? String(c.oppTb) : '';
-          return {
-            id: c.id || uid('crt'),
-            type,
-            label: typeof c.label === 'string' && c.label.trim() ? c.label.trim() : `${type} #${courtNum}`,
-            timeSlot,
-            slots: Array.isArray(c.slots)
-              ? c.slots.map((s: unknown) => (typeof s === 'string' ? s : ''))
-              : (type === 'Singles' ? [''] : ['', '']),
-            oppNames: Array.isArray(c.oppNames)
-              ? c.oppNames.map((n: unknown) => (typeof n === 'string' ? n : ''))
-              : (type === 'Singles' ? [''] : ['', '']),
-            ourScore,
-            oppScore,
-            ourTb,
-            oppTb,
-            showTb: Boolean(c.showTb || ourTb || oppTb)
-          };
-        })
-      : createDefaultCourts();
+    const courts: Court[] =
+      Array.isArray(t.courts) && t.courts.length > 0
+        ? t.courts.map((rawCourt) => {
+            const c = asRecord(rawCourt);
+            const type: CourtType =
+              c.type === 'Singles' || c.type === 'Mixed' ? c.type : 'Doubles';
+            typeCounts[type] += 1;
+            const courtNum =
+              typeof c.number === 'number' && Number.isFinite(c.number) && c.number > 0
+                ? c.number
+                : typeCounts[type];
+            const timeSlot: TimeSlot =
+              c.timeSlot === '1st Hr' || c.timeSlot === '2nd Hr'
+                ? c.timeSlot
+                : type === 'Singles'
+                  ? '2nd Hr'
+                  : '1st Hr';
+            const ourScore = c.ourScore != null ? String(c.ourScore) : '';
+            const oppScore = c.oppScore != null ? String(c.oppScore) : '';
+            const ourTb = c.ourTb != null ? String(c.ourTb) : '';
+            const oppTb = c.oppTb != null ? String(c.oppTb) : '';
+            return {
+              id: asString(c.id) || uid('crt'),
+              type,
+              label:
+                typeof c.label === 'string' && c.label.trim()
+                  ? c.label.trim()
+                  : `${type} #${courtNum}`,
+              timeSlot,
+              slots: Array.isArray(c.slots)
+                ? c.slots.map((s) => (typeof s === 'string' ? s : ''))
+                : type === 'Singles'
+                  ? ['']
+                  : ['', ''],
+              oppNames: Array.isArray(c.oppNames)
+                ? c.oppNames.map((n) => (typeof n === 'string' ? n : ''))
+                : type === 'Singles'
+                  ? ['']
+                  : ['', ''],
+              ourScore,
+              oppScore,
+              ourTb,
+              oppTb,
+              showTb: Boolean(c.showTb || ourTb || oppTb)
+            };
+          })
+        : createDefaultCourts();
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const normalizeMatchEntry = (m: any): MatchHistoryEntry => {
+    const normalizeMatchEntry = (rawMatch: unknown): MatchHistoryEntry => {
+      const m = asRecord(rawMatch);
       const entryResult: '' | 'W' | 'L' | 'T' =
-        m?.result === 'W' || m?.result === 'L' || m?.result === 'T' ? m.result : '';
-      const entries: MatchHistoryPlayerEntry[] = Array.isArray(m?.entries)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ? m.entries.map((e: any) => ({
-            playerId: typeof e?.playerId === 'string' ? e.playerId : '',
-            format: typeof e?.format === 'string' && e.format ? e.format : 'Doubles',
-            ...(typeof e?.court === 'string' && e.court ? { court: e.court } : {})
-          }))
+        m.result === 'W' || m.result === 'L' || m.result === 'T' ? m.result : '';
+      const entries: MatchHistoryPlayerEntry[] = Array.isArray(m.entries)
+        ? m.entries.map((rawEntry) => {
+            const e = asRecord(rawEntry);
+            return {
+              playerId: asString(e.playerId),
+              format: typeof e.format === 'string' && e.format ? e.format : 'Doubles',
+              ...(typeof e.court === 'string' && e.court ? { court: e.court } : {})
+            };
+          })
         : [];
       return {
-        id: typeof m?.id === 'string' && m.id ? m.id : uid('match'),
-        date: typeof m?.date === 'string' ? m.date : '',
-        opponent: typeof m?.opponent === 'string' ? m.opponent : '',
-        homeAway: m?.homeAway === 'Away' ? 'Away' : 'Home',
+        id: typeof m.id === 'string' && m.id ? m.id : uid('match'),
+        date: asString(m.date),
+        opponent: asString(m.opponent),
+        homeAway: m.homeAway === 'Away' ? 'Away' : 'Home',
         result: entryResult,
-        scoreSummary: typeof m?.scoreSummary === 'string' ? m.scoreSummary : '',
+        scoreSummary: asString(m.scoreSummary),
         entries,
-        ...(Array.isArray(m?.availablePlayerIds)
+        ...(Array.isArray(m.availablePlayerIds)
           ? {
               availablePlayerIds: m.availablePlayerIds.filter(
-                (id: unknown): id is string => typeof id === 'string'
+                (id): id is string => typeof id === 'string'
               )
             }
           : {})
@@ -380,20 +441,22 @@ export const normalizeState = (raw: any): AppState => {
 
     const deletedHistory: DeletedMatchEntry[] = pruneDeletedHistory(
       Array.isArray(t.deletedHistory)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        ? t.deletedHistory.map((m: any) => ({
-            ...normalizeMatchEntry(m),
-            deletedAt:
-              typeof m?.deletedAt === 'string' && Number.isFinite(Date.parse(m.deletedAt))
-                ? m.deletedAt
-                : new Date().toISOString()
-          }))
+        ? t.deletedHistory.map((rawDeleted) => {
+            const m = asRecord(rawDeleted);
+            return {
+              ...normalizeMatchEntry(m),
+              deletedAt:
+                typeof m.deletedAt === 'string' && Number.isFinite(Date.parse(m.deletedAt))
+                  ? m.deletedAt
+                  : new Date().toISOString()
+            };
+          })
         : []
     );
 
     return {
       id: sanitizeFirestoreId(t.id, 'team'),
-      name: t.name || 'My JTT Team',
+      name: asString(t.name) || 'My JTT Team',
       matchInfo,
       players,
       courts,
@@ -408,35 +471,71 @@ export const normalizeState = (raw: any): AppState => {
       : '';
   const activeTeamId = teams.some((t) => t.id === normalizedActiveRaw) ? normalizedActiveRaw : teams[0].id;
   // Support legacy backups where custom templates were stored inside each team object
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const activeRawTeam = rawTeams.find((t: any) => t && t.id === activeTeamId);
+  const activeRawTeam = asRecord(rawTeams.find((rawTeam) => asRecord(rawTeam).id === activeTeamId));
+  const fallbackRawTeam = asRecord(
+    rawTeams.find((rawTeam) => {
+      const candidate = asRecord(rawTeam).templates;
+      return candidate && typeof candidate === 'object';
+    })
+  );
   const legacyTeamTemplates =
-    activeRawTeam?.templates && typeof activeRawTeam.templates === 'object'
-      ? activeRawTeam.templates
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      : rawTeams.find((t: any) => t?.templates && typeof t.templates === 'object')?.templates;
-  const rawTemplates =
-    state.templates && typeof state.templates === 'object' && Object.keys(state.templates).length > 0
-      ? state.templates
-      : legacyTeamTemplates || {};
+    activeRawTeam.templates && typeof activeRawTeam.templates === 'object'
+      ? asRecord(activeRawTeam.templates)
+      : asRecord(fallbackRawTeam.templates);
+  const stateTemplates = asRecord(state.templates);
+  const rawTemplates = Object.keys(stateTemplates).length > 0 ? stateTemplates : legacyTeamTemplates;
+
+  const resolveTemplate = (rawVal: unknown, nextDefault: string, legacyDefaults: readonly string[]): string => {
+    if (typeof rawVal !== 'string' || !rawVal.trim()) return nextDefault;
+    const normalized = rawVal.replace(/\r\n/g, '\n').trim();
+    if (legacyDefaults.some((legacy) => legacy.trim() === normalized)) {
+      return nextDefault;
+    }
+    return rawVal;
+  };
 
   const templates = {
-    availability:
-      typeof rawTemplates.availability === 'string' && rawTemplates.availability
-        ? rawTemplates.availability
-        : DEFAULT_AVAILABILITY_TEMPLATE,
-    followup:
-      typeof rawTemplates.followup === 'string' && rawTemplates.followup
-        ? rawTemplates.followup
-        : DEFAULT_FOLLOWUP_TEMPLATE,
-    lineup:
-      typeof rawTemplates.lineup === 'string' && rawTemplates.lineup
-        ? rawTemplates.lineup
-        : DEFAULT_LINEUP_TEMPLATE
+    availability: resolveTemplate(
+      rawTemplates.availability,
+      DEFAULT_AVAILABILITY_TEMPLATE,
+      LEGACY_DEFAULT_AVAILABILITY_TEMPLATES
+    ),
+    followup: resolveTemplate(
+      rawTemplates.followup,
+      DEFAULT_FOLLOWUP_TEMPLATE,
+      LEGACY_DEFAULT_FOLLOWUP_TEMPLATES
+    ),
+    lineup: resolveTemplate(
+      rawTemplates.lineup,
+      DEFAULT_LINEUP_TEMPLATE,
+      LEGACY_DEFAULT_LINEUP_TEMPLATES
+    )
   };
-  const syncCode = typeof state.syncCode === 'string' && state.syncCode.trim()
-    ? state.syncCode.trim()
-    : DEFAULT_SYNC_CODE;
+  const syncCode =
+    typeof state.syncCode === 'string' && state.syncCode.trim()
+      ? state.syncCode.trim()
+      : DEFAULT_SYNC_CODE;
 
-  return { teams, activeTeamId, templates, syncCode };
+  const coachContacts: CoachContact[] = Array.isArray(state.coachContacts)
+    ? state.coachContacts
+        .map((rawContact): CoachContact | null => {
+          if (!rawContact || typeof rawContact !== 'object') return null;
+          const c = asRecord(rawContact);
+          const name = typeof c.name === 'string' ? c.name.trim().slice(0, 100) : '';
+          const rawPhone = typeof c.phone === 'string' ? c.phone.trim().slice(0, 32) : '';
+          const phone = formatStandardPhone(rawPhone);
+          if (!name || !phone) return null;
+          const team = typeof c.team === 'string' ? c.team.trim().slice(0, 120) : '';
+          return {
+            id: sanitizeFirestoreId(c.id, 'coach'),
+            name,
+            ...(team ? { team } : {}),
+            phone
+          };
+        })
+        .filter((c): c is CoachContact => Boolean(c))
+        .slice(0, 100)
+    : [];
+
+  return { teams, activeTeamId, templates, syncCode, coachContacts };
 };

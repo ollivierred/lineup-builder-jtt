@@ -19,34 +19,104 @@ export const THEME: AppTheme = {
   bg: '#F3F5F8'
 };
 
+export const LEGACY_DEFAULT_AVAILABILITY_TEMPLATES: readonly string[] = [
+  [
+    'JTT Availability — [<First Name/>]',
+    '',
+    'Match: [Team] vs [Opponent]',
+    'Date: [Date]',
+    'Location: [Location] ([Home/Away])',
+    'Check-In: [Check-In]',
+    'Doubles: [Doubles] • Singles: [Singles]',
+    '',
+    'Is [<First Name/>] available? Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
+  ].join('\n'),
+  [
+    'JTT Availability for [<First Name/>] on [Date]',
+    '',
+    '[Team] vs [Opponent]',
+    '[Location] ([Home/Away])',
+    'Check-in at [Check-In]',
+    'Doubles at [Doubles]',
+    'Singles at [Singles]',
+    '',
+    'Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
+  ].join('\n')
+];
+
+export const LEGACY_DEFAULT_FOLLOWUP_TEMPLATES: readonly string[] = [
+  [
+    'Reminder: JTT Availability — [<First Name/>]',
+    '',
+    "Haven't heard back yet—is [<First Name/>] available? Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!"
+  ].join('\n'),
+  [
+    "Quick reminder on [<First Name/>]'s JTT availability for [Date]",
+    '',
+    'Still need to confirm if [<First Name/>] can play for [Team] vs [Opponent] at [Location]. Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!'
+  ].join('\n'),
+  [
+    'JTT Availability Reminder for [Date]',
+    '',
+    'Still need to confirm if [<First Name/>] can play vs [Opponent]. Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!'
+  ].join('\n')
+];
+
+export const LEGACY_DEFAULT_LINEUP_TEMPLATES: readonly string[] = [
+  [
+    '[Team] vs [Opponent]',
+    'Date: [Date]',
+    'Location: [Location] ([Home/Away])',
+    'Check-In: [Check-In]',
+    '',
+    '[Lineup]',
+    '',
+    'Matchplay / Subs:',
+    '[Subs]'
+  ].join('\n'),
+  [
+    'JTT Lineup for [Team] vs [Opponent] ([Date])',
+    '',
+    '[Location] ([Home/Away])',
+    'Check-in at [Check-In]',
+    '',
+    '[Lineup]',
+    '',
+    'Matchplay / Subs',
+    '[Subs]'
+  ].join('\n')
+];
+
 export const DEFAULT_AVAILABILITY_TEMPLATE = [
-  'JTT Availability — [<First Name/>]',
+  'JTT Availability for [Date]',
   '',
-  'Match: [Team] vs [Opponent]',
-  'Date: [Date]',
+  'Opponent: [Opponent]',
   'Location: [Location] ([Home/Away])',
-  'Check-In: [Check-In]',
-  'Doubles: [Doubles] • Singles: [Singles]',
+  'Check-in: [Check-In]',
+  'Doubles: [Doubles] / Singles: [Singles]',
   '',
   'Is [<First Name/>] available? Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
 ].join('\n');
 
 export const DEFAULT_FOLLOWUP_TEMPLATE = [
-  'Reminder: JTT Availability — [<First Name/>]',
+  'JTT Availability Reminder for [Date]',
   '',
-  "Haven't heard back yet—is [<First Name/>] available? Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!"
+  'Still need to confirm if [<First Name/>] can play. Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!'
 ].join('\n');
 
 export const DEFAULT_LINEUP_TEMPLATE = [
-  '[Team] vs [Opponent]',
-  'Date: [Date]',
+  'JTT Lineup for [Date]',
+  '',
+  'Opponent: [Opponent]',
   'Location: [Location] ([Home/Away])',
-  'Check-In: [Check-In]',
+  'Check-in: [Check-In]',
   '',
   '[Lineup]',
   '',
-  'Matchplay / Subs:',
-  '[Subs]'
+  'Matchplay / Subs',
+  '[Subs]',
+  '',
+  'Please reply to confirm you received the lineup. Thanks!'
 ].join('\n');
 
 export const DATE_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;

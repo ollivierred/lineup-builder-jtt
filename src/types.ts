@@ -9,7 +9,6 @@ export type CheckInSubTab = 'details' | 'messages' | 'players';
 export type ExportSubTab = 'scorecard' | 'history' | 'messages';
 export type ExportMessageMode = 'lineup' | 'coach';
 export type CheckInTextMode = 'initial' | 'followup';
-export type RosterFilter = 'all' | PlayerStatus;
 export type SettingsTab = 'hub' | 'roster' | 'templates' | 'teams' | 'sync' | 'backup';
 export type TemplateKey = 'availability' | 'followup' | 'lineup';
 
@@ -18,6 +17,7 @@ export interface Player {
   name: string;
   gender: string;
   parentPhone?: string;
+  parentPhones?: string[];
   status: PlayerStatus;
   available: boolean;
 }
@@ -79,6 +79,13 @@ export interface Team {
   deletedHistory?: DeletedMatchEntry[];
 }
 
+export interface CoachContact {
+  id: string;
+  name: string;
+  team?: string;
+  phone: string;
+}
+
 export interface Templates {
   availability: string;
   followup: string;
@@ -90,6 +97,7 @@ export interface AppState {
   activeTeamId: string;
   templates: Templates;
   syncCode: string;
+  coachContacts?: CoachContact[];
 }
 
 export interface PlayerStats {

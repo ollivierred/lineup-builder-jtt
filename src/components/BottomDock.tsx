@@ -63,7 +63,7 @@ export function BottomDock({
   return (
     <nav
       aria-label="Main navigation"
-      className={`fixed bottom-0 inset-x-0 z-30 border-t shadow-lg pb-[max(1.25rem,env(safe-area-inset-bottom))] ${
+      className={`lg:hidden phone-landscape:hidden fixed bottom-0 inset-x-0 z-30 border-t shadow-lg pb-[max(1.25rem,env(safe-area-inset-bottom))] ${
         isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200/90'
       }`}
     >
@@ -78,8 +78,8 @@ export function BottomDock({
             isDarkMode ? 'border-slate-800 bg-slate-950/60' : 'border-slate-200/80 bg-slate-50/90'
           }`}
         >
-          <div className="max-w-lg mx-auto px-3 py-1.5 flex items-center justify-center">
-            <div className="w-full max-w-[280px] flex items-center justify-center gap-1.5">
+          <div className="max-w-lg md:max-w-2xl mx-auto px-3 py-1.5 flex items-center justify-center">
+            <div className="w-full max-w-[320px] flex items-center justify-center gap-1.5">
               <button
                 type="button"
                 onClick={() => commitArrowBarSlide(-1)}
@@ -134,7 +134,7 @@ export function BottomDock({
         </div>
       )}
 
-      <div className="max-w-lg mx-auto px-2 py-1.5 grid grid-cols-4 gap-1">
+      <div className="max-w-lg md:max-w-2xl mx-auto px-2 py-1.5 grid grid-cols-4 gap-1">
         {navItems.map(({ id, label, Icon }) => {
           const active = currentStep === id;
           return (
@@ -149,7 +149,9 @@ export function BottomDock({
                 className="px-4 py-1 rounded-full transition"
                 style={
                   active
-                    ? { backgroundColor: theme.dark900, color: theme.accent400 }
+                    ? isDarkMode
+                      ? { backgroundColor: theme.accent400, color: theme.accentText }
+                      : { backgroundColor: theme.dark900, color: theme.accent400 }
                     : { color: isDarkMode ? '#94A3B8' : '#64748B' }
                 }
               >

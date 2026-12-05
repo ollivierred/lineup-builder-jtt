@@ -88,15 +88,64 @@ service cloud.firestore {
         && (listVal.size() == 0 || listVal[0] is map);
     }
 
+    function isBoundedIdList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || isValidId(listVal[0]));
+    }
+
+    function isValidMatchplayConfig(data, userId, configId) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerId', 'activeSessionId', 'roster', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'activeSessionId', 'roster', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == configId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidId(data.activeSessionId)
+        && isBoundedMapList(data.roster, 150)
+        && isValidEditorEmails(data.editorEmails)
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMatchplaySession(data, userId, sessionId) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerId', 'title', 'date', 'location', 'notes', 'status', 'presentPlayerIds', 'playerNameSnapshot', 'rounds', 'sessionCreatedAt', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'date', 'location', 'notes', 'status', 'presentPlayerIds', 'playerNameSnapshot', 'rounds', 'sessionCreatedAt', 'archivedAt', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == sessionId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.date is string && data.date.size() <= 64
+        && data.location is string && data.location.size() <= 160
+        && data.notes is string && data.notes.size() <= 500
+        && data.status in ['active', 'archived']
+        && isBoundedIdList(data.presentPlayerIds, 150)
+        && data.playerNameSnapshot is map && data.playerNameSnapshot.size() <= 150
+        && isBoundedMapList(data.rounds, 25)
+        && data.sessionCreatedAt is string && data.sessionCreatedAt.size() <= 64
+        && (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 64))
+        && isValidEditorEmails(data.editorEmails)
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserWorkspace(data, userId) {
       return data is map
         && data.keys().hasAll(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'coachContacts', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && isValidId(data.activeTeamId)
         && data.syncCode is string && data.syncCode.size() <= 128
         && isValidTemplates(data.templates)
+        && (!('coachContacts' in data) || isBoundedMapList(data.coachContacts, 100))
         && isValidEditorEmails(data.editorEmails)
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
@@ -167,16 +216,16 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1 (Owner): Update workspace settings and co-coach editorEmails
+          // Tier 1 (Owner): Update workspace settings, coach contacts, and co-coach editorEmails
           (
             request.auth.uid == userId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'coachContacts', 'editorEmails', 'updatedByUid', 'updatedAt'])
           ) ||
-          // Tier 2 (Invited Co-Coach): Update shared activeTeamId/templates only (cannot modify editorEmails or syncCode)
+          // Tier 2 (Invited Co-Coach): Update shared activeTeamId/templates/coachContacts only (cannot modify editorEmails or syncCode)
           (
             isListedEditor(existing())
             && incoming().editorEmails == existing().editorEmails
-            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'templates', 'updatedByUid', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'templates', 'coachContacts', 'updatedByUid', 'updatedAt'])
           )
         );
 
@@ -264,6 +313,167 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid
           && parentExists()
           && parentDoc().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: /users/{userId}/matchplayConfig/{configId} ---
+      match /matchplayConfig/{configId} {
+        function mpConfigParentDoc() {
+          return get(/databases/$(database)/documents/users/$(userId)).data;
+        }
+
+        function mpConfigParentExists() {
+          return exists(/databases/$(database)/documents/users/$(userId));
+        }
+
+        allow get: if isVerified()
+          && isValidId(userId)
+          && isValidId(configId)
+          && mpConfigParentExists()
+          && (
+            (request.auth.uid == userId && mpConfigParentDoc().ownerId == request.auth.uid && (resource == null || existing().ownerId == request.auth.uid))
+            || (mpConfigParentDoc().ownerId == userId && isListedEditor(mpConfigParentDoc()) && (resource == null || (existing().ownerId == userId && isListedEditor(existing()))))
+          );
+
+        allow list: if false;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(configId)
+          && isValidMatchplayConfig(incoming(), userId, configId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && mpConfigParentExists()
+          && (
+            (
+              request.auth.uid == userId
+              && mpConfigParentDoc().ownerId == request.auth.uid
+            ) || (
+              mpConfigParentDoc().ownerId == userId
+              && isListedEditor(mpConfigParentDoc())
+              && incoming().editorEmails == mpConfigParentDoc().editorEmails
+            )
+          );
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(configId)
+          && isValidMatchplayConfig(incoming(), userId, configId)
+          && existing().ownerId == userId
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && mpConfigParentExists()
+          && (
+            // Tier 1 (Owner): Update Matchplay roster, active session, or co-coach editorEmails
+            (
+              request.auth.uid == userId
+              && mpConfigParentDoc().ownerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['activeSessionId', 'roster', 'editorEmails', 'updatedByUid', 'updatedAt'])
+            ) ||
+            // Tier 2 (Invited Co-Coach): Update Matchplay roster and active session only
+            (
+              mpConfigParentDoc().ownerId == userId
+              && isListedEditor(mpConfigParentDoc())
+              && isListedEditor(existing())
+              && incoming().editorEmails == existing().editorEmails
+              && incoming().diff(existing()).affectedKeys().hasOnly(['activeSessionId', 'roster', 'updatedByUid', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(configId)
+          && existing().ownerId == request.auth.uid
+          && mpConfigParentExists()
+          && mpConfigParentDoc().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: /users/{userId}/matchplaySessions/{sessionId} ---
+      match /matchplaySessions/{sessionId} {
+        function mpSessionParentDoc() {
+          return get(/databases/$(database)/documents/users/$(userId)).data;
+        }
+
+        function mpSessionParentExists() {
+          return exists(/databases/$(database)/documents/users/$(userId));
+        }
+
+        allow get: if isVerified()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && mpSessionParentExists()
+          && (
+            (request.auth.uid == userId && mpSessionParentDoc().ownerId == request.auth.uid && (resource == null || existing().ownerId == request.auth.uid))
+            || (mpSessionParentDoc().ownerId == userId && isListedEditor(mpSessionParentDoc()) && (resource == null || (existing().ownerId == userId && isListedEditor(existing()))))
+          );
+
+        allow list: if isVerified()
+          && isValidId(userId)
+          && (
+            (request.auth.uid == userId && resource.data.ownerId == request.auth.uid)
+            || (authEmail() in resource.data.editorEmails)
+          );
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidMatchplaySession(incoming(), userId, sessionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && mpSessionParentExists()
+          && (
+            (
+              request.auth.uid == userId
+              && mpSessionParentDoc().ownerId == request.auth.uid
+            ) || (
+              mpSessionParentDoc().ownerId == userId
+              && isListedEditor(mpSessionParentDoc())
+              && incoming().editorEmails == mpSessionParentDoc().editorEmails
+            )
+          );
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidMatchplaySession(incoming(), userId, sessionId)
+          && existing().ownerId == userId
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && mpSessionParentExists()
+          && (
+            // Tier 1 (Owner): Sync editorEmails on any session (including archived)
+            (
+              request.auth.uid == userId
+              && mpSessionParentDoc().ownerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['editorEmails', 'updatedByUid', 'updatedAt'])
+            ) ||
+            // Tier 1 (Owner): Update active session details, attendance, rounds, scores, or archive it
+            (
+              request.auth.uid == userId
+              && mpSessionParentDoc().ownerId == request.auth.uid
+              && existing().status == 'active'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'location', 'notes', 'status', 'presentPlayerIds', 'playerNameSnapshot', 'rounds', 'sessionCreatedAt', 'archivedAt', 'editorEmails', 'updatedByUid', 'updatedAt'])
+            ) ||
+            // Tier 2 (Invited Co-Coach): Update active session data or archive it (cannot alter editorEmails)
+            (
+              mpSessionParentDoc().ownerId == userId
+              && isListedEditor(mpSessionParentDoc())
+              && isListedEditor(existing())
+              && existing().status == 'active'
+              && incoming().editorEmails == existing().editorEmails
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'date', 'location', 'notes', 'status', 'presentPlayerIds', 'playerNameSnapshot', 'rounds', 'sessionCreatedAt', 'archivedAt', 'updatedByUid', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid
+          && mpSessionParentExists()
+          && mpSessionParentDoc().ownerId == request.auth.uid;
       }
     }
 

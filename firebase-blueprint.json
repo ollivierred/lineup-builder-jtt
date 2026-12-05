@@ -28,6 +28,10 @@
           "type": "object",
           "description": "Message templates map containing availability, followup, and lineup strings (each maxLength 5000)."
         },
+        "coachContacts": {
+          "type": "array",
+          "description": "Bounded list (max 100) of opposing coach contacts (id, name, optional team, formatted phone)."
+        },
         "editorEmails": {
           "type": "array",
           "description": "Bounded list (max 10) of lowercase verified Google email addresses invited as co-coaches."
@@ -198,6 +202,176 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MatchplayConfigDocument": {
+      "title": "Matchplay Config & Roster",
+      "description": "Persistent Matchplay registered player roster and active session reference for the isolated MP sub-project.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Config document ID matching the Firestore document ID (default)."
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the parent workspace owner."
+        },
+        "activeSessionId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "ID of the currently active Matchplay session."
+        },
+        "roster": {
+          "type": "array",
+          "description": "Bounded list (max 150) of registered Matchplay players."
+        },
+        "editorEmails": {
+          "type": "array",
+          "description": "Bounded list (max 10) of lowercase co-coach emails synchronized from parent workspace."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the coach who last wrote this config document."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the config was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the config was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "activeSessionId",
+        "roster",
+        "editorEmails",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchplaySessionDocument": {
+      "title": "Matchplay Session",
+      "description": "Individual Matchplay night containing attendance, flexible Singles/Doubles rounds, and live scores.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Session document ID matching the Firestore document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the parent workspace owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display title for the Matchplay night."
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted session date string."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Courts or club location."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional format or session notes."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"],
+          "description": "Lifecycle status of the Matchplay session."
+        },
+        "presentPlayerIds": {
+          "type": "array",
+          "description": "Bounded list (max 150) of registered player IDs checked in as Here."
+        },
+        "playerNameSnapshot": {
+          "type": "object",
+          "description": "Bounded map (max 150 keys) preserving player names for archived sessions."
+        },
+        "rounds": {
+          "type": "array",
+          "description": "Bounded list (max 25) of flexible Singles/Doubles rounds and court scores."
+        },
+        "sessionCreatedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Client ISO timestamp for deterministic session ordering."
+        },
+        "archivedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional ISO timestamp when the session was archived."
+        },
+        "editorEmails": {
+          "type": "array",
+          "description": "Bounded list (max 10) of lowercase co-coach emails synchronized from parent workspace."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the coach who last wrote this session."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the session document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the session document was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "date",
+        "location",
+        "notes",
+        "status",
+        "presentPlayerIds",
+        "playerNameSnapshot",
+        "rounds",
+        "sessionCreatedAt",
+        "editorEmails",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -212,6 +386,18 @@
         "$ref": "#/entities/TeamDocument"
       },
       "description": "Teams subcollection readable and editable by the owner and invited co-coaches; only the owner may delete teams or change editorEmails."
+    },
+    "/users/{userId}/matchplayConfig/{configId}": {
+      "schema": {
+        "$ref": "#/entities/MatchplayConfigDocument"
+      },
+      "description": "Persistent Matchplay registered roster and active session pointer readable and editable by owner and co-coaches."
+    },
+    "/users/{userId}/matchplaySessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/MatchplaySessionDocument"
+      },
+      "description": "Matchplay sessions subcollection readable and editable by owner and co-coaches; only the owner may delete sessions or change editorEmails."
     },
     "/coachInvites/{inviteId}": {
       "schema": {

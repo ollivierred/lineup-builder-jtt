@@ -19,8 +19,28 @@ import {
   DEFAULT_SYNC_CODE
 } from '../constants';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import type { AppState, Court, DeletedMatchEntry, MatchHistoryEntry, Player, Team, Templates } from '../types';
-import { MAX_DELETED_HISTORY, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
+import type { AppState, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, Team, Templates } from '../types';
+import { MAX_DELETED_HISTORY, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
+import {
+  MAX_EDITOR_EMAILS,
+  computeAllTeamSignatures,
+  computeStateSignature,
+  computeTeamSignature,
+  computeWorkspaceMetaSignature,
+  isValidCoachEmail,
+  normalizeEmail,
+  sanitizeEditorEmails
+} from './syncSignatures';
+
+export {
+  computeAllTeamSignatures,
+  computeStateSignature,
+  computeTeamSignature,
+  computeWorkspaceMetaSignature,
+  isValidCoachEmail,
+  normalizeEmail,
+  sanitizeEditorEmails
+};
 
 const MAX_ID_LEN = 128;
 const MAX_TEAM_NAME = 120;
@@ -28,36 +48,11 @@ const MAX_TEMPLATE_LEN = 5000;
 const MAX_PLAYERS = 100;
 const MAX_COURTS = 30;
 const MAX_HISTORY = 200;
-const MAX_EDITOR_EMAILS = 10;
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_COACH_CONTACTS = 100;
 
 const clampStr = (val: unknown, maxLen: number): string => {
   if (typeof val !== 'string') return '';
   return val.slice(0, maxLen);
-};
-
-export const normalizeEmail = (email: unknown): string => {
-  if (typeof email !== 'string') return '';
-  return email.trim().toLowerCase().slice(0, 254);
-};
-
-export const isValidCoachEmail = (email: string): boolean =>
-  email.length >= 3 && email.length <= 254 && EMAIL_REGEX.test(email);
-
-export const sanitizeEditorEmails = (emails: unknown): string[] => {
-  if (!Array.isArray(emails)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of emails) {
-    const clean = normalizeEmail(item);
-    if (isValidCoachEmail(clean) && !seen.has(clean)) {
-      seen.add(clean);
-      out.push(clean);
-      if (out.length >= MAX_EDITOR_EMAILS) break;
-    }
-  }
-  return out;
 };
 
 export interface CloudWorkspaceDoc {
@@ -65,6 +60,7 @@ export interface CloudWorkspaceDoc {
   activeTeamId: string;
   syncCode: string;
   templates: Templates;
+  coachContacts?: CoachContact[];
   editorEmails: string[];
 }
 
@@ -81,63 +77,32 @@ export interface CoachInviteRecord {
   coachEmail: string;
 }
 
-export const computeWorkspaceMetaSignature = (state: AppState, isOwner: boolean): string =>
-  JSON.stringify(
-    isOwner
-      ? {
-          activeTeamId: state.activeTeamId,
-          syncCode: state.syncCode,
-          templates: state.templates
-        }
-      : {
-          templates: state.templates
-        }
-  );
-
-export const computeTeamSignature = (team: Team, order: number): string =>
-  JSON.stringify({
-    id: team.id,
-    name: team.name,
-    order,
-    matchInfo: team.matchInfo,
-    players: team.players,
-    courts: team.courts,
-    history: team.history,
-    deletedHistory: team.deletedHistory || []
-  });
-
-export const computeStateSignature = (state: AppState): string =>
-  JSON.stringify({
-    activeTeamId: state.activeTeamId,
-    syncCode: state.syncCode,
-    templates: state.templates,
-    teams: state.teams.map((t, idx) => ({
-      id: t.id,
-      order: idx,
-      name: t.name,
-      matchInfo: t.matchInfo,
-      players: t.players,
-      courts: t.courts,
-      history: t.history,
-      deletedHistory: t.deletedHistory || []
-    }))
-  });
-
-export const computeAllTeamSignatures = (teams: Team[]): Map<string, string> => {
-  const map = new Map<string, string>();
-  teams.forEach((t, idx) => {
-    map.set(t.id, computeTeamSignature(t, idx));
-  });
-  return map;
-};
-
 const sanitizePlayer = (p: Player): Player => {
-  const parentPhone = clampStr(p.parentPhone, 32);
+  const rawSingle = clampStr(p.parentPhone, 32).trim();
+  const rawList = Array.isArray(p.parentPhones)
+    ? p.parentPhones
+        .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        .map((item) => clampStr(item.trim(), 32))
+    : [];
+  const dedupedPhones: string[] = [];
+  const seenKeys = new Set<string>();
+  for (const candidate of rawSingle ? [rawSingle, ...rawList] : rawList) {
+    const formatted = formatStandardPhone(candidate);
+    if (!formatted) continue;
+    const digits = formatted.replace(/\D/g, '');
+    const key = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits || formatted.toLowerCase();
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    dedupedPhones.push(formatted);
+    if (dedupedPhones.length >= 4) break;
+  }
+  const parentPhone = dedupedPhones[0] || '';
   return {
     id: sanitizeFirestoreId(p.id, 'p'),
     name: clampStr(p.name, 100) || 'Player',
     gender: clampStr(p.gender, 16),
     ...(parentPhone ? { parentPhone } : {}),
+    ...(dedupedPhones.length > 1 ? { parentPhones: dedupedPhones } : {}),
     status: p.status === 'in' || p.status === 'out' || p.status === 'pending' ? p.status : 'pending',
     available: p.status === 'in'
   };
@@ -215,6 +180,27 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
   const activeTeamId =
     mappedActiveId && teams.some((t) => t.id === mappedActiveId) ? mappedActiveId : teams[0].id;
 
+  const sanitizeCoachContacts = (list: unknown): CoachContact[] => {
+    if (!Array.isArray(list)) return [];
+    const out: CoachContact[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<CoachContact>;
+      const name = clampStr(rec.name, 100).trim();
+      const phone = formatStandardPhone(clampStr(rec.phone, 32).trim());
+      if (!name || !phone) continue;
+      const team = clampStr(rec.team, 120).trim();
+      out.push({
+        id: sanitizeFirestoreId(rec.id, 'coach'),
+        name,
+        ...(team ? { team } : {}),
+        phone
+      });
+      if (out.length >= MAX_COACH_CONTACTS) break;
+    }
+    return out;
+  };
+
   return {
     teams,
     activeTeamId,
@@ -223,7 +209,8 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
       availability: clampStr(normalized.templates.availability || DEFAULT_AVAILABILITY_TEMPLATE, MAX_TEMPLATE_LEN),
       followup: clampStr(normalized.templates.followup || DEFAULT_FOLLOWUP_TEMPLATE, MAX_TEMPLATE_LEN),
       lineup: clampStr(normalized.templates.lineup || DEFAULT_LINEUP_TEMPLATE, MAX_TEMPLATE_LEN)
-    }
+    },
+    coachContacts: sanitizeCoachContacts(normalized.coachContacts)
   };
 };
 
@@ -276,6 +263,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
         activeTeamId: clean.activeTeamId,
         syncCode: clean.syncCode,
         templates: clean.templates,
+        coachContacts: clean.coachContacts || [],
         editorEmails: cleanEditors,
         updatedByUid: actorUid,
         createdAt: serverTimestamp(),
@@ -292,6 +280,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
           activeTeamId: clean.activeTeamId,
           syncCode: clean.syncCode,
           templates: clean.templates,
+          coachContacts: clean.coachContacts || [],
           editorEmails: cleanEditors,
           updatedByUid: actorUid,
           updatedAt: serverTimestamp()
@@ -299,6 +288,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
       } else {
         await updateDoc(workspaceRef, {
           templates: clean.templates,
+          coachContacts: clean.coachContacts || [],
           updatedByUid: actorUid,
           updatedAt: serverTimestamp()
         });
@@ -548,6 +538,7 @@ export function subscribeToCloudWorkspace(
       activeTeamId: latestWorkspace.activeTeamId,
       syncCode: latestWorkspace.syncCode,
       templates: latestWorkspace.templates,
+      coachContacts: latestWorkspace.coachContacts || [],
       teams: orderedTeams
     });
     callbacks.onState({
@@ -578,6 +569,7 @@ export function subscribeToCloudWorkspace(
         activeTeamId: data.activeTeamId || '',
         syncCode: data.syncCode || DEFAULT_SYNC_CODE,
         editorEmails,
+        coachContacts: Array.isArray(data.coachContacts) ? data.coachContacts : [],
         templates: {
           availability: data.templates?.availability || DEFAULT_AVAILABILITY_TEMPLATE,
           followup: data.templates?.followup || DEFAULT_FOLLOWUP_TEMPLATE,

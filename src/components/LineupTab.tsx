@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
-import { ArrowLeftRight, Lock, MoreHorizontal, Sparkles, Unlock } from './Icons';
+import { formatPlayerHistorySummary } from '../utils/teamHelpers';
+import { ArrowLeftRight, History, Lock, MoreHorizontal, Sparkles } from './Icons';
+import { PlayerHistoryModal } from './Modals';
+import { TennisCourtSvg } from './TennisCourtSvg';
 
 export type LineupDragSource =
   | { kind: 'slot'; courtId: string; slotIdx: number }
@@ -81,6 +84,7 @@ export function LineupTab({
   ui
 }: LineupTabProps) {
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
   const subsSectionRef = useRef<HTMLElement | null>(null);
@@ -429,60 +433,96 @@ export function LineupTab({
   const isDraggingOverSubs = dragState?.target?.kind === 'subs';
   const isDraggingFromSlot = dragState?.source.kind === 'slot';
 
+  const filledCourtsCount = activeTeam.courts.filter(
+    (c) => c.slots.length > 0 && c.slots.every(Boolean)
+  ).length;
+
   return (
-    <div className="space-y-3.5">
-      {/* TOP TOOLBAR */}
-      <div className="flex items-center justify-between gap-2">
-        {isLineupLocked ? (
-          <div
-            className={`min-h-[38px] px-3 py-1.5 rounded-full border inline-flex items-center gap-1.5 text-xs font-extrabold ${
-              isDarkMode
-                ? 'bg-slate-900 border-slate-700 text-slate-200'
-                : 'bg-slate-100 border-slate-200 text-slate-700'
-            }`}
-          >
-            <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }} />
-            <span className="truncate">Lineup Locked</span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={smartAutoFillLineup}
-            {...btnProps('primary', 'md', 'whitespace-nowrap shrink-0')}
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Auto-Fill</span>
-          </button>
-        )}
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleLineupLock}
-            aria-pressed={isLineupLocked}
-            aria-label={isLineupLocked ? 'Unlock lineup' : 'Lock lineup'}
-            {...btnProps(isLineupLocked ? 'primary' : 'secondary', 'sm', 'whitespace-nowrap shrink-0')}
-          >
+    <div className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0">
+      {/* TOP TOOLBAR BAR (EDGE-TO-EDGE ON DESKTOP lg+) */}
+      <div
+        className={`relative z-30 shrink-0 flex items-center justify-between gap-3 lg:px-6 xl:px-8 lg:py-3.5 lg:border-b ${
+          isDarkMode
+            ? 'lg:bg-[#0F1B2E] lg:border-slate-800 lg:text-white'
+            : 'lg:bg-white lg:border-slate-200 lg:text-slate-900'
+        }`}
+      >
+        {/* Mobile & tablet portrait left CTA (< lg) + Desktop left Match Context */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="lg:hidden">
             {isLineupLocked ? (
-              <>
-                <Lock className="w-3.5 h-3.5" />
-                <span>Unlock</span>
-              </>
+              <button
+                type="button"
+                onClick={onToggleLineupLock}
+                aria-pressed={true}
+                aria-label="Unlock lineup"
+                {...btnProps('primary', 'md', 'whitespace-nowrap shrink-0')}
+              >
+                <Lock className="w-4 h-4 shrink-0" />
+                <span>Unlock Lineup</span>
+              </button>
             ) : (
-              <>
-                <Unlock className="w-3.5 h-3.5" />
-                <span>Lock</span>
-              </>
+              <button
+                type="button"
+                onClick={smartAutoFillLineup}
+                {...btnProps('primary', 'md', 'whitespace-nowrap shrink-0')}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Auto-Fill</span>
+              </button>
             )}
-          </button>
+          </div>
+
+          <div className="hidden lg:flex items-baseline gap-2.5 min-w-0">
+            <h2 className="text-base font-black tracking-tight truncate">{activeTeam.name}</h2>
+            <span
+              className={`text-xs font-semibold truncate tabular-nums ${
+                isDarkMode ? 'text-slate-300' : 'text-slate-500'
+              }`}
+            >
+              {m.opponent ? `vs ${m.opponent}` : 'Lineup Board'}
+              {m.doublesTime || m.singlesTime
+                ? ` · ${[m.doublesTime, m.singlesTime].filter(Boolean).join(' / ')}`
+                : ''}
+              {` · ${filledCourtsCount}/${activeTeam.courts.length} Courts Set`}
+            </span>
+          </div>
+        </div>
+
+        {/* Right Actions (Desktop includes primary Auto-Fill / Unlock CTA) */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden lg:block">
+            {isLineupLocked ? (
+              <button
+                type="button"
+                onClick={onToggleLineupLock}
+                aria-pressed={true}
+                aria-label="Unlock lineup"
+                {...btnProps('primary', 'sm', 'whitespace-nowrap shrink-0')}
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Unlock Lineup</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={smartAutoFillLineup}
+                {...btnProps('primary', 'sm', 'whitespace-nowrap shrink-0')}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Auto-Fill</span>
+              </button>
+            )}
+          </div>
 
           <button
             type="button"
-            onClick={() => subsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            aria-label={`Jump to Subs section (${sortedSubs.length})`}
-            {...btnProps('secondary', 'sm', 'tabular-nums whitespace-nowrap shrink-0')}
+            onClick={() => setIsHistoryOpen(true)}
+            aria-label="Player match history"
+            {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
           >
-            Subs ({sortedSubs.length})
+            <History className="w-3.5 h-3.5" />
+            <span>History</span>
           </button>
 
           {!isLineupLocked && (
@@ -490,7 +530,7 @@ export function LineupTab({
               <button
                 type="button"
                 onClick={() => setIsAddMenuOpen((o) => !o)}
-                aria-label="Lineup match options"
+                aria-label="Lineup options"
                 aria-haspopup="menu"
                 aria-expanded={isAddMenuOpen}
                 {...btnProps('secondary', 'icon')}
@@ -498,7 +538,33 @@ export function LineupTab({
                 <MoreHorizontal className="w-4 h-4" />
               </button>
               {isAddMenuOpen && (
-                <div role="menu" className={`absolute right-0 top-11 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                <div role="menu" className={`absolute right-0 top-11 w-48 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsAddMenuOpen(false);
+                      onToggleLineupLock();
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10 flex items-center gap-2"
+                  >
+                    <Lock className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                    <span>Lock Lineup</span>
+                  </button>
+                  {sortedSubs.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsAddMenuOpen(false);
+                        subsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="lg:hidden w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10 tabular-nums"
+                    >
+                      Jump to Subs ({sortedSubs.length})
+                    </button>
+                  )}
+                  <div className={`my-1 border-t ${borderLineClass}`} />
                   <button
                     type="button"
                     role="menuitem"
@@ -530,8 +596,8 @@ export function LineupTab({
 
       {/* ACTIVE SWAP BANNER */}
       {swapSource && !isLineupLocked && (
-        <div className="rounded-2xl bg-amber-500/15 border border-amber-400/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-sm font-bold text-amber-600 dark:text-amber-300 truncate">
+        <div className="shrink-0 lg:px-6 xl:px-8 lg:py-2.5 lg:border-b lg:border-amber-400/30 rounded-2xl lg:rounded-none bg-amber-500/15 border lg:border-0 border-amber-400/40 px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <span className="text-sm font-bold text-amber-700 dark:text-amber-300 truncate">
             Tap another slot to swap{srcPlayer ? ` ${srcPlayer.name}` : ''}
           </span>
           <button type="button" onClick={() => setSwapSource(null)} {...btnProps('secondary', 'sm', 'shrink-0')}>
@@ -540,322 +606,435 @@ export function LineupTab({
         </div>
       )}
 
-      {/* REFINED VERTICAL MATCH CARDS (SIDE-BY-SIDE WAVES ON WIDE SCREENS) */}
-      <div className={`grid grid-cols-1 ${waves.length > 1 ? 'lg:grid-cols-2' : 'lg:max-w-2xl lg:mx-auto lg:w-full'} gap-3.5 lg:gap-5 items-start`}>
-        {waves.map((group) => (
-          <section key={group.wave} className="space-y-2.5 min-w-0">
-            <div className="flex items-center justify-between px-1">
-              <h2 className={`text-xs font-extrabold uppercase tracking-wider ${subtleText}`}>{group.title}</h2>
-              {group.time && <span className={`text-xs font-bold tabular-nums ${subtleText}`}>{group.time}</span>}
-            </div>
+      {/* MAIN FULL-HEIGHT WORKSPACE: HORIZONTAL EQUAL-HEIGHT WAVE BANDS + RIGHT SUBS TOWER */}
+      <div className={`flex-1 flex flex-col gap-4 lg:gap-0 lg:grid lg:grid-cols-12 lg:divide-x ${dividerClass}`}>
+        {/* LEFT COLS: WAVE-BANDED EQUAL-HEIGHT COURT GRID */}
+        <div
+          className={`lg:col-span-9 flex flex-col gap-4 lg:gap-0 lg:divide-y ${dividerClass} ${
+            isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+          }`}
+        >
+          {waves.map((group) => (
+            <section
+              key={group.wave}
+              className="flex flex-col gap-2.5 md:gap-3.5 lg:gap-4 xl:gap-5 lg:p-5 xl:p-8 min-w-0"
+            >
+              <div className="flex items-center justify-between gap-3 px-1 lg:px-0 shrink-0">
+                <div className="flex items-baseline gap-2.5 min-w-0">
+                  <h3 className={`text-xs font-extrabold uppercase tracking-[0.14em] ${subtleText}`}>
+                    {group.title}
+                  </h3>
+                  <span className={`hidden md:inline text-xs font-semibold tabular-nums ${subtleText}`}>
+                    · {group.courts.length} {group.courts.length === 1 ? 'Court' : 'Courts'}
+                  </span>
+                </div>
+                {group.time && (
+                  <span className={`text-xs font-extrabold tabular-nums ${subtleText}`}>{group.time}</span>
+                )}
+              </div>
 
-            {group.courts.map((court) => {
-              const targetSlot: TimeSlot = court.timeSlot === '1st Hr' ? '2nd Hr' : '1st Hr';
-              const targetTime = (targetSlot === '1st Hr' ? m.doublesTime : m.singlesTime).trim();
-              const moveLabel = targetTime
-                ? `Move to ${targetTime}`
-                : targetSlot === '1st Hr'
-                  ? 'Move to 1st Hour'
-                  : 'Move to 2nd Hour';
+              <div
+                className={`grid grid-cols-1 gap-3 md:gap-4 phone-landscape:gap-3 xl:gap-5 items-start ${
+                  group.courts.length === 1
+                    ? 'md:grid-cols-1 md:max-w-xl'
+                    : group.courts.length >= 3
+                      ? 'md:grid-cols-2 phone-landscape:grid-cols-2 2xl:grid-cols-3'
+                      : 'md:grid-cols-2 phone-landscape:grid-cols-2'
+                }`}
+              >
+                {group.courts.map((court) => {
+                  const isSingles = court.type === 'Singles';
+                  const isFilled = court.slots.length > 0 && court.slots.every(Boolean);
+                  const targetSlot: TimeSlot = court.timeSlot === '1st Hr' ? '2nd Hr' : '1st Hr';
+                  const targetTime = (targetSlot === '1st Hr' ? m.doublesTime : m.singlesTime).trim();
+                  const moveLabel = targetTime
+                    ? `Move to ${targetTime}`
+                    : targetSlot === '1st Hr'
+                      ? 'Move to 1st Hour'
+                      : 'Move to 2nd Hour';
 
-              return (
-                <div key={court.id} className={`rounded-2xl border shadow-sm p-3.5 relative ${cardSurface}`}>
-                  <div className={`flex items-center justify-between gap-2 pb-1.5 border-b ${borderLineClass}`}>
-                    <span
-                      className="text-xs font-black uppercase tracking-wide"
-                      style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                  return (
+                    <div
+                      key={court.id}
+                      className={`relative rounded-2xl border p-3.5 md:p-4 phone-landscape:p-3 flex flex-col transition ${cardSurface} ${
+                        isSingles ? 'md:min-h-[156px] phone-landscape:min-h-0' : 'md:min-h-[228px] phone-landscape:min-h-0'
+                      } ${
+                        isDarkMode
+                          ? 'lg:bg-[#0F1B2E] lg:border-slate-800'
+                          : 'lg:bg-[#F8FAFC] lg:border-slate-200/90'
+                      }`}
                     >
-                      {court.label}
-                    </span>
-
-                    {!isLineupLocked && (
-                      <div data-court-menu className="relative shrink-0">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenCourtMenuId((id) => (id === court.id ? null : court.id));
-                          }}
-                          aria-label={`Court options for ${court.label}`}
-                          aria-haspopup="menu"
-                          aria-expanded={openCourtMenuId === court.id}
-                          className={`w-10 h-10 -mr-1.5 rounded-full flex items-center justify-center transition ${
-                            isDarkMode
-                              ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                              : 'text-slate-400 hover:text-slate-900 hover:bg-slate-200/70'
-                          }`}
-                        >
-                          <MoreHorizontal className="w-4 h-4" />
-                        </button>
-                        {openCourtMenuId === court.id && (
-                          <div role="menu" className={`absolute right-0 top-10 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => moveCourtTimeSlot(court.id, targetSlot)}
-                              className="w-full px-3.5 py-2.5 text-left text-sm font-semibold hover:bg-slate-500/10 whitespace-nowrap"
-                            >
-                              {moveLabel}
-                            </button>
-                            <div className={`my-1 border-t ${borderLineClass}`} />
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => removeCourt(court.id)}
-                              className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
-                            >
-                              Remove Match
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className={`divide-y ${dividerClass}`}>
-                    {court.slots.map((pid, idx) => {
-                      const player = activeTeam.players.find((pl) => pl.id === pid);
-                      const pStat = player ? playerStats[player.id] || { totalPlayed: 0, timesOut: 0 } : null;
-                      const isSwapSelected =
-                        swapSource && swapSource.courtId === court.id && swapSource.slotIdx === idx;
-                      const isDragSource =
-                        dragState?.source.kind === 'slot' &&
-                        dragState.source.courtId === court.id &&
-                        dragState.source.slotIdx === idx;
-                      const isDropTarget =
-                        dragState?.target?.kind === 'slot' &&
-                        dragState.target.courtId === court.id &&
-                        dragState.target.slotIdx === idx;
-
-                      return (
-                        <div
-                          key={idx}
-                          data-drop-slot="true"
-                          data-court-id={court.id}
-                          data-slot-idx={idx}
-                          className="py-1"
-                        >
+                      {/* Court Header Strip with Regulation Mini Court */}
+                      <div className={`relative z-20 flex items-center justify-between gap-2 pb-2.5 border-b ${borderLineClass}`}>
+                        <div className="flex items-center gap-2 min-w-0">
                           <div
-                            className="-mx-1.5 px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 transition-all"
-                            style={
-                              isDropTarget
-                                ? {
-                                    backgroundColor: isDarkMode
-                                      ? `${theme.accent400}22`
-                                      : `${theme.dark900}12`,
-                                    boxShadow: `inset 0 0 0 2px ${
-                                      isDarkMode ? theme.accent400 : theme.dark900
-                                    }`
-                                  }
-                                : isDragSource
-                                  ? {
-                                      backgroundColor: isDarkMode
-                                        ? 'rgba(251, 191, 36, 0.16)'
-                                        : 'rgba(245, 158, 11, 0.14)',
-                                      boxShadow: isDarkMode
-                                        ? 'inset 0 0 0 2px #FBBF24'
-                                        : 'inset 0 0 0 2px #D97706'
-                                    }
-                                  : undefined
-                            }
+                            aria-hidden="true"
+                            className={`hidden md:block w-[36px] h-[20px] xl:w-[44px] xl:h-[24px] rounded-[4px] overflow-hidden border shrink-0 ${
+                              isDarkMode ? 'border-white/15' : 'border-black/15'
+                            }`}
                           >
-                            <button
-                              type="button"
-                              onPointerDown={(e) => {
-                                if (player) {
-                                  handleStartHoldDrag(
-                                    e,
-                                    { kind: 'slot', courtId: court.id, slotIdx: idx },
-                                    player.name,
-                                    player.gender || ''
-                                  );
-                                }
-                              }}
-                              onContextMenu={(e) => {
-                                if (!isLineupLocked && player) e.preventDefault();
-                              }}
-                              onClick={() => {
-                                if (justDraggedRef.current) return;
-                                if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                                if (isLineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
-                                if (swapSource) {
-                                  handleSwapTap(court.id, idx);
-                                } else {
-                                  setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
-                                }
-                              }}
-                              className={`flex-1 min-w-0 min-h-[48px] px-1.5 py-0.5 rounded-xl text-left flex flex-col justify-center select-none transition ${
-                                isSwapSelected
-                                  ? 'bg-amber-400/20 ring-2 ring-amber-400 px-2.5'
-                                  : isLineupLocked
-                                    ? 'cursor-default'
-                                    : isDragSource || isDropTarget
-                                      ? ''
-                                      : isDarkMode
-                                        ? 'hover:bg-slate-800/70'
-                                        : 'hover:bg-slate-100/80'
-                              }`}
-                            >
-                              {player && pStat ? (
-                                <>
-                                  <div className="flex items-baseline gap-1.5 min-w-0">
-                                    <span className="text-[15px] font-extrabold leading-snug truncate">{player.name}</span>
-                                    {player.gender && (
-                                      <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{player.gender}</span>
-                                    )}
-                                  </div>
-                                  <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
-                                    Played {pStat.totalPlayed} · Out {pStat.timesOut}
-                                  </span>
-                                </>
-                              ) : isLineupLocked ? (
-                                <span className={`text-sm font-semibold ${subtleText}`}>Open</span>
-                              ) : (
-                                <span className="text-sm font-bold text-amber-600 dark:text-amber-300">
-                                  + Assign player
-                                </span>
-                              )}
-                            </button>
+                            <TennisCourtSvg
+                              courtType={court.type}
+                              isDarkMode={isDarkMode}
+                              className="w-full h-full"
+                            />
+                          </div>
+                          <span
+                            className="text-xs xl:text-sm font-black uppercase tracking-wide whitespace-nowrap"
+                            style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                          >
+                            {court.label}
+                          </span>
+                        </div>
 
-                            {!isLineupLocked && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span
+                            className={`hidden md:inline text-[11px] font-black uppercase tracking-wide ${
+                              isFilled
+                                ? isDarkMode
+                                  ? 'text-emerald-400'
+                                  : 'text-emerald-700'
+                                : isDarkMode
+                                  ? 'text-amber-300'
+                                  : 'text-amber-700'
+                            }`}
+                          >
+                            {isFilled ? 'Set' : 'Open'}
+                          </span>
+
+                          {!isLineupLocked && (
+                            <div data-court-menu className="relative shrink-0">
                               <button
                                 type="button"
-                                onClick={() => handleSwapTap(court.id, idx)}
-                                aria-label={`Swap ${player ? player.name : 'open spot'}`}
-                                aria-pressed={Boolean(isSwapSelected)}
-                                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition ${
-                                  isSwapSelected
-                                    ? 'shadow-sm'
-                                    : isDarkMode
-                                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                                      : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100'
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenCourtMenuId((id) => (id === court.id ? null : court.id));
+                                }}
+                                aria-label={`Court options for ${court.label}`}
+                                aria-haspopup="menu"
+                                aria-expanded={openCourtMenuId === court.id}
+                                className={`w-8 h-8 -mr-1.5 rounded-full flex items-center justify-center transition ${
+                                  isDarkMode
+                                    ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                                    : 'text-slate-400 hover:text-slate-900 hover:bg-slate-200/70'
                                 }`}
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
+                              {openCourtMenuId === court.id && (
+                                <div role="menu" className={`absolute right-0 top-9 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => moveCourtTimeSlot(court.id, targetSlot)}
+                                    className="w-full px-3.5 py-2.5 text-left text-sm font-semibold hover:bg-slate-500/10 whitespace-nowrap"
+                                  >
+                                    {moveLabel}
+                                  </button>
+                                  <div className={`my-1 border-t ${borderLineClass}`} />
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => removeCourt(court.id)}
+                                    className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
+                                  >
+                                    Remove Match
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Player Slot Rows */}
+                      <div className={`relative z-10 flex-1 flex flex-col justify-center divide-y ${dividerClass}`}>
+                        {court.slots.map((pid, idx) => {
+                          const player = activeTeam.players.find((pl) => pl.id === pid);
+                          const pStat = player ? playerStats[player.id] : undefined;
+                          const isSwapSelected =
+                            swapSource && swapSource.courtId === court.id && swapSource.slotIdx === idx;
+                          const isDragSource =
+                            dragState?.source.kind === 'slot' &&
+                            dragState.source.courtId === court.id &&
+                            dragState.source.slotIdx === idx;
+                          const isDropTarget =
+                            dragState?.target?.kind === 'slot' &&
+                            dragState.target.courtId === court.id &&
+                            dragState.target.slotIdx === idx;
+
+                          return (
+                            <div
+                              key={idx}
+                              data-drop-slot="true"
+                              data-court-id={court.id}
+                              data-slot-idx={idx}
+                              className="py-1.5"
+                            >
+                              <div
+                                className="-mx-1 px-1.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 transition-all"
                                 style={
-                                  isSwapSelected
-                                    ? { backgroundColor: theme.dark900, color: theme.accent400 }
-                                    : undefined
+                                  isDropTarget
+                                    ? {
+                                        backgroundColor: isDarkMode
+                                          ? `${theme.accent400}22`
+                                          : `${theme.dark900}12`,
+                                        boxShadow: `inset 0 0 0 2px ${
+                                          isDarkMode ? theme.accent400 : theme.dark900
+                                        }`
+                                      }
+                                    : isDragSource
+                                      ? {
+                                          backgroundColor: isDarkMode
+                                            ? 'rgba(251, 191, 36, 0.16)'
+                                            : 'rgba(245, 158, 11, 0.14)',
+                                          boxShadow: isDarkMode
+                                            ? 'inset 0 0 0 2px #FBBF24'
+                                            : 'inset 0 0 0 2px #D97706'
+                                        }
+                                      : undefined
                                 }
                               >
-                                <ArrowLeftRight className="w-4 h-4" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-        ))}
-      </div>
+                                <button
+                                  type="button"
+                                  onPointerDown={(e) => {
+                                    if (player) {
+                                      handleStartHoldDrag(
+                                        e,
+                                        { kind: 'slot', courtId: court.id, slotIdx: idx },
+                                        player.name,
+                                        player.gender || ''
+                                      );
+                                    }
+                                  }}
+                                  onContextMenu={(e) => {
+                                    if (!isLineupLocked && player) e.preventDefault();
+                                  }}
+                                  onClick={() => {
+                                    if (justDraggedRef.current) return;
+                                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                                    if (isLineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
+                                    if (swapSource) {
+                                      handleSwapTap(court.id, idx);
+                                    } else {
+                                      setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
+                                    }
+                                  }}
+                                  className={`flex-1 min-w-0 min-h-[48px] px-1 py-0.5 rounded-xl text-left flex flex-col justify-center select-none transition ${
+                                    isSwapSelected
+                                      ? 'bg-amber-400/20 ring-2 ring-amber-400 px-2'
+                                      : isLineupLocked
+                                        ? 'cursor-default'
+                                        : isDragSource || isDropTarget
+                                          ? ''
+                                          : isDarkMode
+                                            ? 'hover:bg-white/5'
+                                            : 'hover:bg-white'
+                                  }`}
+                                >
+                                  {player ? (
+                                    <>
+                                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0 min-w-0">
+                                        <span className="text-sm xl:text-[15px] font-extrabold leading-snug break-words">
+                                          {player.name}
+                                        </span>
+                                        {player.gender && (
+                                          <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
+                                            {player.gender}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
+                                        {formatPlayerHistorySummary(pStat)}
+                                      </span>
+                                    </>
+                                  ) : isLineupLocked ? (
+                                    <span className={`text-sm font-semibold ${subtleText}`}>Open</span>
+                                  ) : (
+                                    <span className="text-sm font-bold text-amber-700 dark:text-amber-300">
+                                      + Assign player
+                                    </span>
+                                  )}
+                                </button>
 
-      {/* SUBS SECTION BELOW SINGLES (ALSO A DROP TARGET TO UNASSIGN) */}
-      <section ref={subsSectionRef} data-drop-subs="true" className="space-y-2.5 scroll-mt-20">
-        <div className="flex items-center justify-between px-1 gap-2">
-          <h2 className={`text-xs font-extrabold uppercase tracking-wider ${subtleText}`}>
-            Subs ({sortedSubs.length})
-          </h2>
-          {isDraggingFromSlot ? (
-            <span
-              className="text-xs font-extrabold"
-              style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-            >
-              Drop here to move to Subs
-            </span>
-          ) : (
-            sortedSubs.length > 0 && (
-              <span className={`text-xs font-semibold ${subtleText}`}>
-                {isLineupLocked ? 'Available · Unassigned' : 'Hold & drag to a court'}
-              </span>
-            )
-          )}
+                                {!isLineupLocked && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSwapTap(court.id, idx)}
+                                    aria-label={`Swap ${player ? player.name : 'open spot'}`}
+                                    aria-pressed={Boolean(isSwapSelected)}
+                                    className={`w-9 h-9 xl:w-10 xl:h-10 rounded-xl flex items-center justify-center shrink-0 transition ${
+                                      isSwapSelected
+                                        ? 'shadow-sm'
+                                        : isDarkMode
+                                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
+                                          : 'text-slate-400 hover:text-slate-900 hover:bg-white'
+                                    }`}
+                                    style={
+                                      isSwapSelected
+                                        ? isDarkMode
+                                          ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                          : { backgroundColor: theme.dark900, color: theme.accent400 }
+                                        : undefined
+                                    }
+                                  >
+                                    <ArrowLeftRight className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
 
-        <div
-          className={`rounded-2xl border shadow-sm overflow-hidden divide-y transition-all ${dividerClass} ${cardSurface}`}
+        {/* RIGHT COLS: BENCH / SUBS DUGOUT TOWER ON DESKTOP (lg+) */}
+        <section
+          ref={subsSectionRef}
+          data-drop-subs="true"
+          className={`lg:col-span-3 min-w-0 scroll-mt-20 flex flex-col rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden transition-all ${cardSurface} ${
+            isDarkMode ? 'lg:bg-[#0F1B2E] lg:text-white' : 'lg:bg-[#F4F6FA] lg:text-slate-900'
+          }`}
           style={
             isDraggingOverSubs
               ? {
-                  borderColor: isDarkMode ? theme.accent400 : theme.dark900,
-                  backgroundColor: isDarkMode ? `${theme.accent400}1A` : `${theme.dark900}0D`,
-                  boxShadow: `0 0 0 2px ${isDarkMode ? theme.accent400 : theme.dark900}`
+                  boxShadow: `inset 0 0 0 2px ${isDarkMode ? theme.accent400 : theme.dark900}`
                 }
               : isDraggingFromSlot
                 ? {
-                    borderStyle: 'dashed',
-                    borderColor: isDarkMode ? `${theme.accent400}80` : `${theme.dark900}66`
+                    boxShadow: `inset 0 0 0 2px ${isDarkMode ? `${theme.accent400}88` : `${theme.dark900}66`}`
                   }
                 : undefined
           }
         >
-          {sortedSubs.length === 0 ? (
-            <div className={`px-3.5 py-3 text-sm font-semibold ${subtleText}`}>
-              {isDraggingFromSlot ? 'Drop player here to move to Subs' : 'All available players assigned'}
+          <div
+            className={`px-4 lg:px-6 py-3 lg:py-4 border-b flex items-center justify-between gap-2 shrink-0 ${borderLineClass} ${
+              isDarkMode ? 'lg:border-white/10' : 'lg:border-slate-200'
+            }`}
+          >
+            <div>
+              <h3
+                className={`text-xs font-extrabold uppercase tracking-[0.14em] ${subtleText} ${
+                  isDarkMode ? 'lg:text-slate-400' : 'lg:text-slate-500'
+                }`}
+              >
+                Bench · Subs ({sortedSubs.length})
+              </h3>
+              <p
+                className={`hidden lg:block text-xs mt-0.5 ${
+                  isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                }`}
+              >
+                {isDraggingFromSlot
+                  ? 'Drop anywhere here to bench'
+                  : isLineupLocked
+                    ? 'Available · Unassigned'
+                    : 'Hold & drag onto any court'}
+              </p>
             </div>
-          ) : (
-            sortedSubs.map((sub) => {
-              const sStat = playerStats[sub.id] || { totalPlayed: 0, timesOut: 0 };
-              const isSubBeingDragged =
-                dragState?.source.kind === 'sub' && dragState.source.playerId === sub.id;
+            {isDraggingFromSlot && (
+              <span
+                className="text-xs font-extrabold shrink-0"
+                style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+              >
+                Drop here
+              </span>
+            )}
+          </div>
 
-              return (
-                <div key={sub.id} className="px-1.5 py-1">
+          <div
+            className={`flex-1 divide-y ${dividerClass} ${
+              sortedSubs.length > 1
+                ? 'md:divide-y-0 md:grid md:grid-cols-2 phone-landscape:divide-y-0 phone-landscape:grid phone-landscape:grid-cols-2 lg:block lg:divide-y'
+                : ''
+            } ${isDarkMode ? 'lg:divide-white/10' : 'lg:divide-slate-200/90'}`}
+          >
+            {sortedSubs.length === 0 ? (
+              <div className={`px-4 lg:px-6 py-6 text-sm font-semibold ${subtleText}`}>
+                {isDraggingFromSlot ? 'Drop player here to move to Subs' : 'All available players assigned'}
+              </div>
+            ) : (
+              sortedSubs.map((sub, sIdx) => {
+                const sStat = playerStats[sub.id];
+                const isSubBeingDragged =
+                  dragState?.source.kind === 'sub' && dragState.source.playerId === sub.id;
+
+                return (
                   <div
-                    onPointerDown={(e) => {
-                      handleStartHoldDrag(
-                        e,
-                        { kind: 'sub', playerId: sub.id },
-                        sub.name,
-                        sub.gender || ''
-                      );
-                    }}
-                    onContextMenu={(e) => {
-                      if (!isLineupLocked) e.preventDefault();
-                    }}
-                    className={`px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 select-none transition-all ${
-                      isLineupLocked ? '' : 'cursor-grab active:cursor-grabbing'
+                    key={sub.id}
+                    className={`px-2 lg:px-3 py-1.5 ${
+                      sortedSubs.length > 1
+                        ? `md:border-b phone-landscape:border-b lg:border-b-0 ${sIdx % 2 === 0 ? 'md:border-r phone-landscape:border-r lg:border-r-0' : ''} ${borderLineClass}`
+                        : ''
                     }`}
-                    style={
-                      isSubBeingDragged
-                        ? {
-                            backgroundColor: isDarkMode
-                              ? 'rgba(251, 191, 36, 0.16)'
-                              : 'rgba(245, 158, 11, 0.14)',
-                            boxShadow: isDarkMode
-                              ? 'inset 0 0 0 2px #FBBF24'
-                              : 'inset 0 0 0 2px #D97706'
-                          }
-                        : undefined
-                    }
                   >
-                    <div className="flex items-baseline gap-1.5 min-w-0">
-                      <span className="text-[15px] font-extrabold leading-snug break-words">{sub.name}</span>
-                      {sub.gender && (
-                        <span className={`text-xs font-bold shrink-0 ${subtleText}`}>{sub.gender}</span>
-                      )}
+                    <div
+                      onPointerDown={(e) => {
+                        handleStartHoldDrag(
+                          e,
+                          { kind: 'sub', playerId: sub.id },
+                          sub.name,
+                          sub.gender || ''
+                        );
+                      }}
+                      onContextMenu={(e) => {
+                        if (!isLineupLocked) e.preventDefault();
+                      }}
+                      className={`px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 select-none transition-all ${
+                        isLineupLocked
+                          ? ''
+                          : isDarkMode
+                            ? 'cursor-grab active:cursor-grabbing hover:bg-white/10'
+                            : 'cursor-grab active:cursor-grabbing hover:bg-slate-100 lg:hover:bg-white'
+                      }`}
+                      style={
+                        isSubBeingDragged
+                          ? {
+                              backgroundColor: 'rgba(251, 191, 36, 0.16)',
+                              boxShadow: 'inset 0 0 0 2px #FBBF24'
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0 min-w-0">
+                          <span className="text-[15px] lg:text-sm font-extrabold leading-snug break-words">
+                            {sub.name}
+                          </span>
+                          {sub.gender && (
+                            <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
+                              {sub.gender}
+                            </span>
+                          )}
+                        </div>
+                        <span className={`block text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
+                          {formatPlayerHistorySummary(sStat)}
+                        </span>
+                      </div>
                     </div>
-                    <span className={`text-xs font-medium tabular-nums shrink-0 ${subtleText}`}>
-                      Played {sStat.totalPlayed} · Out {sStat.timesOut}
-                    </span>
                   </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </div>
 
       {/* PINNED TOP DRAG STATUS BAR */}
       {dragState && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 px-3.5 lg:px-6 pt-2 pointer-events-none"
+          className="fixed inset-x-0 phone-landscape:left-[calc(4rem+env(safe-area-inset-left))] lg:left-56 xl:left-64 top-[calc(3.5rem+env(safe-area-inset-top))] phone-landscape:top-2 lg:top-14 z-40 px-3.5 md:px-6 xl:px-8 pt-2 phone-landscape:pt-0 lg:pt-0 pointer-events-none"
         >
           <div
-            className="max-w-lg lg:max-w-5xl mx-auto px-3.5 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3"
+            className="max-w-lg md:max-w-3xl phone-landscape:max-w-none lg:max-w-none mx-auto px-4 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3"
             style={{
               backgroundColor: theme.dark900,
               borderColor: `${theme.accent400}88`,
@@ -865,7 +1044,7 @@ export function LineupTab({
             <div className="flex items-center gap-2 min-w-0">
               <span
                 aria-hidden="true"
-                className="w-2 h-2 rounded-full shrink-0 animate-pulse"
+                className="w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: theme.accent400 }}
               />
               <span className="text-xs font-extrabold truncate">
@@ -881,6 +1060,17 @@ export function LineupTab({
             </span>
           </div>
         </div>
+      )}
+      {/* IN-LINEUP PLAYER MATCH HISTORY SHEET */}
+      {isHistoryOpen && (
+        <PlayerHistoryModal
+          activeTeam={activeTeam}
+          playerStats={playerStats}
+          onClose={() => setIsHistoryOpen(false)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
       )}
     </div>
   );

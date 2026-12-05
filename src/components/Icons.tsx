@@ -28,23 +28,23 @@ const IconBase = ({ children, className = 'w-4 h-4', viewBox = '0 0 24 24', styl
   </svg>
 );
 
-export const Home = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Home = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
     <polyline points="9 22 9 12 15 12 15 22" />
   </IconBase>
 );
 
-export const TennisBall = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const TennisBall = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <circle cx="12" cy="12" r="9" />
     <path d="M5.5 7c3.3 2 3.3 8 0 10" />
     <path d="M18.5 7c-3.3 2-3.3 8 0 10" />
   </IconBase>
 );
 
-export const Users = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Users = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
     <circle cx="9" cy="7" r="4" />
     <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
@@ -52,8 +52,8 @@ export const Users = ({ className }: IconProps) => (
   </IconBase>
 );
 
-export const LayoutGrid = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const LayoutGrid = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <rect x="3" y="3" width="7" height="7" rx="1" />
     <rect x="14" y="3" width="7" height="7" rx="1" />
     <rect x="14" y="14" width="7" height="7" rx="1" />
@@ -61,8 +61,8 @@ export const LayoutGrid = ({ className }: IconProps) => (
   </IconBase>
 );
 
-export const Send = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Send = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <line x1="22" y1="2" x2="11" y2="13" />
     <polygon points="22 2 15 22 11 13 2 9 22 2" />
   </IconBase>
@@ -74,20 +74,20 @@ export const ChevronDown = ({ className, style }: IconProps) => (
   </IconBase>
 );
 
-export const ChevronLeft = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const ChevronLeft = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <polyline points="15 18 9 12 15 6" />
   </IconBase>
 );
 
-export const ChevronRight = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const ChevronRight = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <polyline points="9 18 15 12 9 6" />
   </IconBase>
 );
 
-export const Sun = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Sun = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <circle cx="12" cy="12" r="5" />
     <line x1="12" y1="1" x2="12" y2="3" />
     <line x1="12" y1="21" x2="12" y2="23" />
@@ -100,101 +100,95 @@ export const Sun = ({ className }: IconProps) => (
   </IconBase>
 );
 
-export const Moon = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Moon = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
   </IconBase>
 );
 
-export const Settings = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Settings = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <circle cx="12" cy="12" r="3" />
     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
   </IconBase>
 );
 
-export const RotateCcw = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const RotateCcw = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <polyline points="1 4 1 10 7 10" />
     <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
   </IconBase>
 );
 
-export const X = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const X = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <line x1="18" y1="6" x2="6" y2="18" />
     <line x1="6" y1="6" x2="18" y2="18" />
   </IconBase>
 );
 
-export const Copy = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Copy = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
   </IconBase>
 );
 
-export const Download = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Download = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
     <polyline points="7 10 12 15 17 10" />
     <line x1="12" y1="15" x2="12" y2="3" />
   </IconBase>
 );
 
-export const Share = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Share = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
     <polyline points="16 6 12 2 8 6" />
     <line x1="12" y1="2" x2="12" y2="15" />
   </IconBase>
 );
 
-export const Zap = ({ className }: IconProps) => (
-  <IconBase className={className}>
-    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-  </IconBase>
-);
-
-export const Sparkles = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Sparkles = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
   </IconBase>
 );
 
-export const MoreHorizontal = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const MoreHorizontal = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <circle cx="12" cy="12" r="1" />
     <circle cx="19" cy="12" r="1" />
     <circle cx="5" cy="12" r="1" />
   </IconBase>
 );
 
-export const ArrowRight = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const ArrowRight = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <line x1="5" y1="12" x2="19" y2="12" />
     <polyline points="12 5 19 12 12 19" />
   </IconBase>
 );
 
-export const Info = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Info = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <circle cx="12" cy="12" r="10" />
     <line x1="12" y1="16" x2="12" y2="12" />
     <line x1="12" y1="8" x2="12.01" y2="8" />
   </IconBase>
 );
 
-export const Upload = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Upload = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
     <polyline points="17 8 12 3 7 8" />
     <line x1="12" y1="3" x2="12" y2="15" />
   </IconBase>
 );
 
-export const Calendar = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Calendar = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
     <line x1="16" y1="2" x2="16" y2="6" />
     <line x1="8" y1="2" x2="8" y2="6" />
@@ -202,8 +196,8 @@ export const Calendar = ({ className }: IconProps) => (
   </IconBase>
 );
 
-export const Trash = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Trash = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <polyline points="3 6 5 6 21 6" />
     <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
     <path d="M10 11v6" />
@@ -212,8 +206,8 @@ export const Trash = ({ className }: IconProps) => (
   </IconBase>
 );
 
-export const ArrowLeftRight = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const ArrowLeftRight = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <polyline points="17 2 21 6 17 10" />
     <line x1="3" y1="6" x2="21" y2="6" />
     <polyline points="7 22 3 18 7 14" />
@@ -221,14 +215,14 @@ export const ArrowLeftRight = ({ className }: IconProps) => (
   </IconBase>
 );
 
-export const MessageSquare = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const MessageSquare = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
   </IconBase>
 );
 
-export const Phone = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Phone = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
   </IconBase>
 );
@@ -239,35 +233,35 @@ export const Check = ({ className, style }: IconProps) => (
   </IconBase>
 );
 
-export const Cloud = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Cloud = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
   </IconBase>
 );
 
-export const Clock = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Clock = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <circle cx="12" cy="12" r="10" />
     <polyline points="12 6 12 12 16 14" />
   </IconBase>
 );
 
-export const Lock = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Lock = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
     <path d="M7 11V7a5 5 0 0 1 10 0v4" />
   </IconBase>
 );
 
-export const Unlock = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Unlock = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
     <path d="M7 11V7a5 5 0 0 1 9.9-1" />
   </IconBase>
 );
 
-export const Palette = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Palette = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
     <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
     <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
@@ -276,8 +270,8 @@ export const Palette = ({ className }: IconProps) => (
   </IconBase>
 );
 
-export const GoogleG = ({ className = 'w-5 h-5' }: IconProps) => (
-  <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+export const GoogleG = ({ className = 'w-5 h-5', style }: IconProps) => (
+  <svg className={className} style={style} viewBox="0 0 24 24" aria-hidden="true">
     <path
       fill="#4285F4"
       d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -297,26 +291,52 @@ export const GoogleG = ({ className = 'w-5 h-5' }: IconProps) => (
   </svg>
 );
 
-export const Bell = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Bell = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
   </IconBase>
 );
 
-export const RefreshCw = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const RefreshCw = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <polyline points="23 4 23 10 17 10" />
     <polyline points="1 20 1 14 7 14" />
     <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
   </IconBase>
 );
 
-export const Plus = ({ className }: IconProps) => (
-  <IconBase className={className}>
+export const Plus = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
     <line x1="12" y1="5" x2="12" y2="19" />
     <line x1="5" y1="12" x2="19" y2="12" />
   </IconBase>
 );
 
+export const Trophy = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+    <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+    <path d="M4 22h16" />
+    <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+    <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+    <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+  </IconBase>
+);
 
+export const UserPlus = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+    <circle cx="8.5" cy="7" r="4" />
+    <line x1="20" y1="8" x2="20" y2="14" />
+    <line x1="23" y1="11" x2="17" y2="11" />
+  </IconBase>
+);
+
+export const History = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M12 7v5l4 2" />
+  </IconBase>
+);

@@ -1,13 +1,85 @@
 import { useEffect, useRef } from 'react';
 import type { AppTheme, BtnPropsFn, BtnSize, BtnVariant, UiStyles } from '../types';
 
-export const useDialogFocus = () => {
+const escapeHandlers: Array<() => void> = [];
+let escapeListenerAttached = false;
+
+const handleGlobalDialogEscape = (e: KeyboardEvent) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || escapeHandlers.length === 0) return;
+  const topHandler = escapeHandlers[escapeHandlers.length - 1];
+  e.preventDefault();
+  topHandler();
+};
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(', ');
+
+const getFocusableElements = (container: HTMLElement): HTMLElement[] =>
+  Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('inert') && el.getAttribute('aria-hidden') !== 'true' && el.offsetParent !== null
+  );
+
+export const useDialogFocus = (onClose?: () => void) => {
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
+    const container = dialogRef.current;
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialogRef.current?.focus({ preventScroll: true });
+    container?.focus({ preventScroll: true });
+
+    const handleTrapTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !container) return;
+      const focusables = getFocusableElements(container);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        container.focus({ preventScroll: true });
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+      if (e.shiftKey) {
+        if (!active || active === first || !container.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !container.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    container?.addEventListener('keydown', handleTrapTab);
+
+    let handler: (() => void) | null = null;
+    if (onCloseRef.current) {
+      handler = () => onCloseRef.current?.();
+      escapeHandlers.push(handler);
+      if (!escapeListenerAttached) {
+        document.addEventListener('keydown', handleGlobalDialogEscape);
+        escapeListenerAttached = true;
+      }
+    }
+
     return () => {
+      container?.removeEventListener('keydown', handleTrapTab);
+      if (handler) {
+        const idx = escapeHandlers.lastIndexOf(handler);
+        if (idx !== -1) escapeHandlers.splice(idx, 1);
+        if (escapeHandlers.length === 0 && escapeListenerAttached) {
+          document.removeEventListener('keydown', handleGlobalDialogEscape);
+          escapeListenerAttached = false;
+        }
+      }
       previouslyFocused?.focus?.({ preventScroll: true });
     };
   }, []);
@@ -17,26 +89,26 @@ export const useDialogFocus = () => {
 
 export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
   const cardSurface = isDarkMode
-    ? 'bg-slate-900 border-slate-800 text-slate-100'
-    : 'bg-white border-slate-200/80 text-slate-900';
+    ? 'bg-[#0F1B2E] border-slate-800 text-slate-100'
+    : 'bg-white border-slate-200/90 text-slate-900';
   const mutedSurface = isDarkMode
-    ? 'bg-slate-800/80 border-slate-700 text-slate-200'
-    : 'bg-slate-50 border-slate-200/80 text-slate-700';
+    ? 'bg-[#132238]/85 border-slate-700/80 text-slate-200'
+    : 'bg-[#F4F6FA] border-slate-200/80 text-slate-700';
   const inputSurface = isDarkMode
-    ? 'bg-slate-950 border-slate-700 text-slate-100'
-    : 'bg-white border-slate-200 text-slate-900';
+    ? 'bg-[#070E1A] border-slate-700/90 text-slate-100'
+    : 'bg-white border-slate-200/90 text-slate-900';
   const subtleText = isDarkMode ? 'text-slate-400' : 'text-slate-500';
-  const dividerClass = isDarkMode ? 'divide-slate-800' : 'divide-slate-200/75';
-  const borderLineClass = isDarkMode ? 'border-slate-800' : 'border-slate-200/80';
+  const dividerClass = isDarkMode ? 'divide-slate-800' : 'divide-slate-200/80';
+  const borderLineClass = isDarkMode ? 'border-slate-800' : 'border-slate-200/90';
   const segmentedTrack = isDarkMode
-    ? 'bg-slate-800/90 border border-slate-700/60'
-    : 'bg-slate-100 border border-slate-200/70';
+    ? 'bg-[#0B1424] border border-slate-700/75'
+    : 'bg-[#EEF1F6] border border-slate-200/80';
 
   const segmentedTabProps = (active: boolean, extraClass = '') => {
     if (active) {
       return {
         className: `min-h-[36px] rounded-lg transition shadow-sm font-extrabold ${
-          isDarkMode ? 'bg-slate-950' : 'bg-white text-slate-900'
+          isDarkMode ? 'bg-[#132238]' : 'bg-white text-slate-900'
         } ${extraClass}`.trim(),
         style: isDarkMode ? { color: theme.accent400 } : undefined
       };
@@ -61,7 +133,7 @@ export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
     const sizeClass = sizes[size] || sizes.md;
     if (variant === 'primary') {
       return {
-        className: `${base} border-transparent shadow-sm ${sizeClass} ${extraClass}`.trim(),
+        className: `${base} border-transparent shadow-sm hover:brightness-95 ${sizeClass} ${extraClass}`.trim(),
         style: isDarkMode
           ? { backgroundColor: theme.accent400, color: theme.accentText }
           : { backgroundColor: theme.dark900, color: theme.accent400 }
