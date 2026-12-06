@@ -55,6 +55,7 @@ interface LineupTabProps {
   removeCourt: (courtId: string) => void;
   handleSwapTap: (courtId: string, slotIdx: number) => void;
   onLineupDrop: (source: LineupDragSource, target: LineupDropTarget) => void;
+  hasTopTeamBar?: boolean;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -79,6 +80,7 @@ export function LineupTab({
   removeCourt,
   handleSwapTap,
   onLineupDrop,
+  hasTopTeamBar = false,
   isDarkMode,
   theme,
   ui
@@ -441,7 +443,7 @@ export function LineupTab({
     <div className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0">
       {/* TOP TOOLBAR BAR (EDGE-TO-EDGE ON DESKTOP lg+) */}
       <div
-        className={`relative z-30 shrink-0 flex items-center justify-between gap-3 lg:px-6 xl:px-8 lg:py-3.5 lg:border-b ${
+        className={`relative z-[25] shrink-0 flex items-center justify-between gap-3 lg:px-6 xl:px-8 lg:py-3.5 lg:border-b ${
           isDarkMode
             ? 'lg:bg-[#0F1B2E] lg:border-slate-800 lg:text-white'
             : 'lg:bg-white lg:border-slate-200 lg:text-slate-900'
@@ -898,7 +900,11 @@ export function LineupTab({
         <section
           ref={subsSectionRef}
           data-drop-subs="true"
-          className={`lg:col-span-3 min-w-0 scroll-mt-20 flex flex-col rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden transition-all ${cardSurface} ${
+          className={`lg:col-span-3 min-w-0 ${
+            hasTopTeamBar
+              ? 'scroll-mt-[calc(7rem+env(safe-area-inset-top))]'
+              : 'scroll-mt-[calc(4.25rem+env(safe-area-inset-top))]'
+          } lg:scroll-mt-4 phone-landscape:scroll-mt-4 flex flex-col rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden transition-all ${cardSurface} ${
             isDarkMode ? 'lg:bg-[#0F1B2E] lg:text-white' : 'lg:bg-[#F4F6FA] lg:text-slate-900'
           }`}
           style={
@@ -1031,7 +1037,11 @@ export function LineupTab({
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-x-0 phone-landscape:left-[calc(4rem+env(safe-area-inset-left))] lg:left-56 xl:left-64 top-[calc(3.5rem+env(safe-area-inset-top))] phone-landscape:top-2 lg:top-14 z-40 px-3.5 md:px-6 xl:px-8 pt-2 phone-landscape:pt-0 lg:pt-0 pointer-events-none"
+          className={`fixed inset-x-0 phone-landscape:left-[calc(4rem+env(safe-area-inset-left))] lg:left-56 xl:left-64 ${
+            hasTopTeamBar
+              ? 'top-[calc(6.25rem+env(safe-area-inset-top))]'
+              : 'top-[calc(3.5rem+env(safe-area-inset-top))]'
+          } phone-landscape:top-2 lg:top-14 z-[45] px-3.5 md:px-6 xl:px-8 pt-2 phone-landscape:pt-0 lg:pt-0 pointer-events-none`}
         >
           <div
             className="max-w-lg md:max-w-3xl phone-landscape:max-w-none lg:max-w-none mx-auto px-4 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3"

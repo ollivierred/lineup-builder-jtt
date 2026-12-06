@@ -105,7 +105,7 @@ export function MatchDatePicker({
         <div
           role="dialog"
           aria-label="Choose match date"
-          className={`absolute left-0 top-full mt-2 z-50 w-[min(296px,calc(100vw-3rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border shadow-xl p-3 space-y-2.5 ${cardSurface}`}
+          className={`absolute left-0 top-full mt-2 z-30 w-[min(296px,calc(100vw-3rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border shadow-xl p-3 space-y-2.5 ${cardSurface}`}
         >
           <div className="flex items-center justify-between gap-2">
             <button

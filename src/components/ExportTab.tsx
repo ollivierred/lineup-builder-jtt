@@ -29,7 +29,8 @@ import {
 import { useDialogFocus } from '../utils/uiHelpers';
 import { Check, ChevronDown, ChevronRight, Copy, Info, MessageSquare, Phone, Plus, RotateCcw, Share, Trash, X } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
-import { HighlightedMessagePreview, PlayerTextRows } from './MessageTools';
+import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from './MessageTools';
+import type { LockNoticeAction } from './MessageTools';
 
 const SWIPE_REVEAL_PX = 88;
 const SWIPE_OPEN_THRESHOLD = 44;
@@ -674,6 +675,10 @@ interface ExportTabProps {
   openSettingsModal: (tab?: SettingsTab) => void;
   isTeamLogged: boolean;
   logActiveTeamFromScorecard: () => void;
+  isDetailsLocked: boolean;
+  isLineupLocked: boolean;
+  onOpenMatchDetails: () => void;
+  onOpenLineup: () => void;
   isViewOnlyMode: boolean;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -723,6 +728,10 @@ export function ExportTab({
   openSettingsModal,
   isTeamLogged,
   logActiveTeamFromScorecard,
+  isDetailsLocked,
+  isLineupLocked,
+  onOpenMatchDetails,
+  onOpenLineup,
   isViewOnlyMode,
   showToast,
   isDarkMode,
@@ -1553,6 +1562,9 @@ export function ExportTab({
         const playersWithPhones = activeTeam.players
           .map((player) => ({ player, phones: getPlayerPhones(player) }))
           .filter((item) => item.phones.length > 0);
+        const missingPhoneCount = activeTeam.players.filter(
+          (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
+        ).length;
         const lineupUsesName = hasPlayerNameTag(lineupTemplate);
         const markSent = (id: string) => {
           setSentLineupIds((prev) => {
@@ -1568,7 +1580,10 @@ export function ExportTab({
           message: lineupUsesName
             ? buildPersonalizedCheckInMessage(lineupTemplate, activeTeam, player.name)
             : lineupTextMessage,
-          wasSent: sentLineupIds.has(player.id)
+          wasSent: sentLineupIds.has(player.id),
+          disabled: player.status === 'out',
+          disabledReason: player.status === 'out' ? 'Player is marked OUT' : undefined,
+          statusNote: player.status === 'out' ? 'OUT' : undefined
         }));
 
         const opponentQuery = (m.opponent || '').trim().toLowerCase();
@@ -1694,36 +1709,81 @@ export function ExportTab({
                 ))}
               </div>
 
-              {exportMessageMode === 'lineup' ? (
-                <HighlightedMessagePreview
-                  message={lineupTextMessage}
-                  isDarkMode={isDarkMode}
-                  theme={theme}
-                  mutedSurface={mutedSurface}
-                  className="flex-1"
-                />
-              ) : (
-                <pre className={`flex-1 p-4 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
-                  {coachTextMessage}
-                </pre>
-              )}
+              {(() => {
+                const canSendMessages = isDetailsLocked && isLineupLocked;
+                const lockMessage =
+                  !isDetailsLocked && !isLineupLocked
+                    ? 'Lock Match Details and Lineup before sending or copying messages.'
+                    : !isDetailsLocked
+                      ? 'Lock Match Details before sending or copying messages.'
+                      : 'Lock Lineup before sending or copying messages.';
+                const lockActions: LockNoticeAction[] = [];
+                if (!isDetailsLocked) {
+                  lockActions.push({ label: 'Match Details', onClick: onOpenMatchDetails });
+                }
+                if (!isLineupLocked) {
+                  lockActions.push({ label: 'Lineup', onClick: onOpenLineup });
+                }
+                return (
+                  <>
+                    {!canSendMessages && (
+                      <MessageLockNotice
+                        message={lockMessage}
+                        actions={lockActions}
+                        isDarkMode={isDarkMode}
+                      />
+                    )}
 
-              <div className={`mt-auto pt-3 border-t flex justify-end shrink-0 ${borderLineClass}`}>
-                <button
-                  type="button"
-                  onClick={() =>
-                    copyPlainText(
-                      exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage,
-                      exportMessageMode === 'lineup' ? 'Lineup text' : 'Coach text'
-                    )
-                  }
-                  aria-label="Copy message"
-                  {...btnProps('primary', 'sm', 'shrink-0')}
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy Message</span>
-                </button>
-              </div>
+                    {exportMessageMode === 'lineup' ? (
+                      <HighlightedMessagePreview
+                        message={lineupTextMessage}
+                        isDarkMode={isDarkMode}
+                        theme={theme}
+                        mutedSurface={mutedSurface}
+                        className="flex-1"
+                      />
+                    ) : (
+                      <pre className={`flex-1 p-4 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
+                        {coachTextMessage}
+                      </pre>
+                    )}
+
+                    <div className={`mt-auto pt-3 border-t flex justify-end shrink-0 ${borderLineClass}`}>
+                      {canSendMessages ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyPlainText(
+                              exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage,
+                              exportMessageMode === 'lineup' ? 'Lineup text' : 'Coach text'
+                            )
+                          }
+                          aria-label="Copy message"
+                          {...btnProps('primary', 'sm', 'shrink-0')}
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Message</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          aria-label="Copy message (lock Match Details and Lineup first)"
+                          title={lockMessage}
+                          className={`min-h-[34px] px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 shrink-0 cursor-not-allowed ${
+                            isDarkMode
+                              ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
+                              : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'
+                          }`}
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Message</span>
+                        </button>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
             </section>
 
             {exportMessageMode === 'lineup' ? (
@@ -1736,9 +1796,15 @@ export function ExportTab({
                   <div className="min-w-0">
                     <h3 className="text-base md:text-lg font-black tracking-tight">Contacts</h3>
                     <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-                      {lineupUsesName
-                        ? 'Name fills automatically · Tap Text to message individually'
-                        : 'Tap Text to message each player individually'}
+                      {!(isDetailsLocked && isLineupLocked)
+                        ? !isDetailsLocked && !isLineupLocked
+                          ? 'Lock Match Details & Lineup to enable texting'
+                          : !isDetailsLocked
+                            ? 'Lock Match Details to enable texting'
+                            : 'Lock Lineup to enable texting'
+                        : lineupUsesName
+                          ? 'Name fills automatically · Tap Text to message individually'
+                          : 'Tap Text to message each player individually'}
                     </p>
                   </div>
                   {playersWithPhones.length > 0 && (
@@ -1753,7 +1819,7 @@ export function ExportTab({
                   )}
                 </div>
 
-                <div className="flex-1">
+                <div className="flex-1 flex flex-col">
                   {playersWithPhones.length === 0 ? (
                     <div className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
                       <p className={`text-xs leading-snug ${subtleText}`}>
@@ -1768,16 +1834,42 @@ export function ExportTab({
                       </button>
                     </div>
                   ) : (
-                    <PlayerTextRows
-                      key={activeTeam.id}
-                      entries={lineupContactEntries}
-                      showPersonalizedCopy={lineupUsesName}
-                      onMarkSent={markSent}
-                      onCopyPersonalized={(player, msg) => copyPlainText(msg, `${player.name} lineup`)}
-                      tabletTwoCol={true}
-                      isDarkMode={isDarkMode}
-                      ui={ui}
-                    />
+                    <>
+                      <div className="flex-1">
+                        <PlayerTextRows
+                          key={activeTeam.id}
+                          entries={lineupContactEntries}
+                          showPersonalizedCopy={lineupUsesName}
+                          onMarkSent={markSent}
+                          onCopyPersonalized={(player, msg) => copyPlainText(msg, `${player.name} lineup`)}
+                          disabled={!(isDetailsLocked && isLineupLocked)}
+                          disabledReason={
+                            !isDetailsLocked && !isLineupLocked
+                              ? 'Lock Match Details and Lineup to enable texting'
+                              : !isDetailsLocked
+                                ? 'Lock Match Details to enable texting'
+                                : 'Lock Lineup to enable texting'
+                          }
+                          tabletTwoCol={true}
+                          isDarkMode={isDarkMode}
+                          ui={ui}
+                        />
+                      </div>
+                      {missingPhoneCount > 0 && (
+                        <div className={`mt-auto pt-3 border-t flex items-center justify-between gap-2 text-xs tabular-nums ${borderLineClass} ${subtleText}`}>
+                          <span>
+                            {missingPhoneCount} {missingPhoneCount === 1 ? 'player has' : 'players have'} no phone saved
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openSettingsModal('roster')}
+                            className="font-bold underline underline-offset-2"
+                          >
+                            Add Phones
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </section>
@@ -1791,7 +1883,13 @@ export function ExportTab({
                   <div className="min-w-0">
                     <h3 className="text-base md:text-lg font-black tracking-tight">Contacts</h3>
                     <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-                      Opposing coaches · Tap Text to send the coach lineup
+                      {!(isDetailsLocked && isLineupLocked)
+                        ? !isDetailsLocked && !isLineupLocked
+                          ? 'Lock Match Details & Lineup to enable texting'
+                          : !isDetailsLocked
+                            ? 'Lock Match Details to enable texting'
+                            : 'Lock Lineup to enable texting'
+                        : 'Opposing coaches · Tap Text to send the coach lineup'}
                     </p>
                   </div>
                   {!isCoachFormOpen && (
@@ -1942,28 +2040,51 @@ export function ExportTab({
                               >
                                 <Trash className="w-3.5 h-3.5" />
                               </button>
-                              <a
-                                href={smsHref}
-                                onClick={() => markCoachSent(c.id)}
-                                aria-label={`Text coach ${c.name}`}
-                                className={
-                                  wasSent
-                                    ? `min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full font-extrabold text-xs px-3 py-1.5 border shrink-0 transition ${sentCoachClasses}`
-                                    : `${secondaryBtnClasses} shrink-0`
-                                }
-                              >
-                                {wasSent ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5" />
-                                    <span>Sent</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <MessageSquare className="w-3.5 h-3.5" />
-                                    <span>Text</span>
-                                  </>
-                                )}
-                              </a>
+                              {isDetailsLocked && isLineupLocked ? (
+                                <a
+                                  href={smsHref}
+                                  onClick={() => markCoachSent(c.id)}
+                                  aria-label={`Text coach ${c.name}`}
+                                  className={
+                                    wasSent
+                                      ? `min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full font-extrabold text-xs px-3 py-1.5 border shrink-0 transition ${sentCoachClasses}`
+                                      : `${secondaryBtnClasses} shrink-0`
+                                  }
+                                >
+                                  {wasSent ? (
+                                    <>
+                                      <Check className="w-3.5 h-3.5" />
+                                      <span>Sent</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <MessageSquare className="w-3.5 h-3.5" />
+                                      <span>Text</span>
+                                    </>
+                                  )}
+                                </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled
+                                  aria-label={`Text coach ${c.name} (locked)`}
+                                  title={
+                                    !isDetailsLocked && !isLineupLocked
+                                      ? 'Lock Match Details and Lineup to enable texting'
+                                      : !isDetailsLocked
+                                        ? 'Lock Match Details to enable texting'
+                                        : 'Lock Lineup to enable texting'
+                                  }
+                                  className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full font-extrabold text-xs px-3 py-1.5 border shrink-0 cursor-not-allowed ${
+                                    isDarkMode
+                                      ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
+                                      : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'
+                                  }`}
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>{wasSent ? 'Sent' : 'Text'}</span>
+                                </button>
+                              )}
                             </div>
                           </div>
                         );

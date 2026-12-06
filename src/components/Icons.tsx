@@ -340,3 +340,31 @@ export const History = ({ className, style }: IconProps) => (
     <path d="M12 7v5l4 2" />
   </IconBase>
 );
+
+export const Search = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <circle cx="11" cy="11" r="8" />
+    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+  </IconBase>
+);
+
+export const FileSpreadsheet = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <polyline points="14 2 14 8 20 8" />
+    <path d="M8 13h8" />
+    <path d="M8 17h8" />
+    <path d="M10 13v4" />
+  </IconBase>
+);
+
+export const GoogleDrive = ({ className = 'w-4 h-4', style }: IconProps) => (
+  <svg className={className} style={style} viewBox="0 0 24 24" aria-hidden="true">
+    <path fill="#0066DA" d="M7.71 3.5L1.15 15l3.43 6 6.55-11.5L7.71 3.5z" />
+    <path fill="#00AC47" d="M22.85 15l-6.56-11.5h-6.86L16 15h6.85z" />
+    <path fill="#EA4335" d="M4.58 21h14.84l3.43-6H8.01l-3.43 6z" />
+    <path fill="#00832D" d="M16 15l-4.87-8.5L7.71 12.5 11.14 15H16z" opacity="0.2" />
+    <path fill="#FFBA00" d="M16.29 3.5H9.43L16 15h6.85l-6.56-11.5z" />
+    <path fill="#2684FC" d="M8.01 15L4.58 21h14.84l3.43-6H8.01z" />
+  </svg>
+);

@@ -57,7 +57,7 @@ export function DesktopSidebar({
   return (
     <aside
       aria-label="Desktop navigation"
-      className={`hidden lg:flex lg:flex-col fixed inset-y-0 left-0 z-30 w-56 xl:w-64 border-r select-none ${deskSurface}`}
+      className={`hidden lg:flex lg:flex-col fixed inset-y-0 left-0 z-40 w-56 xl:w-64 border-r select-none ${deskSurface}`}
     >
       {/* Editorial Tournament Masthead */}
       <div className={`px-5 pt-5 pb-4 border-b ${lineClass}`}>
@@ -144,7 +144,7 @@ export function DesktopSidebar({
                 type="button"
                 onClick={() => selectTeam(t.id)}
                 aria-current={isSelected ? 'true' : undefined}
-                className={`w-full px-2.5 py-2.5 rounded-lg text-left transition flex items-center justify-between gap-2 ${
+                className={`relative overflow-hidden w-full pl-3 pr-2.5 py-2.5 rounded-lg text-left transition flex items-center justify-between gap-2 ${
                   isSelected
                     ? isDarkMode
                       ? 'bg-[#132238] text-white ring-1 ring-slate-700/70'
@@ -154,6 +154,13 @@ export function DesktopSidebar({
                       : 'text-slate-700 hover:bg-white/75'
                 }`}
               >
+                {isSelected && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 inset-y-1.5 w-1 rounded-r-full"
+                    style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                  />
+                )}
                 <div className="min-w-0">
                   <div className={`text-xs truncate ${isSelected ? 'font-black' : 'font-bold'}`}>
                     {t.name}

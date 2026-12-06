@@ -97,16 +97,46 @@ function mergePlayerPhones(existingPhones: string[], incomingPhones: string[]): 
   return { phones: merged, addedCount };
 }
 
+export function extractPhonesFromText(raw: string): string[] {
+  const text = String(raw || '').trim();
+  if (!text) return [];
+
+  // Split explicit multi-number delimiters first (/, ;, |, middle dot, &, newlines, or commas between numbers)
+  const rawSegments = text
+    .split(/[\/;|·&\r\n]+|,(?=\s*(?:[^,\d]*\d){7})/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const candidates: string[] = [];
+  const phonePattern = /(?:\+?1[\s.-]*)?(?:\(\d{3}\)|\d{3})[\s.-]*\d{3}[\s.-]*\d{4}/g;
+
+  for (const segment of rawSegments) {
+    const matches = segment.match(phonePattern);
+    if (matches && matches.length > 0) {
+      candidates.push(...matches);
+    } else {
+      // Strip common text labels like "Mom:" or "Cell -" before checking digits
+      const cleaned = segment.replace(/^[a-zA-Z\s'()]+[:\-–]\s*/, '').trim();
+      const digits = cleaned.replace(/\D/g, '');
+      if (digits.length >= 7) {
+        candidates.push(cleaned);
+      }
+    }
+  }
+
+  return normalizePlayerPhones(candidates);
+}
+
 export function applyPhonesToPlayer(player: Player, phones: string[]): Player {
   const normalized = normalizePlayerPhones(phones);
+  const rest = { ...player };
+  delete rest.parentPhone;
+  delete rest.parentPhones;
   if (normalized.length === 0) {
-    const rest = { ...player };
-    delete rest.parentPhone;
-    delete rest.parentPhones;
     return rest;
   }
   return {
-    ...player,
+    ...rest,
     parentPhone: normalized[0],
     ...(normalized.length > 1 ? { parentPhones: normalized } : {})
   };
@@ -171,10 +201,23 @@ function parseCsvRow(line: string): string[] {
   return cols;
 }
 
+function isPhoneHeader(header: string): boolean {
+  const h = header.trim().toLowerCase();
+  if (!h) return false;
+  if (/email|e-mail|mail|address|street|city|state|zip|note|team|division|rating|utr|gender|sex|first|last/.test(h)) {
+    return false;
+  }
+  if (/phone|mobile|cell|tel|sms|number|contact/.test(h)) {
+    return !/\bname\b/.test(h);
+  }
+  return /^(?:parent|guardian|mom|dad|mother|father)(?:\s*#?\d+)?$/.test(h);
+}
+
 /**
  * Parses either:
- * 1) Exported contact CSVs: first,last,phone,email,... (groups duplicate player rows into multiple phones)
- * 2) Simple roster CSVs: Name, M/F, Phone (optional)
+ * 1) Exported contact CSVs: first,last,phone,email,... or Name,Phone 1,Phone 2,...
+ *    (groups duplicate player rows, multiple phone columns, and multi-number cells)
+ * 2) Simple roster CSVs: Name, M/F, Phone 1, Phone 2 (optional)
  */
 export function parseRosterCsv(csvText: string): ContactDirectoryEntry[] {
   const lines = String(csvText || '')
@@ -188,10 +231,12 @@ export function parseRosterCsv(csvText: string): ContactDirectoryEntry[] {
   const firstIdx = firstRow.findIndex((c) => c === 'first' || c === 'first name' || c === 'firstname');
   const lastIdx = firstRow.findIndex((c) => c === 'last' || c === 'last name' || c === 'lastname');
   const nameIdx = firstRow.findIndex((c) => c === 'name' || c === 'player' || c === 'player name');
-  const phoneIdx = firstRow.findIndex((c) => c === 'phone' || c === 'parent phone' || c === 'mobile' || c === 'cell');
+  const phoneIndices = firstRow
+    .map((c, idx) => (isPhoneHeader(c) ? idx : -1))
+    .filter((idx) => idx >= 0);
   const genderIdx = firstRow.findIndex((c) => c === 'gender' || c === 'm/f' || c === 'sex');
 
-  const hasStructuredHeader = firstIdx >= 0 || nameIdx >= 0 || phoneIdx >= 0;
+  const hasStructuredHeader = firstIdx >= 0 || nameIdx >= 0 || phoneIndices.length > 0;
   const startRow = hasStructuredHeader ? 1 : 0;
 
   const grouped: ContactDirectoryEntry[] = [];
@@ -200,28 +245,35 @@ export function parseRosterCsv(csvText: string): ContactDirectoryEntry[] {
     const cols = parseCsvRow(lines[i]);
     let rawName = '';
     let rawGender = '';
-    let rawPhone = '';
+    let rawPhoneCells: string[] = [];
 
     if (firstIdx >= 0) {
-      const f = (cols[firstIdx] || '').trim();
+      const f = (cols[firstIdx] || '').replace(/\([^)]*\)/g, '').trim();
       const l = lastIdx >= 0 ? (cols[lastIdx] || '').replace(/\([^)]*\)/g, '').trim() : '';
       rawName = [f, l].filter(Boolean).join(' ').trim();
-      rawPhone = phoneIdx >= 0 ? cols[phoneIdx] || '' : '';
+      rawPhoneCells = phoneIndices.map((idx) => cols[idx] || '');
       rawGender = genderIdx >= 0 ? cols[genderIdx] || '' : '';
     } else if (hasStructuredHeader && nameIdx >= 0) {
       rawName = (cols[nameIdx] || '').replace(/\([^)]*\)/g, '').trim();
-      rawPhone = phoneIdx >= 0 ? cols[phoneIdx] || '' : '';
+      rawPhoneCells = phoneIndices.map((idx) => cols[idx] || '');
       rawGender = genderIdx >= 0 ? cols[genderIdx] || '' : '';
     } else {
       rawName = (cols[0] || '').replace(/\([^)]*\)/g, '').trim();
-      rawGender = cols[1] || '';
-      rawPhone = cols[2] || '';
+      const col1 = (cols[1] || '').trim();
+      const col1LooksLikePhone = col1.replace(/\D/g, '').length >= 7;
+      if (col1LooksLikePhone) {
+        rawGender = '';
+        rawPhoneCells = cols.slice(1);
+      } else {
+        rawGender = col1;
+        rawPhoneCells = cols.slice(2);
+      }
       if (i === 0 && /^name$/i.test(rawName)) continue;
     }
 
     if (!rawName) continue;
     const gender = /^f/i.test(rawGender) ? 'F' : /^m/i.test(rawGender) ? 'M' : '';
-    const phones = normalizePlayerPhones([rawPhone]);
+    const phones = normalizePlayerPhones(rawPhoneCells.flatMap((cell) => extractPhonesFromText(cell)));
 
     const existing = grouped.find((entry) => namesMatch(entry.name, rawName));
     if (existing) {

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  applyPhonesToPlayer,
+  extractPhonesFromText,
   findMatchingContact,
   mergePhonesIntoTeams,
   namesMatch,
@@ -34,11 +36,54 @@ describe('phoneDirectory', () => {
     expect(entries[1].gender).toBe('F');
   });
 
-  it('parses simple headerless CSV rows', () => {
-    const csv = 'Owen Brooks,M,5553334444\nHarper Reid,F,5554445555';
+  it('parses multiple parent phone columns and multi-number cells in CSVs', () => {
+    const csv = [
+      'Name,Gender,Parent 1 Phone,Parent 2 Phone,Email',
+      'Alex Rivera,M,555-100-1111,555-100-2222,family@example.com',
+      'Sam Patel,F,"Mom: (555) 200-1111 / Dad: (555) 200-2222",,parent@example.com'
+    ].join('\n');
+
     const entries = parseRosterCsv(csv);
     expect(entries).toHaveLength(2);
-    expect(findMatchingContact('Owen Brooks', entries)?.phones).toEqual(['(555) 333-4444']);
+    expect(entries[0].phones).toEqual(['(555) 100-1111', '(555) 100-2222']);
+    expect(entries[1].phones).toEqual(['(555) 200-1111', '(555) 200-2222']);
+  });
+
+  it('parses simple headerless CSV rows including extra phone columns', () => {
+    const csv = [
+      'Owen Brooks,M,5553334444,5556667777',
+      'Harper Reid,5554445555,5558889999'
+    ].join('\n');
+    const entries = parseRosterCsv(csv);
+    expect(entries).toHaveLength(2);
+    expect(findMatchingContact('Owen Brooks', entries)?.phones).toEqual([
+      '(555) 333-4444',
+      '(555) 666-7777'
+    ]);
+    expect(findMatchingContact('Harper Reid', entries)?.phones).toEqual([
+      '(555) 444-5555',
+      '(555) 888-9999'
+    ]);
+  });
+
+  it('extracts multiple numbers from delimited text and clears stale parentPhones when trimmed to one', () => {
+    expect(extractPhonesFromText('(555) 111-2222; (555) 333-4444')).toEqual([
+      '(555) 111-2222',
+      '(555) 333-4444'
+    ]);
+
+    const player = {
+      id: 'p1',
+      name: 'Taylor Kim',
+      gender: 'F',
+      parentPhone: '(555) 111-2222',
+      parentPhones: ['(555) 111-2222', '(555) 333-4444'],
+      status: 'pending' as const,
+      available: false
+    };
+    const trimmed = applyPhonesToPlayer(player, ['(555) 111-2222']);
+    expect(trimmed.parentPhone).toBe('(555) 111-2222');
+    expect(trimmed.parentPhones).toBeUndefined();
   });
 
   it('merges phone numbers into teams without overwriting or duplicating existing numbers', () => {

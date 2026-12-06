@@ -19,7 +19,7 @@ import {
 } from '../utils/teamHelpers';
 import { ArrowRight, Copy, Lock, Phone, Unlock } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
-import { HighlightedMessagePreview, PlayerTextRows } from './MessageTools';
+import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from './MessageTools';
 
 interface TimeInputProps {
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -727,13 +727,18 @@ export function CheckInTab({
         const targetPlayersWithPhones = targetPlayers
           .map((player) => ({ player, phones: getPlayerPhones(player) }))
           .filter((item) => item.phones.length > 0);
-        const missingPhoneCount = Math.max(0, targetPlayers.length - targetPlayersWithPhones.length);
+        const missingPhoneCount = targetPlayers.filter(
+          (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
+        ).length;
         const templateUsesPlayerName = hasPlayerNameTag(activeCheckInTemplate);
         const contactEntries = targetPlayersWithPhones.map(({ player, phones }) => ({
           player,
           phones,
           message: buildPersonalizedCheckInMessage(activeCheckInTemplate, activeTeam, player.name),
-          wasSent: textedKeys.has(`${checkInTextMode}:${player.id}`)
+          wasSent: textedKeys.has(`${checkInTextMode}:${player.id}`),
+          disabled: player.status === 'out',
+          disabledReason: player.status === 'out' ? 'Player is marked OUT' : undefined,
+          statusNote: player.status === 'out' ? 'OUT' : undefined
         }));
 
         return (
@@ -791,6 +796,19 @@ export function CheckInTab({
                 </button>
               </div>
 
+              {!isDetailsLocked && (
+                <MessageLockNotice
+                  message="Lock Match Details before sending or copying messages."
+                  actions={[
+                    {
+                      label: 'Review & Lock',
+                      onClick: () => setCheckInSubTab('details')
+                    }
+                  ]}
+                  isDarkMode={isDarkMode}
+                />
+              )}
+
               <HighlightedMessagePreview
                 message={activeCheckInMessage}
                 isDarkMode={isDarkMode}
@@ -800,15 +818,32 @@ export function CheckInTab({
               />
 
               <div className={`mt-auto pt-3 border-t flex justify-end shrink-0 ${borderLineClass}`}>
-                <button
-                  type="button"
-                  onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
-                  aria-label="Copy message"
-                  {...btnProps('primary', 'sm')}
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy Message</span>
-                </button>
+                {isDetailsLocked ? (
+                  <button
+                    type="button"
+                    onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
+                    aria-label="Copy message"
+                    {...btnProps('primary', 'sm')}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Message</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    aria-label="Copy message (lock Match Details first)"
+                    title="Lock Match Details to enable copying"
+                    className={`min-h-[34px] px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 cursor-not-allowed ${
+                      isDarkMode
+                        ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
+                        : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'
+                    }`}
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Message</span>
+                  </button>
+                )}
               </div>
             </section>
 
@@ -821,9 +856,11 @@ export function CheckInTab({
                 <div className="min-w-0">
                   <h3 className="text-base md:text-lg font-black tracking-tight">Contacts</h3>
                   <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-                    {templateUsesPlayerName
-                      ? 'Name fills automatically · Tap Text to message'
-                      : 'Tap Text to message contacts'}
+                    {!isDetailsLocked
+                      ? 'Lock Match Details to enable texting'
+                      : templateUsesPlayerName
+                        ? 'Name fills automatically · Tap Text to message'
+                        : 'Tap Text to message contacts'}
                   </p>
                 </div>
                 {targetPlayersWithPhones.length > 0 && (
@@ -867,13 +904,15 @@ export function CheckInTab({
                         showPersonalizedCopy={templateUsesPlayerName}
                         onMarkSent={markPlayerTexted}
                         onCopyPersonalized={(player, msg) => copyPlainText(msg, `${player.name} message`)}
+                        disabled={!isDetailsLocked}
+                        disabledReason="Lock Match Details to enable texting"
                         tabletTwoCol={true}
                         isDarkMode={isDarkMode}
                         ui={ui}
                       />
                     </div>
                     {missingPhoneCount > 0 && (
-                      <div className={`mt-auto pt-3 border-t flex items-center justify-between gap-2 text-xs ${borderLineClass} ${subtleText}`}>
+                      <div className={`mt-auto pt-3 border-t flex items-center justify-between gap-2 text-xs tabular-nums ${borderLineClass} ${subtleText}`}>
                         <span>
                           {missingPhoneCount} {missingPhoneCount === 1 ? 'player has' : 'players have'} no phone saved
                         </span>

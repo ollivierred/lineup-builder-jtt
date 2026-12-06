@@ -4,10 +4,11 @@ import type { ChangeEvent, MouseEvent as ReactMouseEvent, TouchEvent } from 'rea
 import { BottomDock } from './components/BottomDock';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { HomeTab } from './components/HomeTab';
-import { Bell, ChevronDown, Lock, Settings, TennisBall } from './components/Icons';
+import { Bell, Lock, Settings, TennisBall } from './components/Icons';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
 import type { AppNotification } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/PWAControls';
+import { TeamSwitcherBar } from './components/TeamSwitcherBar';
 import {
   ACTIVE_WORKSPACE_KEY,
   DARK_MODE_KEY,
@@ -97,9 +98,6 @@ const NotificationsModal = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
-const SquadSheetModal = lazy(() =>
-  import('./components/Modals').then((m) => ({ default: m.SquadSheetModal }))
-);
 const ResetWeekModal = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.ResetWeekModal }))
 );
@@ -131,10 +129,6 @@ interface HeaderSwipeState {
   y: number;
   lastDx: number;
   locked: 'x' | 'y' | null;
-}
-
-interface ArrowBarSwipeState extends HeaderSwipeState {
-  width: number;
 }
 
 interface ToastAction {
@@ -207,18 +201,11 @@ export default function App() {
     index: number;
     match: MatchHistoryEntry;
   } | null>(null);
-  const [isSquadSheetOpen, setIsSquadSheetOpen] = useState(false);
-  const [arrowBarOffsetX, setArrowBarOffsetX] = useState(0);
-  const [arrowBarAnim, setArrowBarAnim] = useState(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quickScoreRefs = useRef<Array<HTMLInputElement | null>>([]);
   const headerSwipeStartRef = useRef<HeaderSwipeState | null>(null);
   const headerDidSwipeRef = useRef(false);
-  const arrowBarSwipeStartRef = useRef<ArrowBarSwipeState | null>(null);
-  const arrowBarDidSwipeRef = useRef(false);
-  const arrowBarTrackRef = useRef<HTMLButtonElement | null>(null);
-  const arrowBarSnapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cloudReadyRef = useRef(false);
   const workspaceExistsRef = useRef(false);
   const cloudTeamIdsRef = useRef<Set<string>>(new Set());
@@ -240,10 +227,6 @@ export default function App() {
     appState.teams.findIndex((t) => t.id === appState.activeTeamId)
   );
   const activeTeam = appState.teams[activeTeamIdx] || appState.teams[0];
-  const prevTeamIdx = (activeTeamIdx - 1 + appState.teams.length) % appState.teams.length;
-  const nextTeamIdx = (activeTeamIdx + 1) % appState.teams.length;
-  const prevTeam = appState.teams[prevTeamIdx] || activeTeam;
-  const nextTeam = appState.teams[nextTeamIdx] || activeTeam;
 
   const appStateRef = useRef<AppState>(appState);
   appStateRef.current = appState;
@@ -338,7 +321,7 @@ export default function App() {
     const isUnlogged = !sessionLoggedTeamIds.has(t.id) && (tScoreTotals.hasAnyScore || isAwayReady);
     const isShortPlayers = cov.isRosterShortPotential;
     const missingPhoneCount = t.players.filter(
-      (p) => p.status !== 'out' && !p.parentPhone?.trim()
+      (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
     ).length;
 
     return {
@@ -388,7 +371,6 @@ export default function App() {
       isSettingsOpen ||
       isNotificationsOpen ||
       isResetModalOpen ||
-      isSquadSheetOpen ||
       Boolean(activeSlotPicker) ||
       Boolean(activeScorecardCourtId);
     document.body.style.overflow = anyModalOpen ? 'hidden' : '';
@@ -399,7 +381,6 @@ export default function App() {
     isSettingsOpen,
     isNotificationsOpen,
     isResetModalOpen,
-    isSquadSheetOpen,
     activeSlotPicker,
     activeScorecardCourtId
   ]);
@@ -418,7 +399,6 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      if (arrowBarSnapTimerRef.current) clearTimeout(arrowBarSnapTimerRef.current);
       if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
     };
   }, []);
@@ -966,7 +946,6 @@ export default function App() {
 
   const navigateStep = (step: StepId) => {
     setCurrentStep(step);
-    setIsSquadSheetOpen(false);
     setOpenCourtMenuId(null);
     setSwapSource(null);
     scrollPageToTop();
@@ -978,7 +957,6 @@ export default function App() {
     if (!sessionLoggedTeamIds.has(teamId)) {
       setSelectedLogTeamIds(new Set([teamId]));
     }
-    setIsSquadSheetOpen(false);
     setOpenCourtMenuId(null);
     setSwapSource(null);
     setIsLogTeamPickerOpen(false);
@@ -1068,85 +1046,6 @@ export default function App() {
 
   const handleHeaderClickCapture = (e: ReactMouseEvent<HTMLElement>) => {
     if (headerDidSwipeRef.current) {
-      e.stopPropagation();
-      e.preventDefault();
-    }
-  };
-
-  const commitArrowBarSlide = (delta: number) => {
-    if (appState.teams.length <= 1) return;
-    if (arrowBarSnapTimerRef.current) {
-      clearTimeout(arrowBarSnapTimerRef.current);
-      arrowBarSnapTimerRef.current = null;
-    }
-    const width = arrowBarTrackRef.current?.clientWidth || 200;
-    setArrowBarAnim(true);
-    setArrowBarOffsetX(delta > 0 ? -width : width);
-    arrowBarSnapTimerRef.current = setTimeout(() => {
-      arrowBarSnapTimerRef.current = null;
-      setArrowBarAnim(false);
-      setArrowBarOffsetX(0);
-      cycleTeam(delta);
-    }, 150);
-  };
-
-  const handleArrowBarTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (appState.teams.length <= 1) return;
-    if (arrowBarSnapTimerRef.current) {
-      clearTimeout(arrowBarSnapTimerRef.current);
-      arrowBarSnapTimerRef.current = null;
-    }
-    const touch = e.touches?.[0];
-    if (!touch) return;
-    const width = arrowBarTrackRef.current?.clientWidth || 200;
-    setArrowBarAnim(false);
-    arrowBarSwipeStartRef.current = { x: touch.clientX, y: touch.clientY, lastDx: 0, width, locked: null };
-    arrowBarDidSwipeRef.current = false;
-  };
-
-  const handleArrowBarTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    const start = arrowBarSwipeStartRef.current;
-    const touch = e.touches?.[0];
-    if (!start || !touch || appState.teams.length <= 1) return;
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-
-    if (!start.locked) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      start.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
-    }
-    if (start.locked === 'x') {
-      arrowBarDidSwipeRef.current = true;
-      const clamped = Math.max(-start.width, Math.min(start.width, dx));
-      start.lastDx = clamped;
-      setArrowBarOffsetX(clamped);
-    }
-  };
-
-  const handleArrowBarTouchEnd = () => {
-    const start = arrowBarSwipeStartRef.current;
-    arrowBarSwipeStartRef.current = null;
-    if (start?.locked === 'x') {
-      const threshold = Math.min(44, start.width * 0.22);
-      if (start.lastDx <= -threshold) {
-        commitArrowBarSlide(1);
-      } else if (start.lastDx >= threshold) {
-        commitArrowBarSlide(-1);
-      } else {
-        setArrowBarAnim(true);
-        setArrowBarOffsetX(0);
-      }
-    } else {
-      setArrowBarAnim(true);
-      setArrowBarOffsetX(0);
-    }
-    setTimeout(() => {
-      arrowBarDidSwipeRef.current = false;
-    }, 60);
-  };
-
-  const handleArrowBarClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (arrowBarDidSwipeRef.current) {
       e.stopPropagation();
       e.preventDefault();
     }
@@ -1772,6 +1671,78 @@ export default function App() {
     setIsSettingsOpen(true);
   };
 
+  const importRosterCsvText = (csvText: string): boolean => {
+    if (isViewOnlyMode) {
+      showToast('View-Only Mode is active');
+      return false;
+    }
+    const entries = parseRosterCsv(csvText);
+    if (entries.length === 0) {
+      showToast('No valid rows found in file');
+      return false;
+    }
+
+    let matchedCount = 0;
+    let addedPhonesCount = 0;
+    let addedPlayersCount = 0;
+
+    updateActiveTeam((t) => {
+      const matchedEntrySet = new Set<number>();
+      const updatedPlayers = t.players.map((pl) => {
+        const incomingPhones: string[] = [];
+        entries.forEach((entry, idx) => {
+          if (findMatchingContact(pl.name, [entry])) {
+            matchedEntrySet.add(idx);
+            if (entry.phones.length > 0) {
+              incomingPhones.push(...entry.phones);
+            }
+          }
+        });
+        if (incomingPhones.length === 0) return pl;
+
+        const existing = getPlayerPhones(pl);
+        const updated = applyPhonesToPlayer(pl, [...existing, ...incomingPhones]);
+        const nextPhones = getPlayerPhones(updated);
+        const diff = Math.max(0, nextPhones.length - existing.length);
+        if (diff > 0) {
+          matchedCount++;
+          addedPhonesCount += diff;
+        }
+        return updated;
+      });
+
+      const newPlayers: Team['players'] = [];
+      entries.forEach((entry, idx) => {
+        if (matchedEntrySet.has(idx)) return;
+        const basePlayer: Team['players'][number] = {
+          id: uid('p'),
+          name: entry.name,
+          gender: entry.gender || '',
+          status: 'pending',
+          available: false
+        };
+        newPlayers.push(entry.phones.length > 0 ? applyPhonesToPlayer(basePlayer, entry.phones) : basePlayer);
+        addedPlayersCount++;
+        addedPhonesCount += entry.phones.length;
+      });
+
+      return { ...t, players: [...updatedPlayers, ...newPlayers] };
+    });
+
+    if (addedPlayersCount > 0 && matchedCount > 0) {
+      showToast(`Added ${addedPlayersCount} new · updated phones for ${matchedCount}`);
+    } else if (matchedCount > 0) {
+      showToast(
+        `Updated ${addedPhonesCount} phone${addedPhonesCount === 1 ? '' : 's'} across ${matchedCount} player${matchedCount === 1 ? '' : 's'}`
+      );
+    } else if (addedPlayersCount > 0) {
+      showToast(`Imported ${addedPlayersCount} player${addedPlayersCount === 1 ? '' : 's'}`);
+    } else {
+      showToast('All matching players already have these phone numbers');
+    }
+    return true;
+  };
+
   const handleCsvRosterUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1781,65 +1752,7 @@ export default function App() {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      const entries = parseRosterCsv(String(reader.result || ''));
-      if (entries.length === 0) {
-        showToast('No valid rows found in CSV');
-        return;
-      }
-
-      let matchedCount = 0;
-      let addedPhonesCount = 0;
-      let addedPlayersCount = 0;
-
-      updateActiveTeam((t) => {
-        const matchedEntrySet = new Set<number>();
-        const updatedPlayers = t.players.map((pl) => {
-          const idx = entries.findIndex((entry) => Boolean(findMatchingContact(pl.name, [entry])));
-          if (idx < 0) return pl;
-          matchedEntrySet.add(idx);
-          const entry = entries[idx];
-          if (entry.phones.length === 0) return pl;
-
-          const existing = getPlayerPhones(pl);
-          const updated = applyPhonesToPlayer(pl, [...existing, ...entry.phones]);
-          const nextPhones = getPlayerPhones(updated);
-          const diff = Math.max(0, nextPhones.length - existing.length);
-          if (diff > 0) {
-            matchedCount++;
-            addedPhonesCount += diff;
-          }
-          return updated;
-        });
-
-        const newPlayers: Team['players'] = [];
-        entries.forEach((entry, idx) => {
-          if (matchedEntrySet.has(idx)) return;
-          const basePlayer: Team['players'][number] = {
-            id: uid('p'),
-            name: entry.name,
-            gender: entry.gender || '',
-            status: 'pending',
-            available: false
-          };
-          newPlayers.push(entry.phones.length > 0 ? applyPhonesToPlayer(basePlayer, entry.phones) : basePlayer);
-          addedPlayersCount++;
-          addedPhonesCount += entry.phones.length;
-        });
-
-        return { ...t, players: [...updatedPlayers, ...newPlayers] };
-      });
-
-      if (addedPlayersCount > 0 && matchedCount > 0) {
-        showToast(`Added ${addedPlayersCount} new · updated phones for ${matchedCount}`);
-      } else if (matchedCount > 0) {
-        showToast(
-          `Updated ${addedPhonesCount} phone${addedPhonesCount === 1 ? '' : 's'} across ${matchedCount} player${matchedCount === 1 ? '' : 's'}`
-        );
-      } else if (addedPlayersCount > 0) {
-        showToast(`Imported ${addedPlayersCount} player${addedPlayersCount === 1 ? '' : 's'}`);
-      } else {
-        showToast('All matching players already have these phone numbers');
-      }
+      importRosterCsvText(String(reader.result || ''));
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -2068,7 +1981,7 @@ export default function App() {
     appState.teams.some(
       (t) =>
         (t.history?.length || 0) > 0 ||
-        t.players.some((p) => Boolean(p.parentPhone?.trim()))
+        t.players.some((p) => getPlayerPhones(p).length > 0)
     );
 
   const appNotifications: AppNotification[] = [];
@@ -2310,89 +2223,104 @@ export default function App() {
         theme={theme}
       />
 
-      {/* FIXED TOP HEADER (PORTRAIT MOBILE / TABLET) */}
-      <header
-        onTouchStart={handleHeaderTouchStart}
-        onTouchMove={handleHeaderTouchMove}
-        onTouchEnd={handleHeaderTouchEnd}
-        onTouchCancel={handleHeaderTouchEnd}
-        onClickCapture={handleHeaderClickCapture}
-        className="lg:hidden phone-landscape:hidden fixed top-0 inset-x-0 z-30 border-b border-white/10 shadow-sm touch-pan-y pt-[env(safe-area-inset-top)]"
-        style={{ backgroundColor: theme.dark900 }}
-      >
-        <div className="max-w-lg md:max-w-3xl lg:max-w-6xl mx-auto px-3.5 md:px-6 h-14 flex items-center justify-between gap-2">
-          <h1 className="sr-only">JTT Lineup Builder</h1>
-          <div className="flex-1 min-w-0 flex items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: theme.accent400 }}
-            />
-            <span className="text-[15px] font-extrabold text-white tracking-tight truncate">
-              {activeTeam.name}
-            </span>
-          </div>
+      {/* STICKY TOP HEADER & TEAM SWITCHER BAR (PORTRAIT MOBILE / TABLET) */}
+      <header className="lg:hidden phone-landscape:hidden sticky top-0 z-40">
+        <div
+          onTouchStart={handleHeaderTouchStart}
+          onTouchMove={handleHeaderTouchMove}
+          onTouchEnd={handleHeaderTouchEnd}
+          onTouchCancel={handleHeaderTouchEnd}
+          onClickCapture={handleHeaderClickCapture}
+          className={`border-b backdrop-blur-md touch-pan-y pt-[env(safe-area-inset-top)] transition-colors ${
+            isDarkMode
+              ? 'bg-[#0B192C]/95 border-slate-800/90 text-white'
+              : 'bg-white/95 border-slate-200/80 text-slate-900'
+          }`}
+        >
+          <div className="max-w-lg md:max-w-3xl lg:max-w-6xl mx-auto px-3.5 md:px-6 h-14 flex items-center justify-between gap-2.5">
+            <h1 className="sr-only">JTT Lineup Builder</h1>
+            <div className="flex-1 min-w-0 flex items-center gap-2.5">
+              <span
+                aria-hidden="true"
+                className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-2xs"
+                style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
+              >
+                <TennisBall className="w-[18px] h-[18px]" />
+              </span>
+              <span className="text-[15px] font-extrabold tracking-tight truncate">
+                {activeTeam.name}
+              </span>
+            </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {isViewOnlyMode && (
+            <div className="flex items-center gap-2 shrink-0">
+              {isViewOnlyMode && (
+                <button
+                  type="button"
+                  onClick={() => openSettingsModal('hub')}
+                  aria-label="View-Only Mode is active. Open Settings to unlock."
+                  className="min-h-[36px] px-2.5 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">View-Only</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNotificationsModal}
+                aria-label={
+                  hasUnreadNotificationDot
+                    ? `Notifications (${appNotifications.length} active)`
+                    : 'Notifications'
+                }
+                className={`relative w-10 h-10 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                  isDarkMode
+                    ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
+                    : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700 shadow-2xs'
+                }`}
+              >
+                <Bell className="w-[18px] h-[18px]" />
+                {hasUnreadNotificationDot && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0B192C]"
+                  />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => openSettingsModal('hub')}
-                aria-label="View-Only Mode is active. Open Settings to unlock."
-                className="min-h-[36px] px-2 sm:px-2.5 py-1 rounded-full bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
+                aria-label="Settings"
+                className={`w-10 h-10 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                  isDarkMode
+                    ? 'bg-white/10 hover:bg-white/15 border-white/15'
+                    : 'bg-[#0B192C] hover:bg-[#132542] border-[#0B192C] shadow-2xs'
+                }`}
+                style={{ color: theme.accent400 }}
               >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden sm:inline">View-Only</span>
+                <Settings className="w-[18px] h-[18px]" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={openNotificationsModal}
-              aria-label={
-                hasUnreadNotificationDot
-                  ? `Notifications (${appNotifications.length} active)`
-                  : 'Notifications'
-              }
-              className="relative w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center transition text-white"
-            >
-              <Bell className="w-4 h-4" />
-              {hasUnreadNotificationDot && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full"
-                  style={{
-                    backgroundColor: theme.accent400,
-                    boxShadow: `0 0 0 2px ${theme.dark900}`
-                  }}
-                />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => openSettingsModal('hub')}
-              aria-label="Settings"
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-center transition"
-              style={{ color: theme.accent400 }}
-            >
-              <Settings className="w-4 h-4" />
-            </button>
+            </div>
           </div>
         </div>
       </header>
 
       {/* MAIN CONTENT VIEWPORT */}
       <div className="flex-1 flex flex-col min-w-0 phone-landscape:pl-[calc(4rem+env(safe-area-inset-left))] lg:pl-56 xl:pl-64">
-        <main
-          className={`flex-1 flex flex-col w-full mx-auto pt-[calc(68px+env(safe-area-inset-top))] lg:pt-0 phone-landscape:pt-1.5 ${
-            appState.teams.length > 1 && currentStep !== 0
-              ? 'pb-[calc(10.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
-              : 'pb-[calc(7.25rem+max(1.25rem,env(safe-area-inset-bottom)))]'
-          } lg:pb-0 phone-landscape:pb-3 px-3.5 md:px-6 lg:px-0 phone-landscape:pl-3 phone-landscape:pr-[max(0.75rem,env(safe-area-inset-right))] max-w-lg md:max-w-3xl lg:max-w-none phone-landscape:max-w-none`}
-        >
+        <main className="flex-1 flex flex-col w-full mx-auto pt-3.5 md:pt-5 lg:pt-0 phone-landscape:pt-1.5 pb-[calc(6.75rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:pb-0 phone-landscape:pb-3 px-3.5 md:px-6 lg:px-0 phone-landscape:pl-3 phone-landscape:pr-[max(0.75rem,env(safe-area-inset-right))] max-w-lg md:max-w-3xl lg:max-w-none phone-landscape:max-w-none">
           {/* SLIM IN-FLOW TOP CONTEXT BAR FOR MOBILE LANDSCAPE (scrolls naturally, full-size controls) */}
           <div className="hidden phone-landscape:flex items-center justify-between gap-2 mb-2 min-h-[34px] shrink-0">
-            <div className="min-w-0 flex items-center gap-2">
-              {currentStep === 0 ? (
+            <div className="flex-1 min-w-0 flex items-center gap-2">
+              {currentStep !== 0 && appState.teams.length > 1 ? (
+                <TeamSwitcherBar
+                  teams={appState.teams}
+                  activeTeamId={activeTeam.id}
+                  selectTeam={selectTeam}
+                  sessionLoggedTeamIds={sessionLoggedTeamIds}
+                  isDarkMode={isDarkMode}
+                  theme={theme}
+                  variant="landscape"
+                />
+              ) : (
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     aria-hidden="true"
@@ -2401,41 +2329,6 @@ export default function App() {
                   >
                     <TennisBall className="w-3.5 h-3.5" />
                   </span>
-                  <span
-                    className={`text-xs font-extrabold tracking-tight truncate ${
-                      isDarkMode ? 'text-slate-200' : 'text-slate-700'
-                    }`}
-                  >
-                    JTT Match Desk
-                  </span>
-                </div>
-              ) : appState.teams.length > 1 ? (
-                <button
-                  type="button"
-                  onClick={() => setIsSquadSheetOpen(true)}
-                  aria-haspopup="dialog"
-                  aria-label={`Switch squad, current: ${activeTeam.name}`}
-                  className={`h-8 px-2.5 rounded-full border inline-flex items-center gap-1.5 text-xs font-extrabold tracking-tight max-w-[260px] transition active:scale-[0.98] ${
-                    isDarkMode
-                      ? 'bg-[#0F1B2E] border-slate-800 text-white hover:bg-[#132238]'
-                      : 'bg-white border-slate-200/90 text-slate-900 shadow-2xs hover:bg-slate-50'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: theme.accent400 }}
-                  />
-                  <span className="truncate">{activeTeam.name}</span>
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                </button>
-              ) : (
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: theme.accent400 }}
-                  />
                   <span
                     className={`text-xs font-extrabold tracking-tight truncate ${
                       isDarkMode ? 'text-slate-100' : 'text-slate-900'
@@ -2541,6 +2434,18 @@ export default function App() {
                 setCheckInTextMode={setCheckInTextMode}
                 setExportSubTab={setExportSubTab}
                 setExportMessageMode={setExportMessageMode}
+                onOpenCourtSlotPicker={(courtId, slotIdx) => {
+                  if (isViewOnlyMode) {
+                    showToast('View-Only Mode is active');
+                    return;
+                  }
+                  if (isActiveLineupLocked) {
+                    showToast('Lineup is locked — unlock on the Lineup tab to edit');
+                    return;
+                  }
+                  setActiveSlotPicker({ courtId, slotIdx });
+                }}
+                onOpenCourtScorecard={(courtId) => setActiveScorecardCourtId(courtId)}
                 isDarkMode={isDarkMode}
                 theme={theme}
                 ui={ui}
@@ -2646,6 +2551,13 @@ export default function App() {
                 openSettingsModal={openSettingsModal}
                 isTeamLogged={isTeamLogged}
                 logActiveTeamFromScorecard={logActiveTeamFromScorecard}
+                isDetailsLocked={isActiveDetailsLocked}
+                isLineupLocked={isActiveLineupLocked}
+                onOpenMatchDetails={() => {
+                  setCheckInSubTab('details');
+                  navigateStep(1);
+                }}
+                onOpenLineup={() => navigateStep(2)}
                 isViewOnlyMode={isViewOnlyMode}
                 showToast={showToast}
                 isDarkMode={isDarkMode}
@@ -2657,47 +2569,20 @@ export default function App() {
         </main>
       </div>
 
-      {/* FIXED BOTTOM NAVIGATION DOCK (+ THUMB-ZONE SQUAD SWITCHER) */}
+      {/* FIXED BOTTOM NAVIGATION DOCK */}
       <BottomDock
-        teamsCount={appState.teams.length}
-        activeTeam={activeTeam}
-        activeTeamIdx={activeTeamIdx}
-        prevTeam={prevTeam}
-        prevTeamIdx={prevTeamIdx}
-        nextTeam={nextTeam}
-        nextTeamIdx={nextTeamIdx}
         currentStep={currentStep}
         navigateStep={navigateStep}
-        isSquadSheetOpen={isSquadSheetOpen}
-        setIsSquadSheetOpen={setIsSquadSheetOpen}
-        arrowBarTrackRef={arrowBarTrackRef}
-        arrowBarOffsetX={arrowBarOffsetX}
-        arrowBarAnim={arrowBarAnim}
-        commitArrowBarSlide={commitArrowBarSlide}
-        handleArrowBarTouchStart={handleArrowBarTouchStart}
-        handleArrowBarTouchMove={handleArrowBarTouchMove}
-        handleArrowBarTouchEnd={handleArrowBarTouchEnd}
-        handleArrowBarClickCapture={handleArrowBarClickCapture}
+        teams={appState.teams}
+        activeTeam={activeTeam}
+        selectTeam={selectTeam}
+        sessionLoggedTeamIds={sessionLoggedTeamIds}
         isDarkMode={isDarkMode}
         theme={theme}
         ui={ui}
       />
 
       {/* MODALS & DRAWERS */}
-      {isSquadSheetOpen && (
-        <Suspense fallback={null}>
-          <SquadSheetModal
-            teams={appState.teams}
-            activeTeam={activeTeam}
-            selectTeam={selectTeam}
-            onClose={() => setIsSquadSheetOpen(false)}
-            openSettingsModal={openSettingsModal}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            ui={ui}
-          />
-        </Suspense>
-      )}
 
       {isResetModalOpen && (
         <Suspense fallback={null}>
@@ -2803,6 +2688,7 @@ export default function App() {
             isViewOnlyMode={isViewOnlyMode}
             setIsViewOnlyMode={setIsViewOnlyMode}
             handleCsvRosterUpload={handleCsvRosterUpload}
+            onImportRosterCsvText={importRosterCsvText}
             resetTemplateToDefault={resetTemplateToDefault}
             downloadBackupJson={downloadBackupJson}
             handleJsonBackupUpload={handleJsonBackupUpload}
@@ -2833,11 +2719,7 @@ export default function App() {
           role="status"
           aria-live="polite"
           aria-atomic="true"
-          className={`fixed ${
-            appState.teams.length > 1 && currentStep !== 0
-              ? 'bottom-[calc(9.5rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3'
-              : 'bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3'
-          } left-1/2 phone-landscape:left-[calc(50%+2rem)] lg:left-[calc(50%+7rem)] xl:left-[calc(50%+8rem)] -translate-x-1/2 z-[60] ${
+          className={`fixed bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3 left-1/2 phone-landscape:left-[calc(50%+2rem)] lg:left-[calc(50%+7rem)] xl:left-[calc(50%+8rem)] -translate-x-1/2 z-[60] ${
             toastAction ? 'pl-4 pr-2 py-1.5 border-2' : 'px-4 py-2.5 border border-white/20'
           } rounded-full text-sm font-extrabold shadow-2xl max-w-[calc(100vw-2rem)] flex items-center gap-3`}
           style={{

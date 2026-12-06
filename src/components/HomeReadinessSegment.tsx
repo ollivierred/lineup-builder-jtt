@@ -1,5 +1,5 @@
 import type { AppTheme, Court, Player } from '../types';
-import { ChevronDown, ChevronRight } from './Icons';
+import { ChevronDown } from './Icons';
 
 interface HomeReadinessSegmentProps {
   players: Player[];
@@ -18,7 +18,6 @@ interface HomeReadinessSegmentProps {
   isLineupOpen: boolean;
   onToggleLineup: () => void;
   onOpenCheckIn: () => void;
-  onOpenLineup: () => void;
   theme: AppTheme;
   surface?: 'dark' | 'light';
 }
@@ -118,7 +117,6 @@ export function HomeReadinessSegment({
   isLineupOpen,
   onToggleLineup,
   onOpenCheckIn,
-  onOpenLineup,
   theme,
   surface = 'dark'
 }: HomeReadinessSegmentProps) {
@@ -161,7 +159,6 @@ export function HomeReadinessSegment({
   const visiblePlayers = sortedPlayers.slice(0, 12);
   const overflowCount = Math.max(0, sortedPlayers.length - visiblePlayers.length);
 
-  const handleLineupClick = showLineupToggle ? onToggleLineup : onOpenLineup;
   const openSlots = Math.max(0, totalSlots - filledSlots);
   const totalMatches = courts.length;
   const filledMatches = courts.filter((c) => c.slots.length > 0 && c.slots.every(Boolean)).length;
@@ -205,126 +202,107 @@ export function HomeReadinessSegment({
   );
 
   return (
-    <div className={`border-t pt-3.5 phone-landscape:pt-2.5 ${dividerBorder}`}>
-      {/* MOBILE & PHONE LANDSCAPE: Balanced header bar (Status left, tight Lineup pill right) + full-width Ball Rack below */}
-      <div className="sm:hidden phone-landscape:block space-y-2.5 phone-landscape:space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onOpenCheckIn}
-            aria-label={`Player availability: ${inCount} in, ${pendingCount} pending, ${outCount} out`}
-            className="min-w-0 flex items-baseline gap-2 text-left transition hover:opacity-90"
-          >
-            <span className={`text-xs font-black uppercase tracking-wider ${statusTone}`}>
-              {statusHeadline}
-            </span>
-            <span className={`text-xs font-semibold tabular-nums truncate ${mutedLabel}`}>
-              {statusSub}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleLineupClick}
-            aria-expanded={showLineupToggle ? isLineupOpen : undefined}
-            className={`min-h-[32px] phone-landscape:min-h-[28px] px-3 phone-landscape:px-2.5 py-1 phone-landscape:py-0.5 rounded-full border inline-flex items-center gap-1.5 text-xs phone-landscape:text-[11px] font-extrabold tabular-nums shrink-0 transition active:scale-[0.98] ${
-              isLight
-                ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-800 shadow-2xs'
-                : 'bg-white/10 hover:bg-white/15 border-white/10'
-            }`}
-          >
-            <span className={isLight ? 'text-slate-600' : 'text-slate-300'}>Lineup</span>
-            <span>
-              <span style={{ color: lineupCountColor }}>{filledMatches}</span>
-              <span className={mutedLabel}>/{totalMatches}</span>
-            </span>
-            <span
-              style={isLight ? undefined : { color: theme.accent400 }}
-              className={`inline-flex items-center ${isLight ? 'text-slate-700' : ''}`}
-            >
-              {showLineupToggle ? (
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform duration-150 ${isLineupOpen ? 'rotate-180' : ''}`}
-                />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
-              )}
-            </span>
-          </button>
+    <div className={`border-t pt-3.5 phone-landscape:pt-2.5 space-y-3 phone-landscape:space-y-2 ${dividerBorder}`}>
+      {/* ROW 1: AVAILABILITY STATUS + FULL-WIDTH BALL RACK */}
+      <button
+        type="button"
+        onClick={onOpenCheckIn}
+        aria-label={`Player availability: ${inCount} in, ${pendingCount} pending, ${outCount} out`}
+        className="block w-full text-left space-y-2 phone-landscape:space-y-1.5 group"
+      >
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className={`text-xs font-black uppercase tracking-wider ${statusTone}`}>
+            {statusHeadline}
+          </span>
+          <span className={`text-xs font-semibold tabular-nums ${mutedLabel}`}>{statusSub}</span>
         </div>
+        {renderBallRow()}
+      </button>
 
-        <button
-          type="button"
-          onClick={onOpenCheckIn}
-          aria-label={`Open Check-In (${inCount} IN)`}
-          className="block w-full text-left group"
-        >
-          {renderBallRow()}
-        </button>
-      </div>
-
-      {/* TABLET / DESKTOP: Side-by-side Ball Rack + Right Lineup Summary */}
-      <div className="hidden sm:flex phone-landscape:hidden items-center justify-between gap-4">
-        <button
-          type="button"
-          onClick={onOpenCheckIn}
-          aria-label={`Player availability: ${inCount} in, ${pendingCount} pending, ${outCount} out`}
-          className="min-w-0 flex-1 text-left space-y-2 group"
-        >
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className={`text-xs font-black uppercase tracking-wider ${statusTone}`}>
-              {statusHeadline}
-            </span>
-            <span className={`text-xs font-semibold tabular-nums ${mutedLabel}`}>{statusSub}</span>
-          </div>
-          {renderBallRow()}
-        </button>
-
-        <button
-          type="button"
-          onClick={handleLineupClick}
-          aria-expanded={showLineupToggle ? isLineupOpen : undefined}
-          className={`pl-4 border-l flex items-center justify-end gap-2.5 shrink-0 transition hover:opacity-90 ${dividerBorder}`}
-        >
-          <div className="text-right tabular-nums">
-            <div className={`text-[10px] font-extrabold uppercase tracking-wider ${mutedLabel}`}>
-              {isLineupComplete && formatBreakdown ? `Lineup · ${formatBreakdown}` : 'Lineup'}
-            </div>
-            <div
-              className={`text-sm font-black leading-tight flex items-baseline justify-end gap-1.5 ${
-                isLight ? 'text-slate-900' : 'text-white'
-              }`}
-            >
-              <span>
-                <span style={{ color: lineupCountColor }}>{filledMatches}</span>
-                <span className={`font-bold ${mutedLabel}`}>/{totalMatches}</span>
+      {/* ROW 2: LINEUP SUMMARY ON ITS OWN SEPARATE LINE */}
+      <div className={`border-t pt-3 phone-landscape:pt-2 ${dividerBorder}`}>
+        {showLineupToggle ? (
+          <button
+            type="button"
+            onClick={onToggleLineup}
+            aria-expanded={isLineupOpen}
+            className="w-full flex items-center justify-between gap-3 text-left transition hover:opacity-90 active:scale-[0.99]"
+          >
+            <div className="min-w-0 flex items-baseline gap-2">
+              <span className={`text-xs font-extrabold uppercase tracking-wider ${mutedLabel}`}>
+                Lineup
               </span>
+              {formatBreakdown && (
+                <span className={`text-xs font-semibold tabular-nums ${mutedLabel}`}>
+                  · {formatBreakdown}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 tabular-nums">
               {!isLineupComplete && openSlots > 0 && (
                 <span
-                  className={`text-[11px] font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
+                  className={`text-xs font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
                 >
                   {openSlots} open
                 </span>
               )}
+              <span
+                className={`min-h-[30px] px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 text-xs font-extrabold ${
+                  isLight
+                    ? 'bg-white border-slate-200 text-slate-800 shadow-2xs'
+                    : 'bg-white/10 border-white/10 text-white'
+                }`}
+              >
+                <span>
+                  <span style={{ color: lineupCountColor }}>{filledMatches}</span>
+                  <span className={mutedLabel}>/{totalMatches}</span>
+                </span>
+                <span
+                  style={isLight ? undefined : { color: theme.accent400 }}
+                  className={`inline-flex items-center ${isLight ? 'text-slate-600' : ''}`}
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${isLineupOpen ? 'rotate-180' : ''}`}
+                  />
+                </span>
+              </span>
+            </div>
+          </button>
+        ) : (
+          <div className="w-full flex items-center justify-between gap-3">
+            <div className="min-w-0 flex items-baseline gap-2">
+              <span className={`text-xs font-extrabold uppercase tracking-wider ${mutedLabel}`}>
+                Lineup
+              </span>
+              {formatBreakdown && (
+                <span className={`text-xs font-semibold tabular-nums ${mutedLabel}`}>
+                  · {formatBreakdown}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 tabular-nums">
+              {!isLineupComplete && openSlots > 0 && (
+                <span
+                  className={`text-xs font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
+                >
+                  {openSlots} open
+                </span>
+              )}
+              <span
+                className={`min-h-[28px] px-2.5 py-0.5 rounded-full border inline-flex items-center text-xs font-extrabold ${
+                  isLight
+                    ? 'bg-slate-50 border-slate-200 text-slate-800'
+                    : 'bg-white/10 border-white/10 text-white'
+                }`}
+              >
+                <span style={{ color: lineupCountColor }}>{filledMatches}</span>
+                <span className={mutedLabel}>/{totalMatches}</span>
+              </span>
             </div>
           </div>
-          <span
-            className={`w-8 h-8 rounded-full border inline-flex items-center justify-center shrink-0 transition ${
-              isLight
-                ? 'bg-white hover:bg-slate-50 border-slate-200 text-slate-800 shadow-2xs'
-                : 'bg-white/10 hover:bg-white/15 border-white/10'
-            }`}
-            style={isLight ? undefined : { color: theme.accent400 }}
-          >
-            {showLineupToggle ? (
-              <ChevronDown
-                className={`w-4 h-4 transition-transform duration-150 ${isLineupOpen ? 'rotate-180' : ''}`}
-              />
-            ) : (
-              <ChevronRight className="w-4 h-4" />
-            )}
-          </span>
-        </button>
+        )}
       </div>
     </div>
   );

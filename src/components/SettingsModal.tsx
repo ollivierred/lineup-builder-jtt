@@ -12,7 +12,7 @@ import type {
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
 import { formatPhoneInput, getPlayerPhones, MAX_PLAYER_PHONES, normalizePlayerPhones } from '../utils/teamHelpers';
-import { applyPhonesToPlayer } from '../utils/phoneDirectory';
+import { applyPhonesToPlayer, extractPhonesFromText } from '../utils/phoneDirectory';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
   ChevronDown,
@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Cloud,
   Download,
+  GoogleDrive,
   GoogleG,
   LayoutGrid,
   Lock,
@@ -35,6 +36,7 @@ import {
   Users,
   X
 } from './Icons';
+import { GoogleDriveImportPanel } from './GoogleDriveImportPanel';
 import { PWAInstallButton } from './PWAControls';
 
 interface SettingsModalProps {
@@ -80,6 +82,7 @@ interface SettingsModalProps {
   isViewOnlyMode: boolean;
   setIsViewOnlyMode: React.Dispatch<React.SetStateAction<boolean>>;
   handleCsvRosterUpload: (e: ChangeEvent<HTMLInputElement>) => void;
+  onImportRosterCsvText: (csvText: string) => boolean;
   resetTemplateToDefault: (key: TemplateKey) => void;
   downloadBackupJson: () => void;
   handleJsonBackupUpload: (e: ChangeEvent<HTMLInputElement>) => void;
@@ -159,6 +162,7 @@ export function SettingsModal({
   isViewOnlyMode,
   setIsViewOnlyMode,
   handleCsvRosterUpload,
+  onImportRosterCsvText,
   resetTemplateToDefault,
   downloadBackupJson,
   handleJsonBackupUpload,
@@ -182,6 +186,7 @@ export function SettingsModal({
   const [editingPhonePlayerId, setEditingPhonePlayerId] = useState<string | null>(null);
   const [editingPhonesDraft, setEditingPhonesDraft] = useState<string[]>(['']);
   const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
+  const [isDriveImportOpen, setIsDriveImportOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   const templateTabs: Array<[TemplateKey, string]> = [
@@ -209,6 +214,7 @@ export function SettingsModal({
     setEditingPhonePlayerId(null);
     setEditingPhonesDraft(['']);
     setIsAddPlayerOpen(false);
+    setIsDriveImportOpen(false);
   };
 
   const handleFileLabelKeyDown = (e: ReactKeyboardEvent<HTMLLabelElement>) => {
@@ -222,20 +228,19 @@ export function SettingsModal({
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const clean = newPlayerName.trim();
     if (!clean) return showToast('Enter a player name');
-    const cleanPhone = formatPhoneInput(newPlayerPhone);
+    const parsedPhones = extractPhonesFromText(newPlayerPhone);
+    const fallbackSingle = parsedPhones.length > 0 ? parsedPhones : [formatPhoneInput(newPlayerPhone)].filter(Boolean);
+    const basePlayer = {
+      id: uid('p'),
+      name: clean,
+      gender: newPlayerGender,
+      status: 'pending' as const,
+      available: false
+    };
+    const nextPlayer = fallbackSingle.length > 0 ? applyPhonesToPlayer(basePlayer, fallbackSingle) : basePlayer;
     updateActiveTeam((t) => ({
       ...t,
-      players: [
-        ...t.players,
-        {
-          id: uid('p'),
-          name: clean,
-          gender: newPlayerGender,
-          ...(cleanPhone ? { parentPhone: cleanPhone } : {}),
-          status: 'pending',
-          available: false
-        }
-      ]
+      players: [...t.players, nextPlayer]
     }));
     setNewPlayerName('');
     setNewPlayerPhone('');
@@ -244,7 +249,11 @@ export function SettingsModal({
 
   const savePlayerPhones = (playerId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
-    const normalized = normalizePlayerPhones(editingPhonesDraft);
+    const expanded = editingPhonesDraft.flatMap((val) => {
+      const extracted = extractPhonesFromText(val);
+      return extracted.length > 0 ? extracted : [val];
+    });
+    const normalized = normalizePlayerPhones(expanded);
     updateActiveTeam((t) => ({
       ...t,
       players: t.players.map((pl) => (pl.id === playerId ? applyPhonesToPlayer(pl, normalized) : pl))
@@ -649,6 +658,7 @@ export function SettingsModal({
               setEditingPhonesDraft(['']);
               setPendingDeletePlayerId(null);
               setIsAddPlayerOpen(false);
+              setIsDriveImportOpen(false);
             };
 
             const cycleRosterTeam = (delta: -1 | 1) => {
@@ -657,7 +667,7 @@ export function SettingsModal({
               switchRosterTeam(appState.teams[nextIdx].id);
             };
 
-            const showAddForm = !editingPhonePlayer && (isAddPlayerOpen || activeTeam.players.length === 0);
+            const showAddForm = !editingPhonePlayer && !isDriveImportOpen && (isAddPlayerOpen || activeTeam.players.length === 0);
 
             const scrollInputIntoView = (el: HTMLInputElement) => {
               window.setTimeout(() => {
@@ -708,11 +718,29 @@ export function SettingsModal({
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                        setEditingPhonePlayerId(null);
+                        setEditingPhonesDraft(['']);
+                        setPendingDeletePlayerId(null);
+                        setIsAddPlayerOpen(false);
+                        setIsDriveImportOpen((v) => !v);
+                      }}
+                      title="Import Google Sheet or CSV from Google Drive"
+                      aria-label="Import roster from Google Drive"
+                      aria-expanded={isDriveImportOpen}
+                      {...btnProps(isDriveImportOpen ? 'primary' : 'secondary', 'sm', 'shrink-0')}
+                    >
+                      <GoogleDrive className="w-3.5 h-3.5" />
+                      <span>Drive</span>
+                    </button>
                     <label
                       tabIndex={0}
                       role="button"
-                      title="Import CSV (Name, M/F, Phone)"
-                      aria-label="Import roster CSV (Name, M/F, Phone optional)"
+                      title="Import CSV (supports multiple parent phones per player)"
+                      aria-label="Import roster CSV (supports multiple parent phones per player)"
                       onKeyDown={handleFileLabelKeyDown}
                       {...btnProps('secondary', 'sm', 'cursor-pointer shrink-0')}
                     >
@@ -728,6 +756,7 @@ export function SettingsModal({
                           setEditingPhonePlayerId(null);
                           setEditingPhonesDraft(['']);
                           setPendingDeletePlayerId(null);
+                          setIsDriveImportOpen(false);
                           setIsAddPlayerOpen((v) => !v);
                         }}
                         {...btnProps(isAddPlayerOpen ? 'secondary' : 'primary', 'sm', 'shrink-0')}
@@ -737,6 +766,17 @@ export function SettingsModal({
                     )}
                   </div>
                 </div>
+
+                {isDriveImportOpen && (
+                  <GoogleDriveImportPanel
+                    isDarkMode={isDarkMode}
+                    theme={theme}
+                    ui={ui}
+                    onImportCsvText={onImportRosterCsvText}
+                    onClose={() => setIsDriveImportOpen(false)}
+                    showToast={showToast}
+                  />
+                )}
 
                 {editingPhonePlayer && (
                   <div
@@ -895,6 +935,7 @@ export function SettingsModal({
                           if (isViewOnlyMode) return showToast('View-Only Mode is active');
                           setPendingDeletePlayerId(null);
                           setIsAddPlayerOpen(false);
+                          setIsDriveImportOpen(false);
                           if (isEditingPhone) {
                             setEditingPhonePlayerId(null);
                             setEditingPhonesDraft(['']);

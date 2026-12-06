@@ -33,7 +33,7 @@ export function MobileLandscapeRail({
   return (
     <aside
       aria-label="Mobile landscape navigation"
-      className={`hidden phone-landscape:flex flex-col fixed inset-y-0 left-0 z-30 w-[calc(4rem+env(safe-area-inset-left))] pl-[env(safe-area-inset-left)] border-r select-none ${railSurface}`}
+      className={`hidden phone-landscape:flex flex-col fixed inset-y-0 left-0 z-40 w-[calc(4rem+env(safe-area-inset-left))] pl-[env(safe-area-inset-left)] border-r select-none ${railSurface}`}
     >
       <nav
         aria-label="Main navigation"
