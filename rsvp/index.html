@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B192C" />
+  <title>JTT Match RSVP — Confirm Availability</title>
+  <meta name="description" content="Tap to let your coach know if your player is IN or OUT for this week's Junior Team Tennis match. Takes 10 seconds — no login required." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="JTT Match RSVP" />
+  <meta property="og:title" content="JTT Match RSVP — Confirm Availability" />
+  <meta property="og:description" content="Tap to let your coach know if your player is IN or OUT for this week's match. Takes 10 seconds — no login required." />
+  <meta property="og:image" content="%OG_RSVP_IMAGE%" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="JTT Match RSVP — Confirm player availability with one tap" />
+  %OG_RSVP_URL_TAG%
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="JTT Match RSVP — Confirm Availability" />
+  <meta name="twitter:description" content="Tap to let your coach know if your player is IN or OUT for this week's match. Takes 10 seconds — no login required." />
+  <meta name="twitter:image" content="%OG_RSVP_IMAGE%" />
+  <link rel="icon" type="image/svg+xml" href="../icon.svg" />
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    #app-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background-color: #0B192C;
+      background-image: radial-gradient(circle at 50% 42%, rgba(196, 230, 45, 0.13), transparent 58%);
+      color: #FFFFFF;
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      opacity: 1;
+      transition: opacity 240ms ease;
+    }
+    #app-splash.app-splash--hide {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .app-splash__mark {
+      width: 64px;
+      height: 64px;
+      border-radius: 20px;
+      background: #112240;
+      border: 1px solid rgba(196, 230, 45, 0.28);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .app-splash__title {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .app-splash__sub {
+      margin: 4px 0 0;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #94A3B8;
+      text-align: center;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-[#C4E62D] selection:text-[#0B192C]">
+  <div id="app-splash" role="status" aria-label="Loading Match RSVP">
+    <div class="app-splash__mark" aria-hidden="true">
+      <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#C4E62D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M5.6 5.6c3.8 3.8 3.8 9 0 12.8" />
+        <path d="M18.4 5.6c-3.8 3.8-3.8 9 0 12.8" />
+      </svg>
+    </div>
+    <div style="text-align: center;">
+      <p class="app-splash__title">Match RSVP</p>
+      <p class="app-splash__sub">Loading match details…</p>
+    </div>
+  </div>
+  <script>
+    window.__APP_BOOT_TS__ = typeof performance !== 'undefined' ? performance.now() : 0;
+  </script>
+  <div id="root"></div>
+  <script type="module" src="/src/rsvpMain.tsx"></script>
+</body>
+</html>

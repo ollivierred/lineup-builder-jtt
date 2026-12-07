@@ -1,9 +1,11 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 const APP_BUILD_ID = Date.now().toString(36);
+const PUBLIC_SITE_URL = (process.env.PUBLIC_SITE_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
 
 export default defineConfig({
   base: './',
@@ -52,6 +54,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
+        navigateFallbackDenylist: [/\/rsvp(\/|$)/],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         globIgnores: ['**/assets/aistudio/**'],
@@ -92,6 +95,32 @@ export default defineConfig({
       }
     }),
     {
+      name: 'inject-og-urls',
+      enforce: 'post',
+      transformIndexHtml: {
+        order: 'post',
+        handler(html, ctx) {
+          const ogRsvpImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-rsvp.png` : '../og-rsvp.png';
+          const ogAppImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-rsvp.png` : './og-rsvp.png';
+          const ogRsvpUrlTag = PUBLIC_SITE_URL
+            ? `<meta property="og:url" content="${PUBLIC_SITE_URL}/rsvp/" />`
+            : '';
+          const ogAppUrlTag = PUBLIC_SITE_URL
+            ? `<meta property="og:url" content="${PUBLIC_SITE_URL}/" />`
+            : '';
+          let out = html
+            .replaceAll('%OG_RSVP_IMAGE%', ogRsvpImage)
+            .replaceAll('%OG_APP_IMAGE%', ogAppImage)
+            .replaceAll('%OG_RSVP_URL_TAG%', ogRsvpUrlTag)
+            .replaceAll('%OG_APP_URL_TAG%', ogAppUrlTag);
+          if (ctx.filename?.includes('rsvp')) {
+            out = out.replace(/<link\s+rel="manifest"[^>]*>/gi, '');
+          }
+          return out;
+        }
+      }
+    },
+    {
       name: 'emit-version-json',
       apply: 'build',
       generateBundle() {
@@ -118,6 +147,10 @@ export default defineConfig({
   ],
   build: {
     rolldownOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        rsvp: resolve(__dirname, 'rsvp/index.html')
+      },
       output: {
         codeSplitting: {
           groups: [

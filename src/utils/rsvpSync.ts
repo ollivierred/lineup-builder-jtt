@@ -42,22 +42,36 @@ export const generateRsvpPollToken = (): string => {
   return token;
 };
 
-export const buildRsvpUrl = (pollId: string, playerId?: string): string => {
+export const buildRsvpUrl = (pollId: string, playerId?: string, baseHref?: string): string => {
   if (!isValidRsvpPollToken(pollId)) return '';
-  if (typeof window === 'undefined') {
-    return playerId ? `?r=${encodeURIComponent(pollId)}&p=${encodeURIComponent(playerId)}` : `?r=${encodeURIComponent(pollId)}`;
+  const fallbackQuery = playerId
+    ? `rsvp/?r=${encodeURIComponent(pollId)}&p=${encodeURIComponent(playerId)}`
+    : `rsvp/?r=${encodeURIComponent(pollId)}`;
+  const rawBase = baseHref ?? (typeof window !== 'undefined' ? window.location.href : '');
+  if (!rawBase) {
+    return fallbackQuery;
   }
   try {
-    const url = new URL(window.location.href);
+    const url = new URL(rawBase);
     url.search = '';
     url.hash = '';
+    let path = url.pathname || '/';
+    if (path.endsWith('/index.html')) {
+      path = path.slice(0, -'index.html'.length);
+    }
+    if (/\/rsvp\/?$/.test(path)) {
+      path = path.endsWith('/') ? path : `${path}/`;
+    } else {
+      path = path.endsWith('/') ? `${path}rsvp/` : `${path}/rsvp/`;
+    }
+    url.pathname = path;
     url.searchParams.set('r', pollId);
     if (playerId) {
       url.searchParams.set('p', playerId);
     }
     return url.toString();
   } catch {
-    return playerId ? `?r=${encodeURIComponent(pollId)}&p=${encodeURIComponent(playerId)}` : `?r=${encodeURIComponent(pollId)}`;
+    return fallbackQuery;
   }
 };
 

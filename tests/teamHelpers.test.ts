@@ -332,8 +332,17 @@ describe('teamHelpers', () => {
     expect(isValidRsvpPollToken('rsvp_RirPuLAdDVZLohbBkQwoysKN')).toBe(true);
     expect(isValidRsvpPollToken('short')).toBe(false);
     expect(isValidRsvpPollToken('bad token with spaces!!')).toBe(false);
-    expect(buildRsvpUrl(token)).toBe(`?r=${token}`);
-    expect(buildRsvpUrl(token, 'p1')).toBe(`?r=${token}&p=p1`);
+    expect(buildRsvpUrl(token)).toBe(`rsvp/?r=${token}`);
+    expect(buildRsvpUrl(token, 'p1')).toBe(`rsvp/?r=${token}&p=p1`);
+    expect(buildRsvpUrl(token, undefined, 'https://ollivierred.github.io/jtt-lineup/')).toBe(
+      `https://ollivierred.github.io/jtt-lineup/rsvp/?r=${token}`
+    );
+    expect(buildRsvpUrl(token, 'p1', 'https://ollivierred.github.io/jtt-lineup')).toBe(
+      `https://ollivierred.github.io/jtt-lineup/rsvp/?r=${token}&p=p1`
+    );
+    expect(buildRsvpUrl(token, undefined, 'https://clubhouse.example/')).toBe(
+      `https://clubhouse.example/rsvp/?r=${token}`
+    );
 
     const team = makeTeam({
       rsvpPollId: token,
