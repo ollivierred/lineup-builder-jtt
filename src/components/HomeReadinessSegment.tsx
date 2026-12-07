@@ -1,5 +1,4 @@
 import type { AppTheme, Court, Player } from '../types';
-import { ChevronDown } from './Icons';
 
 interface HomeReadinessSegmentProps {
   players: Player[];
@@ -12,11 +11,6 @@ interface HomeReadinessSegmentProps {
   isShortPlayers: boolean;
   isCovered: boolean;
   isSplitHourPlayable: boolean;
-  filledSlots: number;
-  totalSlots: number;
-  showLineupToggle: boolean;
-  isLineupOpen: boolean;
-  onToggleLineup: () => void;
   onOpenCheckIn: () => void;
   theme: AppTheme;
   surface?: 'dark' | 'light';
@@ -25,15 +19,23 @@ interface HomeReadinessSegmentProps {
 function MiniTennisBall({
   status,
   accentColor,
-  isLight
+  isLight,
+  dimmed = false
 }: {
   status: 'in' | 'pending' | 'out';
   accentColor: string;
   isLight: boolean;
+  dimmed?: boolean;
 }) {
   if (status === 'in') {
     return (
-      <svg className="w-6 h-6 phone-landscape:w-[18px] phone-landscape:h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <svg
+        className={`w-6 h-6 phone-landscape:w-[18px] phone-landscape:h-[18px] shrink-0 transition-opacity ${
+          dimmed ? 'opacity-45' : ''
+        }`}
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
         <circle
           cx="12"
           cy="12"
@@ -111,11 +113,6 @@ export function HomeReadinessSegment({
   isShortPlayers,
   isCovered,
   isSplitHourPlayable,
-  filledSlots,
-  totalSlots,
-  showLineupToggle,
-  isLineupOpen,
-  onToggleLineup,
   onOpenCheckIn,
   theme,
   surface = 'dark'
@@ -152,47 +149,52 @@ export function HomeReadinessSegment({
         ? 'text-emerald-300'
         : 'text-amber-300';
 
-  const statusOrder: Record<'in' | 'pending' | 'out', number> = { in: 0, pending: 1, out: 2 };
-  const sortedPlayers = [...players].sort(
-    (a, b) => (statusOrder[a.status] ?? 1) - (statusOrder[b.status] ?? 1)
-  );
+  const assignedPlayerIds = new Set<string>();
+  for (const c of courts) {
+    for (const pid of c.slots) {
+      if (pid) assignedPlayerIds.add(pid);
+    }
+  }
+
+  const getPlayerSortRank = (p: Player): number => {
+    if (p.status === 'in') return assignedPlayerIds.has(p.id) ? 0 : 1;
+    if (p.status === 'pending') return 2;
+    return 3;
+  };
+  const sortedPlayers = [...players].sort((a, b) => getPlayerSortRank(a) - getPlayerSortRank(b));
   const visiblePlayers = sortedPlayers.slice(0, 12);
   const overflowCount = Math.max(0, sortedPlayers.length - visiblePlayers.length);
 
-  const openSlots = Math.max(0, totalSlots - filledSlots);
-  const totalMatches = courts.length;
-  const filledMatches = courts.filter((c) => c.slots.length > 0 && c.slots.every(Boolean)).length;
-  const doublesCount = courts.filter((c) => c.type !== 'Singles').length;
-  const singlesCount = courts.filter((c) => c.type === 'Singles').length;
-  const formatBreakdown = [
-    doublesCount > 0 ? `${doublesCount}D` : '',
-    singlesCount > 0 ? `${singlesCount}S` : ''
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const isLineupComplete = totalMatches > 0 && filledMatches === totalMatches;
-
   const mutedLabel = isLight ? 'text-slate-500' : 'text-slate-400';
   const dividerBorder = isLight ? 'border-slate-200' : 'border-white/10';
-  const lineupCountColor = isLight
-    ? isLineupComplete
-      ? '#047857'
-      : '#B45309'
-    : isLineupComplete
-      ? theme.accent400
-      : '#FCD34D';
 
   const renderBallRow = () => (
     <div className="flex flex-wrap items-center gap-1.5 phone-landscape:gap-1">
-      {visiblePlayers.map((p) => (
-        <span
-          key={p.id}
-          title={`${p.name} — ${p.status === 'in' ? 'IN' : p.status === 'pending' ? 'Pending' : 'OUT'}`}
-          className="inline-flex transition-transform group-hover:scale-105"
-        >
-          <MiniTennisBall status={p.status} accentColor={theme.accent400} isLight={isLight} />
-        </span>
-      ))}
+      {visiblePlayers.map((p) => {
+        const isUnusedIn = p.status === 'in' && !assignedPlayerIds.has(p.id);
+        return (
+          <span
+            key={p.id}
+            title={`${p.name} — ${
+              p.status === 'in'
+                ? isUnusedIn
+                  ? 'IN (Bench / Sub)'
+                  : 'IN (In Lineup)'
+                : p.status === 'pending'
+                  ? 'Pending'
+                  : 'OUT'
+            }`}
+            className="inline-flex transition-transform group-hover:scale-105"
+          >
+            <MiniTennisBall
+              status={p.status}
+              accentColor={theme.accent400}
+              isLight={isLight}
+              dimmed={isUnusedIn}
+            />
+          </span>
+        );
+      })}
       {overflowCount > 0 && (
         <span className={`text-[11px] font-bold pl-0.5 tabular-nums ${mutedLabel}`}>
           +{overflowCount}
@@ -202,8 +204,8 @@ export function HomeReadinessSegment({
   );
 
   return (
-    <div className={`border-t pt-3.5 phone-landscape:pt-2.5 space-y-3 phone-landscape:space-y-2 ${dividerBorder}`}>
-      {/* ROW 1: AVAILABILITY STATUS + FULL-WIDTH BALL RACK */}
+    <div className={`border-t pt-3.5 phone-landscape:pt-2.5 ${dividerBorder}`}>
+      {/* AVAILABILITY STATUS + FULL-WIDTH BALL RACK */}
       <button
         type="button"
         onClick={onOpenCheckIn}
@@ -218,92 +220,6 @@ export function HomeReadinessSegment({
         </div>
         {renderBallRow()}
       </button>
-
-      {/* ROW 2: LINEUP SUMMARY ON ITS OWN SEPARATE LINE */}
-      <div className={`border-t pt-3 phone-landscape:pt-2 ${dividerBorder}`}>
-        {showLineupToggle ? (
-          <button
-            type="button"
-            onClick={onToggleLineup}
-            aria-expanded={isLineupOpen}
-            className="w-full flex items-center justify-between gap-3 text-left transition hover:opacity-90 active:scale-[0.99]"
-          >
-            <div className="min-w-0 flex items-baseline gap-2">
-              <span className={`text-xs font-extrabold uppercase tracking-wider ${mutedLabel}`}>
-                Lineup
-              </span>
-              {formatBreakdown && (
-                <span className={`text-xs font-semibold tabular-nums ${mutedLabel}`}>
-                  · {formatBreakdown}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0 tabular-nums">
-              {!isLineupComplete && openSlots > 0 && (
-                <span
-                  className={`text-xs font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
-                >
-                  {openSlots} open
-                </span>
-              )}
-              <span
-                className={`min-h-[30px] px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 text-xs font-extrabold ${
-                  isLight
-                    ? 'bg-white border-slate-200 text-slate-800 shadow-2xs'
-                    : 'bg-white/10 border-white/10 text-white'
-                }`}
-              >
-                <span>
-                  <span style={{ color: lineupCountColor }}>{filledMatches}</span>
-                  <span className={mutedLabel}>/{totalMatches}</span>
-                </span>
-                <span
-                  style={isLight ? undefined : { color: theme.accent400 }}
-                  className={`inline-flex items-center ${isLight ? 'text-slate-600' : ''}`}
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-150 ${isLineupOpen ? 'rotate-180' : ''}`}
-                  />
-                </span>
-              </span>
-            </div>
-          </button>
-        ) : (
-          <div className="w-full flex items-center justify-between gap-3">
-            <div className="min-w-0 flex items-baseline gap-2">
-              <span className={`text-xs font-extrabold uppercase tracking-wider ${mutedLabel}`}>
-                Lineup
-              </span>
-              {formatBreakdown && (
-                <span className={`text-xs font-semibold tabular-nums ${mutedLabel}`}>
-                  · {formatBreakdown}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0 tabular-nums">
-              {!isLineupComplete && openSlots > 0 && (
-                <span
-                  className={`text-xs font-bold ${isLight ? 'text-amber-700' : 'text-amber-300'}`}
-                >
-                  {openSlots} open
-                </span>
-              )}
-              <span
-                className={`min-h-[28px] px-2.5 py-0.5 rounded-full border inline-flex items-center text-xs font-extrabold ${
-                  isLight
-                    ? 'bg-slate-50 border-slate-200 text-slate-800'
-                    : 'bg-white/10 border-white/10 text-white'
-                }`}
-              >
-                <span style={{ color: lineupCountColor }}>{filledMatches}</span>
-                <span className={mutedLabel}>/{totalMatches}</span>
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

@@ -398,7 +398,8 @@ export const normalizeState = (raw: unknown): AppState => {
               oppScore,
               ourTb,
               oppTb,
-              showTb: Boolean(c.showTb || ourTb || oppTb)
+              showTb: Boolean(c.showTb || ourTb || oppTb),
+              ...(c.isDefaulted ? { isDefaulted: true } : {})
             };
           })
         : createDefaultCourts();

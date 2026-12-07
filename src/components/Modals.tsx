@@ -209,6 +209,7 @@ interface SlotPickerModalProps {
   activeSlotCourt: Court;
   playerStats: Record<string, PlayerStats>;
   assignPlayerToSlot: (courtId: string, slotIdx: number, playerId: string) => void;
+  onToggleCourtDefault?: () => void;
   onClose: () => void;
   theme: AppTheme;
   ui: UiStyles;
@@ -220,11 +221,12 @@ export function SlotPickerModal({
   activeSlotCourt,
   playerStats,
   assignPlayerToSlot,
+  onToggleCourtDefault,
   onClose,
   theme,
   ui
 }: SlotPickerModalProps) {
-  const { cardSurface, subtleText, dividerClass, btnProps } = ui;
+  const { cardSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
   const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
   const waveTime = (
@@ -318,6 +320,18 @@ export function SlotPickerModal({
             })
           )}
         </div>
+
+        {onToggleCourtDefault && (
+          <div className={`pt-2.5 border-t shrink-0 ${borderLineClass}`}>
+            <button
+              type="button"
+              onClick={onToggleCourtDefault}
+              {...btnProps('secondary', 'md', 'w-full text-rose-600 dark:text-rose-400')}
+            >
+              {activeSlotCourt.isDefaulted ? 'Clear Default' : 'Not Enough Players — Mark Defaulted'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -327,6 +341,7 @@ interface ScorecardCourtDrawerProps {
   activeTeam: Team;
   activeCourtDrawer: Court;
   updateCourtById: (courtId: string, updater: (c: Court) => Court) => void;
+  onToggleCourtDefault?: () => void;
   onClose: () => void;
   ui: UiStyles;
 }
@@ -335,10 +350,11 @@ export function ScorecardCourtDrawer({
   activeTeam,
   activeCourtDrawer,
   updateCourtById,
+  onToggleCourtDefault,
   onClose,
   ui
 }: ScorecardCourtDrawerProps) {
-  const { cardSurface, inputSurface, subtleText, btnProps } = ui;
+  const { cardSurface, inputSurface, subtleText, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
   const [justSaved, setJustSaved] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -373,8 +389,14 @@ export function ScorecardCourtDrawer({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h2 id="scorecard-drawer-title" className="text-lg font-black">{activeCourtDrawer.label}</h2>
-            <p className={`text-sm leading-snug ${subtleText}`}>
-              {activeCourtDrawer.slots.map((pid) => getPlayerName(activeTeam, pid) || 'Open').join(' / ')}
+            <p
+              className={`text-sm leading-snug ${
+                activeCourtDrawer.isDefaulted ? 'font-bold text-rose-600 dark:text-rose-400' : subtleText
+              }`}
+            >
+              {activeCourtDrawer.isDefaulted
+                ? 'Defaulted'
+                : activeCourtDrawer.slots.map((pid) => getPlayerName(activeTeam, pid) || 'Open').join(' / ')}
             </p>
           </div>
           <button
@@ -505,6 +527,24 @@ export function ScorecardCourtDrawer({
             </button>
           </div>
         </div>
+
+        {onToggleCourtDefault && (
+          <div className={`pt-2.5 border-t ${borderLineClass}`}>
+            <button
+              type="button"
+              onClick={onToggleCourtDefault}
+              {...btnProps(
+                'secondary',
+                'sm',
+                activeCourtDrawer.isDefaulted
+                  ? 'w-full text-emerald-700 dark:text-emerald-400'
+                  : 'w-full text-rose-600 dark:text-rose-400'
+              )}
+            >
+              {activeCourtDrawer.isDefaulted ? 'Clear Default (Restore Match)' : 'Mark Match Defaulted'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

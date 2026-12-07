@@ -3,12 +3,16 @@ import type { Court, MatchInfo, Player, Team } from '../src/types';
 import {
   applyTemplateTags,
   buildAutoFilledCourts,
+  buildCoachTextMessage,
   computePlayerStats,
   computeScorecardTotals,
   computeSeasonRecord,
   formatPhoneInput,
-  getAvailabilityCounts
+  getAvailabilityCounts,
+  getTeamCoverageMetrics
 } from '../src/utils/teamHelpers';
+import { normalizeState } from '../src/utils/storage';
+import { sanitizeStateForCloud } from '../src/utils/cloudSync';
 
 const baseMatchInfo: MatchInfo = {
   date: '2026-06-14',
@@ -175,5 +179,87 @@ describe('teamHelpers', () => {
 
     const rendered = applyTemplateTags('vs [Opponent] at [Location] ([Team])', team);
     expect(rendered).toBe("vs Oakridge Tennis at Metro Park Courts (14's - Baseline Club)");
+  });
+
+  it('formats Coaches lineup message for standard and 3-player Doubles/Singles split hours', () => {
+    const courts = makeDefaultCourts();
+    courts[0].slots = ['p1', 'p2'];
+    courts[1].slots = ['p3', 'p4'];
+    courts[2].slots = ['p5'];
+    courts[3].slots = ['p6'];
+
+    const standardMsg = buildCoachTextMessage(makeTeam({ courts }));
+    expect(standardMsg).toBe(
+      [
+        'JTT Lineup for 2026-06-14',
+        '',
+        '4:00 PM - Doubles',
+        '#1. Jordan Ellis / Maya Chen',
+        '#2. Owen Brooks / Harper Reid',
+        '',
+        '5:00 PM - Singles',
+        '#1. Lucas Hayes',
+        '#2. Clara Vance'
+      ].join('\n')
+    );
+
+    const threePlayerTeam = makeTeam({
+      players: [
+        makePlayer('p1', 'Jordan Ellis', 'in'),
+        makePlayer('p2', 'Maya Chen', 'in'),
+        makePlayer('p3', 'Owen Brooks', 'in')
+      ]
+    });
+    const autoSplit = buildAutoFilledCourts(threePlayerTeam);
+    const splitMsg = buildCoachTextMessage({ ...threePlayerTeam, courts: autoSplit.courts });
+    expect(splitMsg).toContain('JTT Lineup for 2026-06-14');
+    expect(splitMsg).toContain('4:00 PM - Doubles/Singles');
+    expect(splitMsg).toContain('5:00 PM - Doubles/Singles');
+    expect(splitMsg).toContain('#1D.');
+    expect(splitMsg).toContain('#1S.');
+    expect(splitMsg).toContain('#2D.');
+    expect(splitMsg).toContain('#2S.');
+  });
+
+  it('handles defaulted courts in coverage metrics, auto-fill, and lineup messages', () => {
+    const courts = makeDefaultCourts();
+    courts[1] = { ...courts[1], isDefaulted: true, slots: ['', ''] };
+
+    const twoPlayerTeam = makeTeam({
+      players: [
+        makePlayer('p1', 'Jordan Ellis', 'in'),
+        makePlayer('p2', 'Maya Chen', 'in')
+      ],
+      courts
+    });
+
+    const metrics = getTeamCoverageMetrics(twoPlayerTeam);
+    expect(metrics.defaultedMatches).toBe(1);
+    expect(metrics.isShortPlayers).toBe(false);
+    expect(metrics.isStandardCovered).toBe(true);
+    expect(metrics.totalSlots).toBe(4);
+
+    const auto = buildAutoFilledCourts(twoPlayerTeam);
+    expect(auto.courts[1].isDefaulted).toBe(true);
+    expect(auto.courts[1].slots).toEqual(['', '']);
+    expect(auto.filledSlots).toBe(4);
+
+    const msg = buildCoachTextMessage({ ...twoPlayerTeam, courts: auto.courts });
+    expect(msg).toContain('#2. Default');
+
+    const rawState = {
+      teams: [{ ...twoPlayerTeam, courts: auto.courts }],
+      activeTeamId: twoPlayerTeam.id,
+      syncCode: 'TEST',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: []
+    };
+    const normalized = normalizeState(rawState);
+    expect(normalized.teams[0].courts[1].isDefaulted).toBe(true);
+    expect(normalized.teams[0].courts[0].isDefaulted).toBeUndefined();
+
+    const cloudSanitized = sanitizeStateForCloud(normalized);
+    expect(cloudSanitized.teams[0].courts[1].isDefaulted).toBe(true);
+    expect(cloudSanitized.teams[0].courts[0].isDefaulted).toBeUndefined();
   });
 });

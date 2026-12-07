@@ -1,13 +1,19 @@
 import type { User } from 'firebase/auth';
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, MouseEvent as ReactMouseEvent, TouchEvent } from 'react';
 import { BottomDock } from './components/BottomDock';
+import { CheckInTab } from './components/CheckInTab';
 import { DesktopSidebar } from './components/DesktopSidebar';
+import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
 import { Bell, Lock, Settings, TennisBall } from './components/Icons';
+import { LineupTab } from './components/LineupTab';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
+import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal } from './components/Modals';
+import { NotificationsModal } from './components/NotificationsModal';
 import type { AppNotification } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/PWAControls';
+import { SettingsModal } from './components/SettingsModal';
 import { TeamSwitcherBar } from './components/TeamSwitcherBar';
 import {
   ACTIVE_WORKSPACE_KEY,
@@ -83,35 +89,13 @@ import {
 } from './utils/teamHelpers';
 import { getUiStyles } from './utils/uiHelpers';
 
-const CheckInTab = lazy(() =>
-  import('./components/CheckInTab').then((m) => ({ default: m.CheckInTab }))
-);
-const LineupTab = lazy(() =>
-  import('./components/LineupTab').then((m) => ({ default: m.LineupTab }))
-);
-const ExportTab = lazy(() =>
-  import('./components/ExportTab').then((m) => ({ default: m.ExportTab }))
-);
-const NotificationsModal = lazy(() =>
-  import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal }))
-);
-const SettingsModal = lazy(() =>
-  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
-);
-const ResetWeekModal = lazy(() =>
-  import('./components/Modals').then((m) => ({ default: m.ResetWeekModal }))
-);
-const SlotPickerModal = lazy(() =>
-  import('./components/Modals').then((m) => ({ default: m.SlotPickerModal }))
-);
-const ScorecardCourtDrawer = lazy(() =>
-  import('./components/Modals').then((m) => ({ default: m.ScorecardCourtDrawer }))
-);
-
 let firebasePromise: Promise<typeof import('./firebase')> | null = null;
 const loadFirebase = () => {
   if (!firebasePromise) {
-    firebasePromise = import('./firebase');
+    firebasePromise = import('./firebase').catch((err) => {
+      firebasePromise = null;
+      throw err;
+    });
   }
   return firebasePromise;
 };
@@ -119,7 +103,10 @@ const loadFirebase = () => {
 let cloudSyncPromise: Promise<typeof import('./utils/cloudSync')> | null = null;
 const loadCloudSync = () => {
   if (!cloudSyncPromise) {
-    cloudSyncPromise = import('./utils/cloudSync');
+    cloudSyncPromise = import('./utils/cloudSync').catch((err) => {
+      cloudSyncPromise = null;
+      throw err;
+    });
   }
   return cloudSyncPromise;
 };
@@ -165,7 +152,6 @@ export default function App() {
   const [exportMessageMode, setExportMessageMode] = useState<ExportMessageMode>('lineup');
   const [checkInTextMode, setCheckInTextMode] = useState<CheckInTextMode>('initial');
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => readStorage<string>(DARK_MODE_KEY, '0') === '1');
-  const [isHomeCourtPeekOpen, setIsHomeCourtPeekOpen] = useState(false);
   const [openCourtMenuId, setOpenCourtMenuId] = useState<string | null>(null);
   const [swapSource, setSwapSource] = useState<SlotRef | null>(null);
   const [activeSlotPicker, setActiveSlotPicker] = useState<SlotRef | null>(null);
@@ -1236,6 +1222,10 @@ export default function App() {
           }
           if (c.id === courtId) {
             nextSlots[slotIdx] = playerId || '';
+            if (playerId && c.isDefaulted) {
+              const { isDefaulted: _cleared, ...rest } = c;
+              return { ...rest, slots: nextSlots };
+            }
           }
           return { ...c, slots: nextSlots };
         })
@@ -1465,6 +1455,35 @@ export default function App() {
       showToast(`Moved ${targetCourt.label} to ${hourLabel} (cleared ${clearedNames.join(', ')} — already playing)`);
     } else {
       showToast(`Moved ${targetCourt.label} to ${hourLabel}`);
+    }
+  };
+
+  const toggleCourtDefault = (courtId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
+    const targetCourt = activeTeam.courts.find((c) => c.id === courtId);
+    if (!targetCourt) return;
+    const nextDefaulted = !targetCourt.isDefaulted;
+
+    updateActiveTeam((t) => ({
+      ...t,
+      courts: t.courts.map((c) => {
+        if (c.id !== courtId) return c;
+        if (nextDefaulted) {
+          return { ...c, isDefaulted: true, slots: c.slots.map(() => '') };
+        }
+        const { isDefaulted: _removed, ...rest } = c;
+        return rest;
+      })
+    }));
+
+    setOpenCourtMenuId(null);
+    if (nextDefaulted) {
+      if (swapSource?.courtId === courtId) setSwapSource(null);
+      if (activeSlotPicker?.courtId === courtId) setActiveSlotPicker(null);
+      showToast(`Marked ${targetCourt.label} as Defaulted`);
+    } else {
+      showToast(`Restored ${targetCourt.label}`);
     }
   };
 
@@ -1891,8 +1910,9 @@ export default function App() {
   const m = activeTeam.matchInfo;
   const { inCount, pendingCount, outCount } = getAvailabilityCounts(activeTeam);
   const seasonRecord = computeSeasonRecord(activeTeam);
-  const totalSlots = activeTeam.courts.reduce((sum, c) => sum + c.slots.length, 0);
-  const filledSlots = activeTeam.courts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
+  const activeNonDefaultedCourts = activeTeam.courts.filter((c) => !c.isDefaulted);
+  const totalSlots = activeNonDefaultedCourts.reduce((sum, c) => sum + c.slots.length, 0);
+  const filledSlots = activeNonDefaultedCourts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
   const openSlots = Math.max(0, totalSlots - filledSlots);
   const doublesCourts = activeTeam.courts.filter((c) => c.type !== 'Singles');
   const singlesCourts = activeTeam.courts.filter((c) => c.type === 'Singles');
@@ -2393,20 +2413,6 @@ export default function App() {
           </div>
 
           <OfflineIndicator isDarkMode={isDarkMode} edgeToEdgeDesktop />
-
-        <Suspense
-          fallback={
-            <div className="flex-1 flex items-center justify-center py-16">
-              <div
-                className={`text-xs font-bold tracking-wide uppercase animate-pulse ${
-                  isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                Loading view...
-              </div>
-            </div>
-          }
-        >
             {currentStep === 0 && (
               <HomeTab
                 teams={appState.teams}
@@ -2416,8 +2422,6 @@ export default function App() {
                 inCount={inCount}
                 pendingCount={pendingCount}
                 outCount={outCount}
-                totalSlots={totalSlots}
-                filledSlots={filledSlots}
                 isTeamLogged={isTeamLogged}
                 isDetailsLocked={isActiveDetailsLocked}
                 sessionLoggedTeamIds={sessionLoggedTeamIds}
@@ -2425,8 +2429,6 @@ export default function App() {
                 singlesCourts={singlesCourts}
                 subs={subs}
                 homeNudge={homeNudge}
-                isHomeCourtPeekOpen={isHomeCourtPeekOpen}
-                setIsHomeCourtPeekOpen={setIsHomeCourtPeekOpen}
                 openResetConfirmModal={openResetConfirmModal}
                 logActiveTeamFromScorecard={logActiveTeamFromScorecard}
                 navigateStep={navigateStep}
@@ -2497,6 +2499,7 @@ export default function App() {
                 smartAutoFillLineup={smartAutoFillLineup}
                 addCourt={addCourt}
                 moveCourtTimeSlot={moveCourtTimeSlot}
+                toggleCourtDefault={toggleCourtDefault}
                 removeCourt={removeCourt}
                 handleSwapTap={handleSwapTap}
                 onLineupDrop={handleLineupDrop}
@@ -2565,7 +2568,6 @@ export default function App() {
                 ui={ui}
               />
             )}
-        </Suspense>
         </main>
       </div>
 
@@ -2585,67 +2587,62 @@ export default function App() {
       {/* MODALS & DRAWERS */}
 
       {isResetModalOpen && (
-        <Suspense fallback={null}>
-          <ResetWeekModal
-            teams={appState.teams}
-            selectedResetTeamIds={selectedResetTeamIds}
-            setSelectedResetTeamIds={setSelectedResetTeamIds}
-            toggleResetTeamSelection={toggleResetTeamSelection}
-            confirmFullReset={confirmFullReset}
-            onClose={() => setIsResetModalOpen(false)}
-            ui={ui}
-          />
-        </Suspense>
+        <ResetWeekModal
+          teams={appState.teams}
+          selectedResetTeamIds={selectedResetTeamIds}
+          setSelectedResetTeamIds={setSelectedResetTeamIds}
+          toggleResetTeamSelection={toggleResetTeamSelection}
+          confirmFullReset={confirmFullReset}
+          onClose={() => setIsResetModalOpen(false)}
+          ui={ui}
+        />
       )}
 
       {activeSlotPicker && activeSlotCourt && (
-        <Suspense fallback={null}>
-          <SlotPickerModal
-            activeTeam={activeTeam}
-            activeSlotPicker={activeSlotPicker}
-            activeSlotCourt={activeSlotCourt}
-            playerStats={playerStats}
-            assignPlayerToSlot={assignPlayerToSlot}
-            onClose={() => setActiveSlotPicker(null)}
-            theme={theme}
-            ui={ui}
-          />
-        </Suspense>
+        <SlotPickerModal
+          activeTeam={activeTeam}
+          activeSlotPicker={activeSlotPicker}
+          activeSlotCourt={activeSlotCourt}
+          playerStats={playerStats}
+          assignPlayerToSlot={assignPlayerToSlot}
+          onToggleCourtDefault={() => toggleCourtDefault(activeSlotCourt.id)}
+          onClose={() => setActiveSlotPicker(null)}
+          theme={theme}
+          ui={ui}
+        />
       )}
 
       {activeCourtDrawer && (
-        <Suspense fallback={null}>
-          <ScorecardCourtDrawer
-            activeTeam={activeTeam}
-            activeCourtDrawer={activeCourtDrawer}
-            updateCourtById={updateCourtById}
-            onClose={() => setActiveScorecardCourtId(null)}
-            ui={ui}
-          />
-        </Suspense>
+        <ScorecardCourtDrawer
+          activeTeam={activeTeam}
+          activeCourtDrawer={activeCourtDrawer}
+          updateCourtById={updateCourtById}
+          onToggleCourtDefault={
+            !isActiveLineupLocked ? () => toggleCourtDefault(activeCourtDrawer.id) : undefined
+          }
+          onClose={() => setActiveScorecardCourtId(null)}
+          ui={ui}
+        />
       )}
 
       {isNotificationsOpen && (
-        <Suspense fallback={null}>
-          <NotificationsModal
-            notifications={appNotifications}
-            updateAvailable={updateAvailable}
-            isCheckingUpdate={isCheckingUpdate}
-            lastUpdateCheckAt={lastUpdateCheckAt}
-            onCheckForUpdates={() => {
-              void handleCheckForUpdates();
-            }}
-            onClose={() => setIsNotificationsOpen(false)}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            ui={ui}
-          />
-        </Suspense>
+        <NotificationsModal
+          notifications={appNotifications}
+          updateAvailable={updateAvailable}
+          isCheckingUpdate={isCheckingUpdate}
+          lastUpdateCheckAt={lastUpdateCheckAt}
+          onCheckForUpdates={() => {
+            void handleCheckForUpdates();
+          }}
+          onClose={() => setIsNotificationsOpen(false)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
       )}
 
       {isSettingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal
+        <SettingsModal
             appState={appState}
             setAppState={setAppState}
             activeTeam={activeTeam}
@@ -2710,7 +2707,6 @@ export default function App() {
             theme={theme}
             ui={ui}
           />
-        </Suspense>
       )}
 
       {/* TOAST NOTIFICATION (WITH OPTIONAL UNDO) */}

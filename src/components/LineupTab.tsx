@@ -52,6 +52,7 @@ interface LineupTabProps {
   smartAutoFillLineup: () => void;
   addCourt: (type?: CourtType) => void;
   moveCourtTimeSlot: (courtId: string, targetSlot: TimeSlot) => void;
+  toggleCourtDefault: (courtId: string) => void;
   removeCourt: (courtId: string) => void;
   handleSwapTap: (courtId: string, slotIdx: number) => void;
   onLineupDrop: (source: LineupDragSource, target: LineupDropTarget) => void;
@@ -77,6 +78,7 @@ export function LineupTab({
   smartAutoFillLineup,
   addCourt,
   moveCourtTimeSlot,
+  toggleCourtDefault,
   removeCourt,
   handleSwapTap,
   onLineupDrop,
@@ -89,7 +91,6 @@ export function LineupTab({
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
-  const subsSectionRef = useRef<HTMLElement | null>(null);
 
   const pendingDragRef = useRef<PendingDragInfo | null>(null);
   const activeDragRef = useRef<ActiveDragState | null>(null);
@@ -389,22 +390,34 @@ export function LineupTab({
     return sa.totalPlayed - sb.totalPlayed;
   });
 
-  const waves: Array<{ wave: TimeSlot; title: string; time: string; courts: Court[] }> = (
+  const waves: Array<{ wave: TimeSlot; title: string; shortFormat: string; time: string; courts: Court[] }> = (
     ['1st Hr', '2nd Hr'] as TimeSlot[]
   )
     .map((wave) => {
       const waveCourts = activeTeam.courts.filter((c) => c.timeSlot === wave);
-      const allDoubles = waveCourts.length > 0 && waveCourts.every((c) => c.type !== 'Singles');
-      const allSingles = waveCourts.length > 0 && waveCourts.every((c) => c.type === 'Singles');
+      const hasDoubles = waveCourts.some((c) => c.type !== 'Singles');
+      const hasSingles = waveCourts.some((c) => c.type === 'Singles');
       const baseHour = wave === '1st Hr' ? '1st Hour' : '2nd Hour';
-      const title = allDoubles
-        ? `${baseHour} · Doubles`
-        : allSingles
-          ? `${baseHour} · Singles`
-          : baseHour;
+      const shortFormat =
+        hasDoubles && hasSingles
+          ? 'Doubles/Singles'
+          : hasDoubles
+            ? 'Doubles'
+            : hasSingles
+              ? 'Singles'
+              : baseHour;
+      const title =
+        hasDoubles && hasSingles
+          ? `${baseHour} · Doubles/Singles`
+          : hasDoubles
+            ? `${baseHour} · Doubles`
+            : hasSingles
+              ? `${baseHour} · Singles`
+              : baseHour;
       return {
         wave,
         title,
+        shortFormat,
         time: wave === '1st Hr' ? m.doublesTime : m.singlesTime,
         courts: waveCourts
       };
@@ -436,7 +449,7 @@ export function LineupTab({
   const isDraggingFromSlot = dragState?.source.kind === 'slot';
 
   const filledCourtsCount = activeTeam.courts.filter(
-    (c) => c.slots.length > 0 && c.slots.every(Boolean)
+    (c) => Boolean(c.isDefaulted) || (c.slots.length > 0 && c.slots.every(Boolean))
   ).length;
 
   return (
@@ -486,7 +499,7 @@ export function LineupTab({
               {m.doublesTime || m.singlesTime
                 ? ` · ${[m.doublesTime, m.singlesTime].filter(Boolean).join(' / ')}`
                 : ''}
-              {` · ${filledCourtsCount}/${activeTeam.courts.length} Courts Set`}
+              {` · ${filledCourtsCount}/${activeTeam.courts.length} ${activeTeam.courts.length === 1 ? 'Match' : 'Matches'} Filled`}
             </span>
           </div>
         </div>
@@ -553,19 +566,6 @@ export function LineupTab({
                     <Lock className="w-3.5 h-3.5 opacity-75 shrink-0" />
                     <span>Lock Lineup</span>
                   </button>
-                  {sortedSubs.length > 0 && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setIsAddMenuOpen(false);
-                        subsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }}
-                      className="lg:hidden w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10 tabular-nums"
-                    >
-                      Jump to Subs ({sortedSubs.length})
-                    </button>
-                  )}
                   <div className={`my-1 border-t ${borderLineClass}`} />
                   <button
                     type="button"
@@ -608,7 +608,7 @@ export function LineupTab({
         </div>
       )}
 
-      {/* MAIN FULL-HEIGHT WORKSPACE: HORIZONTAL EQUAL-HEIGHT WAVE BANDS + RIGHT SUBS TOWER */}
+      {/* MAIN FULL-HEIGHT WORKSPACE */}
       <div className={`flex-1 flex flex-col gap-4 lg:gap-0 lg:grid lg:grid-cols-12 lg:divide-x ${dividerClass}`}>
         {/* LEFT COLS: WAVE-BANDED EQUAL-HEIGHT COURT GRID */}
         <div
@@ -646,7 +646,8 @@ export function LineupTab({
               >
                 {group.courts.map((court) => {
                   const isSingles = court.type === 'Singles';
-                  const isFilled = court.slots.length > 0 && court.slots.every(Boolean);
+                  const isDefaulted = Boolean(court.isDefaulted);
+                  const isFilled = !isDefaulted && court.slots.length > 0 && court.slots.every(Boolean);
                   const targetSlot: TimeSlot = court.timeSlot === '1st Hr' ? '2nd Hr' : '1st Hr';
                   const targetTime = (targetSlot === '1st Hr' ? m.doublesTime : m.singlesTime).trim();
                   const moveLabel = targetTime
@@ -661,9 +662,13 @@ export function LineupTab({
                       className={`relative rounded-2xl border p-3.5 md:p-4 phone-landscape:p-3 flex flex-col transition ${cardSurface} ${
                         isSingles ? 'md:min-h-[156px] phone-landscape:min-h-0' : 'md:min-h-[228px] phone-landscape:min-h-0'
                       } ${
-                        isDarkMode
-                          ? 'lg:bg-[#0F1B2E] lg:border-slate-800'
-                          : 'lg:bg-[#F8FAFC] lg:border-slate-200/90'
+                        isDefaulted
+                          ? isDarkMode
+                            ? 'border-rose-500/35 bg-rose-950/20 lg:bg-rose-950/20 lg:border-rose-500/35'
+                            : 'border-rose-300/80 bg-rose-50/40 lg:bg-rose-50/40 lg:border-rose-300/80'
+                          : isDarkMode
+                            ? 'lg:bg-[#0F1B2E] lg:border-slate-800'
+                            : 'lg:bg-[#F8FAFC] lg:border-slate-200/90'
                       }`}
                     >
                       {/* Court Header Strip with Regulation Mini Court */}
@@ -672,8 +677,8 @@ export function LineupTab({
                           <div
                             aria-hidden="true"
                             className={`hidden md:block w-[36px] h-[20px] xl:w-[44px] xl:h-[24px] rounded-[4px] overflow-hidden border shrink-0 ${
-                              isDarkMode ? 'border-white/15' : 'border-black/15'
-                            }`}
+                              isDefaulted ? 'opacity-45' : ''
+                            } ${isDarkMode ? 'border-white/15' : 'border-black/15'}`}
                           >
                             <TennisCourtSvg
                               courtType={court.type}
@@ -691,17 +696,21 @@ export function LineupTab({
 
                         <div className="flex items-center gap-1 shrink-0">
                           <span
-                            className={`hidden md:inline text-[11px] font-black uppercase tracking-wide ${
-                              isFilled
+                            className={`text-[11px] font-black uppercase tracking-wide ${
+                              isDefaulted
                                 ? isDarkMode
-                                  ? 'text-emerald-400'
-                                  : 'text-emerald-700'
-                                : isDarkMode
-                                  ? 'text-amber-300'
-                                  : 'text-amber-700'
+                                  ? 'text-rose-400'
+                                  : 'text-rose-600'
+                                : isFilled
+                                  ? isDarkMode
+                                    ? 'hidden md:inline text-emerald-400'
+                                    : 'hidden md:inline text-emerald-700'
+                                  : isDarkMode
+                                    ? 'hidden md:inline text-amber-300'
+                                    : 'hidden md:inline text-amber-700'
                             }`}
                           >
-                            {isFilled ? 'Set' : 'Open'}
+                            {isDefaulted ? 'Defaulted' : isFilled ? 'Filled' : 'Open'}
                           </span>
 
                           {!isLineupLocked && (
@@ -724,7 +733,7 @@ export function LineupTab({
                                 <MoreHorizontal className="w-4 h-4" />
                               </button>
                               {openCourtMenuId === court.id && (
-                                <div role="menu" className={`absolute right-0 top-9 w-44 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                                <div role="menu" className={`absolute right-0 top-9 w-48 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
                                   <button
                                     type="button"
                                     role="menuitem"
@@ -732,6 +741,22 @@ export function LineupTab({
                                     className="w-full px-3.5 py-2.5 text-left text-sm font-semibold hover:bg-slate-500/10 whitespace-nowrap"
                                   >
                                     {moveLabel}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => toggleCourtDefault(court.id)}
+                                    className={`w-full px-3.5 py-2.5 text-left text-sm font-semibold whitespace-nowrap ${
+                                      isDefaulted
+                                        ? isDarkMode
+                                          ? 'text-emerald-400 hover:bg-emerald-500/10'
+                                          : 'text-emerald-700 hover:bg-emerald-500/10'
+                                        : isDarkMode
+                                          ? 'text-amber-300 hover:bg-amber-500/10'
+                                          : 'text-amber-700 hover:bg-amber-500/10'
+                                    }`}
+                                  >
+                                    {isDefaulted ? 'Clear Default' : 'Mark Defaulted'}
                                   </button>
                                   <div className={`my-1 border-t ${borderLineClass}`} />
                                   <button
@@ -749,7 +774,32 @@ export function LineupTab({
                         </div>
                       </div>
 
-                      {/* Player Slot Rows */}
+                      {/* Player Slot Rows or Defaulted Notice */}
+                      {isDefaulted ? (
+                        <div className="relative z-10 flex-1 flex flex-col items-start justify-center gap-2.5 py-3">
+                          <div className="space-y-0.5">
+                            <div
+                              className={`text-sm font-extrabold ${
+                                isDarkMode ? 'text-rose-300' : 'text-rose-700'
+                              }`}
+                            >
+                              Match Defaulted
+                            </div>
+                            <p className={`text-xs font-medium leading-snug ${subtleText}`}>
+                              No players assigned — will appear as Default in messages.
+                            </p>
+                          </div>
+                          {!isLineupLocked && (
+                            <button
+                              type="button"
+                              onClick={() => toggleCourtDefault(court.id)}
+                              {...btnProps('secondary', 'sm')}
+                            >
+                              Clear Default
+                            </button>
+                          )}
+                        </div>
+                      ) : (
                       <div className={`relative z-10 flex-1 flex flex-col justify-center divide-y ${dividerClass}`}>
                         {court.slots.map((pid, idx) => {
                           const player = activeTeam.players.find((pl) => pl.id === pid);
@@ -888,6 +938,7 @@ export function LineupTab({
                           );
                         })}
                       </div>
+                      )}
                     </div>
                   );
                 })}
@@ -898,7 +949,6 @@ export function LineupTab({
 
         {/* RIGHT COLS: BENCH / SUBS DUGOUT TOWER ON DESKTOP (lg+) */}
         <section
-          ref={subsSectionRef}
           data-drop-subs="true"
           className={`lg:col-span-3 min-w-0 ${
             hasTopTeamBar

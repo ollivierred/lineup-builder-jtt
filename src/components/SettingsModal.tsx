@@ -30,6 +30,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Share,
   Sun,
   Trash,
   Upload,
@@ -310,6 +311,56 @@ export function SettingsModal({
         : 'My Teams · Co-Coaches & Sync';
 
   const isHub = settingsTab === 'hub';
+
+  const handleShareCoCoachLink = async (coachEmail?: string) => {
+    const appUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}/`
+        : '';
+    const ownerLabel = cloudUser?.displayName?.trim() || 'Your co-coach';
+    const inviteText = coachEmail
+      ? `${ownerLabel} invited you (${coachEmail}) to co-manage JTT lineups. Open this link and sign in with Google:`
+      : `${ownerLabel} invited you to co-manage JTT lineups. Open this link and sign in with Google:`;
+    const copyPayload = appUrl ? `${inviteText}\n${appUrl}` : inviteText;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && appUrl) {
+      try {
+        await navigator.share({
+          title: 'JTT Lineup Builder Co-Coach Invite',
+          text: inviteText,
+          url: appUrl
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(copyPayload);
+        showToast('Invite link copied — ready to paste and send');
+        return;
+      }
+    } catch {
+      // Fall through to legacy execCommand copy
+    }
+
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = copyPayload;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      showToast('Invite link copied — ready to paste and send');
+    } catch {
+      showToast('Could not copy link — copy the page URL from your browser');
+    }
+  };
 
   return (
     <div
@@ -1400,7 +1451,7 @@ export function SettingsModal({
                       </div>
                       <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
                         <p className={`text-xs leading-snug ${rowMetaTone}`}>
-                          Add a co-coach&apos;s Google email so they can view and edit your teams across devices.
+                          Add a co-coach&apos;s Google email so they can view and edit your teams, then tap Share to send them the app link.
                         </p>
                         <div className="flex items-center gap-2">
                           <input
@@ -1432,14 +1483,25 @@ export function SettingsModal({
                             {outgoingInvites.map((inv) => (
                               <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                                 <span className="text-sm font-semibold truncate">{inv.coachEmail}</span>
-                                <button
-                                  type="button"
-                                  disabled={isCloudBusy}
-                                  onClick={() => onRemoveCoCoach(inv)}
-                                  {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
-                                >
-                                  Remove
-                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleShareCoCoachLink(inv.coachEmail)}
+                                    aria-label={`Share invite link with ${inv.coachEmail}`}
+                                    {...btnProps('secondary', 'sm', 'shrink-0')}
+                                  >
+                                    <Share className="w-3.5 h-3.5" />
+                                    <span>Share</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isCloudBusy}
+                                    onClick={() => onRemoveCoCoach(inv)}
+                                    {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
                               </div>
                             ))}
                           </div>

@@ -15,6 +15,7 @@ import type {
 } from '../types';
 import { getPlayerName, getTeamCoverageMetrics } from '../utils/teamHelpers';
 import { HomeReadinessSegment } from './HomeReadinessSegment';
+import { MobileDashboardLineup } from './MobileDashboardLineup';
 import {
   ArrowRight,
   Calendar,
@@ -38,8 +39,6 @@ interface HomeTabProps {
   inCount: number;
   pendingCount: number;
   outCount: number;
-  totalSlots: number;
-  filledSlots: number;
   isTeamLogged: boolean;
   isDetailsLocked: boolean;
   sessionLoggedTeamIds: Set<string>;
@@ -47,8 +46,6 @@ interface HomeTabProps {
   singlesCourts: Court[];
   subs: Player[];
   homeNudge: HomeNudge | null;
-  isHomeCourtPeekOpen: boolean;
-  setIsHomeCourtPeekOpen: React.Dispatch<React.SetStateAction<boolean>>;
   openResetConfirmModal: () => void;
   logActiveTeamFromScorecard: () => void;
   navigateStep: (step: StepId) => void;
@@ -198,8 +195,6 @@ export function HomeTab({
   inCount,
   pendingCount,
   outCount,
-  totalSlots,
-  filledSlots,
   isTeamLogged,
   isDetailsLocked,
   sessionLoggedTeamIds,
@@ -207,8 +202,6 @@ export function HomeTab({
   singlesCourts,
   subs,
   homeNudge,
-  isHomeCourtPeekOpen,
-  setIsHomeCourtPeekOpen,
   openResetConfirmModal,
   logActiveTeamFromScorecard,
   navigateStep,
@@ -367,11 +360,6 @@ export function HomeTab({
             onClick: () => goLineupMessages()
           };
 
-  const courtGroups = [
-    { label: 'Doubles', time: m.doublesTime, list: doublesCourts },
-    { label: 'Singles', time: m.singlesTime, list: singlesCourts }
-  ].filter((g) => g.list.length > 0);
-
   const orderedCourts = [...doublesCourts, ...singlesCourts];
 
   const readinessProps = {
@@ -385,10 +373,6 @@ export function HomeTab({
     isShortPlayers: activeStatus.isShortPlayers,
     isCovered: activeStatus.isCovered,
     isSplitHourPlayable: activeStatus.isSplitHourPlayable,
-    filledSlots,
-    totalSlots,
-    isLineupOpen: isHomeCourtPeekOpen,
-    onToggleLineup: () => setIsHomeCourtPeekOpen((o) => !o),
     onOpenCheckIn: () => goCheckInPlayers(),
     theme
   };
@@ -417,124 +401,182 @@ export function HomeTab({
     </button>
   );
 
-  const renderExpandableLineup = () => (
-    <div
-      className={`rounded-2xl border p-4 space-y-3 ${
-        isDarkMode
-          ? 'bg-[#071122] border-slate-800 text-white'
-          : 'bg-slate-50 border-slate-200/90 text-slate-900'
-      }`}
-    >
-      <div className="space-y-3">
-        {courtGroups.map((g) => (
-          <div key={g.label} className="space-y-1">
-            <div className="flex items-center justify-between text-xs font-extrabold tracking-wide">
-              <span style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}>{g.label}</span>
-              {g.time && <span className={`tabular-nums ${subtleText}`}>{g.time}</span>}
-            </div>
-            <div className="space-y-0.5">
-              {g.list.map((c, idx) => {
-                const firstOpenIdx = c.slots.findIndex((pid) => !pid);
-                const isFilled = c.slots.length > 0 && firstOpenIdx === -1;
-                const hasScore = Boolean(c.ourScore.trim() || c.oppScore.trim());
-                const scoreLabel = hasScore
-                  ? `${c.ourScore || '0'}-${c.oppScore || '0'}${
-                      c.showTb && (c.ourTb.trim() || c.oppTb.trim())
-                        ? ` (${c.ourTb || '0'}-${c.oppTb || '0'})`
-                        : ''
-                    }`
-                  : '';
-
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      if (!isFilled) {
-                        onOpenCourtSlotPicker(c.id, Math.max(0, firstOpenIdx));
-                      } else {
-                        onOpenCourtScorecard(c.id);
-                      }
-                    }}
-                    aria-label={
-                      isFilled
-                        ? `Enter or edit score for ${c.label}`
-                        : `Assign player to open spot on ${c.label}`
-                    }
-                    className={`w-full -mx-1.5 px-1.5 py-1 rounded-lg flex items-center justify-between gap-2 text-left transition ${
-                      isDarkMode ? 'hover:bg-white/5 active:bg-white/10' : 'hover:bg-slate-200/60 active:bg-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-baseline gap-2 min-w-0 text-sm font-bold leading-snug">
-                      <span
-                        className="tabular-nums shrink-0"
-                        style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-                      >
-                        #{idx + 1}
-                      </span>
-                      <span className="truncate">
-                        {c.slots.map((pid, sIdx) => {
-                          const name = getPlayerName(activeTeam, pid);
-                          return (
-                            <span key={sIdx}>
-                              {sIdx > 0 && <span className={`mx-1 font-normal ${subtleText}`}>/</span>}
-                              <span className={name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'}>
-                                {name || '+ Open Spot'}
-                              </span>
-                            </span>
-                          );
-                        })}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span
-                        className={`text-xs font-extrabold tabular-nums ${
-                          !isFilled
-                            ? isDarkMode
-                              ? 'text-amber-300'
-                              : 'text-amber-700'
-                            : hasScore
-                              ? isDarkMode
-                                ? 'text-[#C4E62D]'
-                                : 'text-[#0B192C]'
-                              : isDarkMode
-                                ? 'text-emerald-400'
-                                : 'text-emerald-700'
-                        }`}
-                      >
-                        {!isFilled ? 'Fill Spot' : hasScore ? scoreLabel : 'Score'}
-                      </span>
-                      <ChevronRight className={`w-3.5 h-3.5 ${subtleText}`} />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {subs.length > 0 && (
-        <div className={`pt-2.5 border-t flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs ${borderLineClass}`}>
-          <span className={`font-extrabold tabular-nums ${subtleText}`}>
-            Bench · Subs ({subs.length})
-          </span>
-          <span className="font-bold">{subs.map((sub) => sub.name).join(' · ')}</span>
-        </div>
-      )}
-
-      <div className={`pt-2 border-t flex items-center justify-end ${borderLineClass}`}>
+  const renderOrderOfPlayCard = (extraClassName: string) => (
+    <section className={`border overflow-hidden ${cardSurface} ${extraClassName}`}>
+      <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${borderLineClass}`}>
+        <h3 className="text-sm font-extrabold tracking-tight">Order of Play</h3>
         <button
           type="button"
           onClick={() => goLineup()}
-          className={`inline-flex items-center gap-0.5 text-xs font-bold hover:underline transition ${subtleText}`}
+          className={`text-xs font-bold hover:underline inline-flex items-center gap-0.5 shrink-0 ${subtleText}`}
         >
           <span>Edit Lineup</span>
           <ChevronRight className="w-3.5 h-3.5" />
         </button>
       </div>
-    </div>
+
+      {orderedCourts.length === 0 ? (
+        <div className="p-8 text-center space-y-3">
+          <p className={`text-sm font-semibold ${subtleText}`}>
+            No courts scheduled for this match yet.
+          </p>
+          <button type="button" onClick={() => goLineup()} {...btnProps('primary', 'sm')}>
+            Build Lineup
+          </button>
+        </div>
+      ) : (
+        <div className={`divide-y ${dividerClass}`}>
+          {orderedCourts.map((court) => {
+            const courtTime = court.timeSlot === '1st Hr' ? m.doublesTime : m.singlesTime;
+            const slotNames = court.slots.map((pid) => getPlayerName(activeTeam, pid));
+            const firstOpenIdx = court.slots.findIndex((pid) => !pid);
+            const isFilled = court.slots.length > 0 && firstOpenIdx === -1;
+            const hasScore = Boolean(court.ourScore.trim() || court.oppScore.trim());
+            const isDefaulted = Boolean(court.isDefaulted);
+            const scoreLabel = hasScore
+              ? `${court.ourScore || '0'}-${court.oppScore || '0'}${
+                  court.showTb && (court.ourTb.trim() || court.oppTb.trim())
+                    ? ` (${court.ourTb || '0'}-${court.oppTb || '0'})`
+                    : ''
+                }`
+              : '';
+
+            return (
+              <button
+                key={court.id}
+                type="button"
+                onClick={() => {
+                  if (isDefaulted || isFilled) {
+                    onOpenCourtScorecard(court.id);
+                  } else {
+                    onOpenCourtSlotPicker(court.id, Math.max(0, firstOpenIdx));
+                  }
+                }}
+                aria-label={
+                  isDefaulted
+                    ? `View defaulted court ${court.label}`
+                    : isFilled
+                      ? `Enter or edit score for ${court.label}`
+                      : `Assign player to open spot on ${court.label}`
+                }
+                className={`w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left transition ${
+                  isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-50/90'
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  <div
+                    aria-hidden="true"
+                    className={`w-14 h-11 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center p-1 ${
+                      isDefaulted ? 'opacity-45' : ''
+                    } ${
+                      isDarkMode
+                        ? 'bg-slate-900 border-slate-700/80'
+                        : 'bg-slate-100/90 border-slate-200/80'
+                    }`}
+                  >
+                    <TennisCourtSvg
+                      courtType={court.type}
+                      isDarkMode={isDarkMode}
+                      className="w-full h-full rounded-[3px]"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-extrabold tracking-tight">
+                        {court.label}
+                      </span>
+                      {courtTime && (
+                        <span className={`text-xs font-semibold tabular-nums ${subtleText}`}>
+                          - {courtTime}
+                        </span>
+                      )}
+                    </div>
+                    {isDefaulted ? (
+                      <div
+                        className={`text-sm font-bold leading-snug mt-0.5 ${
+                          isDarkMode ? 'text-rose-400' : 'text-rose-600'
+                        }`}
+                      >
+                        Defaulted
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-baseline gap-x-1.5 text-sm font-bold leading-snug mt-0.5">
+                        {slotNames.map((name, sIdx) => (
+                          <span key={sIdx} className="inline-flex items-baseline gap-x-1.5 max-w-full">
+                            <span
+                              className={`whitespace-nowrap truncate ${
+                                name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                              }`}
+                            >
+                              {name || '+ Open Spot'}
+                            </span>
+                            {sIdx < slotNames.length - 1 && (
+                              <span className={`font-normal shrink-0 ${subtleText}`}>/</span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span
+                    className={`text-xs font-extrabold tabular-nums ${
+                      isDefaulted
+                        ? hasScore
+                          ? isDarkMode
+                            ? 'text-rose-300'
+                            : 'text-rose-700'
+                          : isDarkMode
+                            ? 'text-rose-400'
+                            : 'text-rose-600'
+                        : !isFilled
+                          ? isDarkMode
+                            ? 'text-amber-300'
+                            : 'text-amber-700'
+                          : hasScore
+                            ? isDarkMode
+                              ? 'text-[#C4E62D]'
+                              : 'text-[#0B192C]'
+                            : isDarkMode
+                              ? 'text-emerald-400'
+                              : 'text-emerald-700'
+                    }`}
+                  >
+                    {isDefaulted
+                      ? hasScore
+                        ? scoreLabel
+                        : 'Default'
+                      : !isFilled
+                        ? 'Fill Spot'
+                        : hasScore
+                          ? scoreLabel
+                          : 'Score'}
+                  </span>
+                  <ChevronRight className={`w-4 h-4 ${subtleText}`} />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div
+        className={`px-5 py-3.5 border-t flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${borderLineClass} ${
+          isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/70'
+        }`}
+      >
+        <span className={`text-xs font-extrabold tabular-nums ${subtleText}`}>
+          Bench · Subs ({subs.length})
+        </span>
+        <span className="text-sm font-semibold leading-snug">
+          {subs.length > 0
+            ? subs.map((s) => s.name).join(' · ')
+            : 'All available players assigned to courts'}
+        </span>
+      </div>
+    </section>
   );
 
   const renderRosterInitialsStack = (team: Team, onOpen: () => void, interactive = true) => {
@@ -862,7 +904,8 @@ export function HomeTab({
                         <LayoutGrid className="w-4 h-4" />
                       </span>
                       <span className="text-xs font-extrabold leading-none text-white tabular-nums whitespace-nowrap">
-                        {s.filledMatches}/{s.totalMatches} Courts
+                        {s.filledMatches}/{s.totalMatches}{' '}
+                        {s.totalMatches === 1 ? 'Match' : 'Matches'}
                       </span>
                     </button>
 
@@ -973,11 +1016,8 @@ export function HomeTab({
 
             <HomeReadinessSegment
               {...readinessProps}
-              showLineupToggle={true}
               surface={isDarkMode ? 'dark' : 'light'}
             />
-
-            {isHomeCourtPeekOpen && renderExpandableLineup()}
 
             <div className={`border-t pt-3.5 flex items-center justify-between gap-3 ${borderLineClass}`}>
               <span className={`text-xs font-semibold leading-snug min-w-0 ${subtleText}`}>
@@ -987,6 +1027,22 @@ export function HomeTab({
             </div>
           </div>
         </section>
+
+        {/* ORDER OF PLAY — ALWAYS VISIBLE ON PHONE (OPTION 1: COURTS) */}
+        <MobileDashboardLineup
+          activeTeam={activeTeam}
+          subs={subs}
+          onOpenCourtSlotPicker={onOpenCourtSlotPicker}
+          onOpenCourtScorecard={onOpenCourtScorecard}
+          onEditLineup={() => goLineup()}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+          className="md:hidden phone-landscape:block"
+        />
+
+        {/* ORDER OF PLAY — ALWAYS VISIBLE IN TABLET PORTRAIT */}
+        {renderOrderOfPlayCard('hidden md:block phone-landscape:hidden rounded-[24px] shadow-xs')}
       </div>
 
       {/* ================================================================ */}
@@ -1074,7 +1130,8 @@ export function HomeTab({
                 >
                   <LayoutGrid className="w-4 h-4" style={{ color: theme.accent400 }} />
                   <span>
-                    {activeStatus.filledMatches}/{activeStatus.totalMatches} Courts
+                    {activeStatus.filledMatches}/{activeStatus.totalMatches}{' '}
+                    {activeStatus.totalMatches === 1 ? 'Match' : 'Matches'}
                   </span>
                 </button>
                 <button
@@ -1098,149 +1155,7 @@ export function HomeTab({
           {/* 2-COLUMN DESKTOP WORKSPACE: ORDER OF PLAY + READINESS / SEASON */}
           <div className="grid grid-cols-12 gap-6 items-start flex-1">
             {/* LEFT 7 COLS: ORDER OF PLAY (SINGLE UNIFIED SECTION CARD) */}
-            <section className={`col-span-7 rounded-2xl border shadow-2xs overflow-hidden ${cardSurface}`}>
-              <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${borderLineClass}`}>
-                <div className="flex items-baseline gap-2.5 min-w-0">
-                  <h3 className="text-sm font-extrabold tracking-tight">Order of Play</h3>
-                  <span className={`text-xs font-semibold tabular-nums ${subtleText}`}>
-                    {activeStatus.filledMatches}/{activeStatus.totalMatches} Matches Set
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => goLineup()}
-                  className={`text-xs font-bold hover:underline inline-flex items-center gap-0.5 shrink-0 ${subtleText}`}
-                >
-                  <span>Edit Lineup</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {orderedCourts.length === 0 ? (
-                <div className="p-8 text-center space-y-3">
-                  <p className={`text-sm font-semibold ${subtleText}`}>
-                    No courts scheduled for this match yet.
-                  </p>
-                  <button type="button" onClick={() => goLineup()} {...btnProps('primary', 'sm')}>
-                    Build Lineup
-                  </button>
-                </div>
-              ) : (
-                <div className={`divide-y ${dividerClass}`}>
-                  {orderedCourts.map((court) => {
-                    const courtTime = court.timeSlot === '1st Hr' ? m.doublesTime : m.singlesTime;
-                    const slotNames = court.slots.map((pid) => getPlayerName(activeTeam, pid));
-                    const firstOpenIdx = court.slots.findIndex((pid) => !pid);
-                    const isFilled = court.slots.length > 0 && firstOpenIdx === -1;
-                    const hasScore = Boolean(court.ourScore.trim() || court.oppScore.trim());
-                    const scoreLabel = hasScore
-                      ? `${court.ourScore || '0'}-${court.oppScore || '0'}${
-                          court.showTb && (court.ourTb.trim() || court.oppTb.trim())
-                            ? ` (${court.ourTb || '0'}-${court.oppTb || '0'})`
-                            : ''
-                        }`
-                      : '';
-
-                    return (
-                      <button
-                        key={court.id}
-                        type="button"
-                        onClick={() => {
-                          if (!isFilled) {
-                            onOpenCourtSlotPicker(court.id, Math.max(0, firstOpenIdx));
-                          } else {
-                            onOpenCourtScorecard(court.id);
-                          }
-                        }}
-                        aria-label={
-                          isFilled
-                            ? `Enter or edit score for ${court.label}`
-                            : `Assign player to open spot on ${court.label}`
-                        }
-                        className={`w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left transition ${
-                          isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-50/90'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                          <div
-                            aria-hidden="true"
-                            className={`w-14 h-11 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center p-1 ${
-                              isDarkMode
-                                ? 'bg-slate-900 border-slate-700/80'
-                                : 'bg-slate-100/90 border-slate-200/80'
-                            }`}
-                          >
-                            <TennisCourtSvg
-                              courtType={court.type}
-                              isDarkMode={isDarkMode}
-                              className="w-full h-full rounded-[3px]"
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-extrabold tracking-tight">
-                                {court.label}
-                              </span>
-                              {courtTime && (
-                                <span className={`text-xs font-semibold tabular-nums ${subtleText}`}>
-                                  · {courtTime}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-sm font-bold leading-snug mt-0.5 truncate">
-                              {slotNames.map((name, sIdx) => (
-                                <span key={sIdx}>
-                                  {sIdx > 0 && <span className={`mx-1.5 font-normal ${subtleText}`}>/</span>}
-                                  <span className={name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'}>
-                                    {name || '+ Open Spot'}
-                                  </span>
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <span
-                            className={`text-xs font-extrabold tabular-nums ${
-                              !isFilled
-                                ? isDarkMode
-                                  ? 'text-amber-300'
-                                  : 'text-amber-700'
-                                : hasScore
-                                  ? isDarkMode
-                                    ? 'text-[#C4E62D]'
-                                    : 'text-[#0B192C]'
-                                  : isDarkMode
-                                    ? 'text-emerald-400'
-                                    : 'text-emerald-700'
-                            }`}
-                          >
-                            {!isFilled ? 'Fill Spot' : hasScore ? scoreLabel : 'Score'}
-                          </span>
-                          <ChevronRight className={`w-4 h-4 ${subtleText}`} />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div
-                className={`px-5 py-3.5 border-t flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${borderLineClass} ${
-                  isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/70'
-                }`}
-              >
-                <span className={`text-xs font-extrabold tabular-nums ${subtleText}`}>
-                  Bench · Subs ({subs.length})
-                </span>
-                <span className="text-sm font-semibold leading-snug">
-                  {subs.length > 0
-                    ? subs.map((s) => s.name).join(' · ')
-                    : 'All available players assigned to courts'}
-                </span>
-              </div>
-            </section>
+            {renderOrderOfPlayCard('col-span-7 rounded-2xl shadow-2xs')}
 
             {/* RIGHT 5 COLS: SQUAD READINESS & SEASON */}
             <aside className="col-span-5 space-y-4">
@@ -1249,7 +1164,6 @@ export function HomeTab({
 
                 <HomeReadinessSegment
                   {...readinessProps}
-                  showLineupToggle={false}
                   surface={isDarkMode ? 'dark' : 'light'}
                 />
 

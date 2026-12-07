@@ -34,6 +34,7 @@ export interface Court {
   ourTb: string;
   oppTb: string;
   showTb: boolean;
+  isDefaulted?: boolean;
 }
 
 export interface MatchInfo {

@@ -1113,12 +1113,20 @@ export function ExportTab({
                                   {c.label}
                                 </div>
                                 <div className="space-y-0.5 md:space-y-0 md:flex md:items-baseline md:gap-1.5 md:flex-wrap">
-                                  <span className="text-sm md:text-[15px] phone-landscape:text-[13px] font-extrabold break-words leading-snug">
-                                    {ourNames.join(' / ')}
+                                  <span
+                                    className={`text-sm md:text-[15px] phone-landscape:text-[13px] font-extrabold break-words leading-snug ${
+                                      c.isDefaulted ? 'text-rose-600 dark:text-rose-400' : ''
+                                    }`}
+                                  >
+                                    {c.isDefaulted ? 'Defaulted' : ourNames.join(' / ')}
                                   </span>
                                 </div>
                                 <div className={`text-xs phone-landscape:text-[11px] font-medium break-words leading-snug ${subtleText}`}>
-                                  vs {oppNames.join(' / ') || 'Tap to add opponent'}
+                                  {c.isDefaulted
+                                    ? oppNames.length > 0
+                                      ? `vs ${oppNames.join(' / ')}`
+                                      : 'Tap to enter default score or restore'
+                                    : `vs ${oppNames.join(' / ') || 'Tap to add opponent'}`}
                                 </div>
                               </button>
 

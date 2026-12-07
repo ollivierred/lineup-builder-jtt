@@ -119,7 +119,8 @@ const sanitizeCourt = (c: Court): Court => ({
   oppScore: clampStr(c.oppScore, 8),
   ourTb: clampStr(c.ourTb, 8),
   oppTb: clampStr(c.oppTb, 8),
-  showTb: Boolean(c.showTb || c.ourTb || c.oppTb)
+  showTb: Boolean(c.showTb || c.ourTb || c.oppTb),
+  ...(c.isDefaulted ? { isDefaulted: true } : {})
 });
 
 const sanitizeHistory = (h: MatchHistoryEntry): MatchHistoryEntry => ({

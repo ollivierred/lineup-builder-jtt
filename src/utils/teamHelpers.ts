@@ -72,25 +72,29 @@ export const getAvailabilityCounts = (team: Team) => {
 export const getTeamCoverageMetrics = (team: Team) => {
   const { inCount, pendingCount, outCount } = getAvailabilityCounts(team);
   const totalMatches = team.courts.length;
-  const filledMatches = team.courts.filter((c) => c.slots.length > 0 && c.slots.every(Boolean)).length;
-  const totalSlots = team.courts.reduce((sum, c) => sum + c.slots.length, 0);
-  const filledSlots = team.courts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
+  const activeCourts = team.courts.filter((c) => !c.isDefaulted);
+  const defaultedMatches = totalMatches - activeCourts.length;
+  const filledMatches = team.courts.filter(
+    (c) => Boolean(c.isDefaulted) || (c.slots.length > 0 && c.slots.every(Boolean))
+  ).length;
+  const totalSlots = activeCourts.reduce((sum, c) => sum + c.slots.length, 0);
+  const filledSlots = activeCourts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
   const openSlots = Math.max(0, totalSlots - filledSlots);
 
-  const wave1Slots = team.courts
+  const wave1Slots = activeCourts
     .filter((c) => c.timeSlot === '1st Hr')
     .reduce((sum, c) => sum + c.slots.length, 0);
-  const wave2Slots = team.courts
+  const wave2Slots = activeCourts
     .filter((c) => c.timeSlot === '2nd Hr')
     .reduce((sum, c) => sum + c.slots.length, 0);
   const standardMinPlayers = Math.max(wave1Slots, wave2Slots);
-  const hasDoubles = team.courts.some((c) => c.type !== 'Singles');
-  const hasSingles = team.courts.some((c) => c.type === 'Singles');
+  const hasDoubles = activeCourts.some((c) => c.type !== 'Singles');
+  const hasSingles = activeCourts.some((c) => c.type === 'Singles');
   const splitHourMin = Math.ceil(totalSlots / 2);
   const canSplitHours = hasDoubles && hasSingles && splitHourMin > 0 && splitHourMin < standardMinPlayers;
   const playableMinPlayers = canSplitHours ? splitHourMin : standardMinPlayers;
 
-  const isStandardCovered = standardMinPlayers > 0 && inCount >= standardMinPlayers;
+  const isStandardCovered = standardMinPlayers === 0 ? totalMatches > 0 : inCount >= standardMinPlayers;
   const isSplitHourPlayable = !isStandardCovered && canSplitHours && inCount >= playableMinPlayers;
   const isPlayable = isStandardCovered || isSplitHourPlayable;
   const isShortPlayers = playableMinPlayers > 0 && inCount < playableMinPlayers && pendingCount === 0;
@@ -101,6 +105,7 @@ export const getTeamCoverageMetrics = (team: Team) => {
     pendingCount,
     outCount,
     totalMatches,
+    defaultedMatches,
     filledMatches,
     totalSlots,
     filledSlots,
@@ -208,11 +213,12 @@ export const computeScorecardTotals = (team: Team) => {
 
 export const getUnassignedAvailablePlayers = (team: Team): Player[] => {
   const assigned = new Set<string>();
-  team.courts.forEach((c) =>
+  team.courts.forEach((c) => {
+    if (c.isDefaulted) return;
     c.slots.forEach((pid) => {
       if (pid) assigned.add(pid);
-    })
-  );
+    });
+  });
   return team.players.filter((p) => p.status === 'in' && !assigned.has(p.id));
 };
 
@@ -256,13 +262,20 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   const stats = computePlayerStats(team);
   const inPlayers = team.players.filter((p) => p.status === 'in');
   const inPlayerSet = new Set(inPlayers.map((p) => p.id));
-  const totalSlots = team.courts.reduce((sum, c) => sum + c.slots.length, 0);
+  const totalSlots = team.courts
+    .filter((c) => !c.isDefaulted)
+    .reduce((sum, c) => sum + c.slots.length, 0);
 
   if (inPlayers.length === 0 || totalSlots === 0) {
     return {
-      courts: team.courts.map((c) => ({ ...c, slots: [...c.slots] })),
+      courts: team.courts.map((c) => ({
+        ...c,
+        slots: c.isDefaulted ? c.slots.map(() => '') : [...c.slots]
+      })),
       distinctPlayersScheduled: 0,
-      filledSlots: team.courts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0),
+      filledSlots: team.courts
+        .filter((c) => !c.isDefaulted)
+        .reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0),
       totalSlots,
       inCount: inPlayers.length,
       rebuiltFullLineup: false,
@@ -271,7 +284,10 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   }
 
   // First pass: validate existing slots so only valid, non-conflicting IN players are kept.
-  const nextCourts = team.courts.map((c) => ({ ...c, slots: [...c.slots] }));
+  const nextCourts = team.courts.map((c) => ({
+    ...c,
+    slots: c.isDefaulted ? c.slots.map(() => '') : [...c.slots]
+  }));
   const waveUsed: Record<TimeSlot, Set<string>> = {
     '1st Hr': new Set<string>(),
     '2nd Hr': new Set<string>()
@@ -279,6 +295,7 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   let validFilledCount = 0;
 
   nextCourts.forEach((court) => {
+    if (court.isDefaulted) return;
     const used = waveUsed[court.timeSlot];
     court.slots = court.slots.map((pid) => {
       if (pid && inPlayerSet.has(pid) && !used.has(pid)) {
@@ -304,23 +321,23 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   let autoSplitHours = false;
   if (inPlayers.length === 3 && (validFilledCount === 0 || rebuiltFullLineup)) {
     const w1Slots = nextCourts
-      .filter((c) => c.timeSlot === '1st Hr')
+      .filter((c) => !c.isDefaulted && c.timeSlot === '1st Hr')
       .reduce((sum, c) => sum + c.slots.length, 0);
     const w2Slots = nextCourts
-      .filter((c) => c.timeSlot === '2nd Hr')
+      .filter((c) => !c.isDefaulted && c.timeSlot === '2nd Hr')
       .reduce((sum, c) => sum + c.slots.length, 0);
 
     if (w1Slots > 3 && w2Slots < 3) {
-      const doublesInW1 = nextCourts.filter((c) => c.timeSlot === '1st Hr' && c.type !== 'Singles');
-      const singlesInW2 = nextCourts.filter((c) => c.timeSlot === '2nd Hr' && c.type === 'Singles');
+      const doublesInW1 = nextCourts.filter((c) => !c.isDefaulted && c.timeSlot === '1st Hr' && c.type !== 'Singles');
+      const singlesInW2 = nextCourts.filter((c) => !c.isDefaulted && c.timeSlot === '2nd Hr' && c.type === 'Singles');
       if (doublesInW1.length >= 2 && singlesInW2.length >= 1) {
         doublesInW1[doublesInW1.length - 1].timeSlot = '2nd Hr';
         singlesInW2[0].timeSlot = '1st Hr';
         autoSplitHours = true;
       }
     } else if (w2Slots > 3 && w1Slots < 3) {
-      const doublesInW2 = nextCourts.filter((c) => c.timeSlot === '2nd Hr' && c.type !== 'Singles');
-      const singlesInW1 = nextCourts.filter((c) => c.timeSlot === '1st Hr' && c.type === 'Singles');
+      const doublesInW2 = nextCourts.filter((c) => !c.isDefaulted && c.timeSlot === '2nd Hr' && c.type !== 'Singles');
+      const singlesInW1 = nextCourts.filter((c) => !c.isDefaulted && c.timeSlot === '1st Hr' && c.type === 'Singles');
       if (doublesInW2.length >= 2 && singlesInW1.length >= 1) {
         doublesInW2[doublesInW2.length - 1].timeSlot = '1st Hr';
         singlesInW1[0].timeSlot = '2nd Hr';
@@ -347,6 +364,7 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   });
 
   nextCourts.forEach((court, courtIdx) => {
+    if (court.isDefaulted) return;
     court.slots.forEach((pid, slotIdx) => {
       if (pid) {
         preAssignedTotal[pid] = (preAssignedTotal[pid] || 0) + 1;
@@ -607,6 +625,7 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
 export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
   const entries: { playerId: string; format: string }[] = [];
   team.courts.forEach((c) => {
+    if (c.isDefaulted) return;
     c.slots.forEach((pid) => {
       if (pid) entries.push({ playerId: pid, format: c.type || 'Doubles' });
     });
@@ -629,23 +648,69 @@ export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
 
 export const formatTeamLineupBlock = (team: Team): string => {
   const m = team.matchInfo;
-  const formatWaveSection = (timeVal: string, waveTitle: string, courts: Team['courts']) => {
+  const metrics = getTeamCoverageMetrics(team);
+
+  let firstHrCourts = team.courts.filter((c) => c.timeSlot === '1st Hr');
+  let secondHrCourts = team.courts.filter((c) => c.timeSlot === '2nd Hr');
+
+  // If 3 players (split-hour playable) are checked IN while courts are still stacked as 2D + 2S,
+  // pair 1 Doubles + 1 Singles per hour so the time headings reflect Doubles/Singles.
+  if (metrics.isSplitHourPlayable) {
+    const w1HasDoublesOnly =
+      firstHrCourts.length >= 2 && firstHrCourts.every((c) => c.type !== 'Singles');
+    const w2HasSinglesOnly =
+      secondHrCourts.length >= 1 && secondHrCourts.every((c) => c.type === 'Singles');
+    const w2HasDoublesOnly =
+      secondHrCourts.length >= 2 && secondHrCourts.every((c) => c.type !== 'Singles');
+    const w1HasSinglesOnly =
+      firstHrCourts.length >= 1 && firstHrCourts.every((c) => c.type === 'Singles');
+
+    if (w1HasDoublesOnly && w2HasSinglesOnly) {
+      const movedDoubles = firstHrCourts[firstHrCourts.length - 1];
+      const movedSingles = secondHrCourts[0];
+      firstHrCourts = [...firstHrCourts.slice(0, -1), movedSingles];
+      secondHrCourts = [movedDoubles, ...secondHrCourts.slice(1)];
+    } else if (w2HasDoublesOnly && w1HasSinglesOnly) {
+      const movedDoubles = secondHrCourts[secondHrCourts.length - 1];
+      const movedSingles = firstHrCourts[0];
+      secondHrCourts = [...secondHrCourts.slice(0, -1), movedSingles];
+      firstHrCourts = [movedDoubles, ...firstHrCourts.slice(1)];
+    }
+  }
+
+  const formatCounters: Record<string, number> = {};
+
+  const formatWaveSection = (timeVal: string, courts: Team['courts']) => {
     if (courts.length === 0) return '';
     const timeStr = (timeVal || '').trim() || 'TBD';
-    const allDoubles = courts.every((c) => c.type !== 'Singles');
-    const allSingles = courts.every((c) => c.type === 'Singles');
-    const headerLabel = allDoubles ? 'Doubles' : allSingles ? 'Singles' : waveTitle;
-    const rows = courts
+    const hasDoubles = courts.some((c) => c.type !== 'Singles');
+    const hasSingles = courts.some((c) => c.type === 'Singles');
+    const isMixedWave = hasDoubles && hasSingles;
+    const headerLabel = isMixedWave ? 'Doubles/Singles' : hasDoubles ? 'Doubles' : 'Singles';
+
+    const orderedWaveCourts = isMixedWave
+      ? [...courts].sort((a, b) => (a.type === 'Singles' ? 1 : 0) - (b.type === 'Singles' ? 1 : 0))
+      : courts;
+
+    const rows = orderedWaveCourts
       .map((c, idx) => {
-        const playersText = c.slots.map((pid) => getPlayerName(team, pid) || 'Open').join(' / ');
-        return allDoubles || allSingles ? `#${idx + 1} ${playersText}` : `${c.label} — ${playersText}`;
+        const playersText = c.isDefaulted
+          ? 'Default'
+          : c.slots.map((pid) => getPlayerName(team, pid) || 'Open').join(' / ');
+        if (!isMixedWave) {
+          return `#${idx + 1}. ${playersText}`;
+        }
+        const typeCode = c.type === 'Singles' ? 'S' : c.type === 'Mixed' ? 'M' : 'D';
+        formatCounters[typeCode] = (formatCounters[typeCode] || 0) + 1;
+        return `#${formatCounters[typeCode]}${typeCode}. ${playersText}`;
       })
       .join('\n');
-    return `${timeStr} ${headerLabel}\n${rows}`;
+    return `${timeStr} - ${headerLabel}\n${rows}`;
   };
+
   return [
-    formatWaveSection(m.doublesTime, '1st Hour', team.courts.filter((c) => c.timeSlot === '1st Hr')),
-    formatWaveSection(m.singlesTime, '2nd Hour', team.courts.filter((c) => c.timeSlot === '2nd Hr'))
+    formatWaveSection(m.doublesTime, firstHrCourts),
+    formatWaveSection(m.singlesTime, secondHrCourts)
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -682,11 +747,8 @@ export const applyTemplateTags = (tpl: string, team: Team): string => {
 };
 
 export const buildCoachTextMessage = (team: Team): string => {
-  const m = team.matchInfo;
-  const teamPart = (team.name || '').trim() || 'My JTT Team';
-  const datePart = (m.date || '').trim() || 'Match Day';
-  const oppPart = (m.opponent || '').trim() || 'Opponent';
-  const header = `JTT Lineup from ${teamPart} for ${datePart} vs ${oppPart}`;
+  const datePart = (team.matchInfo.date || '').trim() || 'Match Day';
+  const header = `JTT Lineup for ${datePart}`;
   const lineupBlock = formatTeamLineupBlock(team);
   return lineupBlock ? `${header}\n\n${lineupBlock}` : header;
 };
