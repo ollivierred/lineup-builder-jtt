@@ -3,13 +3,18 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const APP_BUILD_ID = Date.now().toString(36);
+
 export default defineConfig({
   base: './',
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID)
+  },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       injectRegister: null,
       manifest: {
         id: './',
@@ -44,6 +49,9 @@ export default defineConfig({
         ]
       },
       workbox: {
+        cleanupOutdatedCaches: true,
+        skipWaiting: true,
+        clientsClaim: true,
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         globIgnores: ['**/assets/aistudio/**'],
@@ -83,6 +91,17 @@ export default defineConfig({
         type: 'module'
       }
     }),
+    {
+      name: 'emit-version-json',
+      apply: 'build',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'version.json',
+          source: JSON.stringify({ buildId: APP_BUILD_ID })
+        });
+      }
+    },
     {
       name: 'strip-pwa-dev-hmr-script',
       apply: 'serve',
