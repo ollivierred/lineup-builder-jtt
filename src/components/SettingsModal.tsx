@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
+import { buildAppRootUrl } from '../utils/rsvpSync';
 import { formatPhoneInput, getPlayerPhones, MAX_PLAYER_PHONES, normalizePlayerPhones } from '../utils/teamHelpers';
 import { applyPhonesToPlayer, extractPhonesFromText } from '../utils/phoneDirectory';
 import { useDialogFocus } from '../utils/uiHelpers';
@@ -313,10 +314,7 @@ export function SettingsModal({
   const isHub = settingsTab === 'hub';
 
   const handleShareCoCoachLink = async (coachEmail?: string) => {
-    const appUrl =
-      typeof window !== 'undefined' && window.location?.origin
-        ? `${window.location.origin}/`
-        : '';
+    const appUrl = buildAppRootUrl();
     const ownerLabel = cloudUser?.displayName?.trim() || 'Your co-coach';
     const inviteText = coachEmail
       ? `${ownerLabel} invited you (${coachEmail}) to co-manage JTT lineups. Open this link and sign in with Google:`

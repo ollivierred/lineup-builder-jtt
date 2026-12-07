@@ -16,6 +16,7 @@ import {
 import { normalizeState } from '../src/utils/storage';
 import { sanitizeStateForCloud } from '../src/utils/cloudSync';
 import {
+  buildAppRootUrl,
   buildRsvpPollPlayers,
   buildRsvpUrl,
   generateRsvpPollToken,
@@ -332,6 +333,18 @@ describe('teamHelpers', () => {
     expect(isValidRsvpPollToken('rsvp_RirPuLAdDVZLohbBkQwoysKN')).toBe(true);
     expect(isValidRsvpPollToken('short')).toBe(false);
     expect(isValidRsvpPollToken('bad token with spaces!!')).toBe(false);
+    expect(buildAppRootUrl('https://ollivierred.github.io/jtt-lineup/')).toBe(
+      'https://ollivierred.github.io/jtt-lineup/'
+    );
+    expect(buildAppRootUrl('https://ollivierred.github.io/jtt-lineup')).toBe(
+      'https://ollivierred.github.io/jtt-lineup/'
+    );
+    expect(buildAppRootUrl('https://ollivierred.github.io/jtt-lineup/index.html?x=1')).toBe(
+      'https://ollivierred.github.io/jtt-lineup/'
+    );
+    expect(buildAppRootUrl('https://ollivierred.github.io/jtt-lineup/rsvp/?r=abc')).toBe(
+      'https://ollivierred.github.io/jtt-lineup/'
+    );
     expect(buildRsvpUrl(token)).toBe(`rsvp/?r=${token}`);
     expect(buildRsvpUrl(token, 'p1')).toBe(`rsvp/?r=${token}&p=p1`);
     expect(buildRsvpUrl(token, undefined, 'https://ollivierred.github.io/jtt-lineup/')).toBe(
