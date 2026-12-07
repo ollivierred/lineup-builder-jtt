@@ -440,6 +440,8 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
     const waveIdx = slot.wave === '1st Hr' ? 0 : 1;
     inPlayers.forEach((player, i) => {
       if (waveUsed[slot.wave].has(player.id)) return;
+      if (player.availabilityWindow === '1st Hr' && slot.wave !== '1st Hr') return;
+      if (player.availabilityWindow === '2nd Hr' && slot.wave !== '2nd Hr') return;
       const pStats = stats[player.id];
       const preFormatToday = preAssignedByFormat[player.id]?.[slot.format] || 0;
       const priorFormat = getFormatHistoryCount(pStats, slot.format) + preFormatToday;
@@ -716,12 +718,16 @@ export const formatTeamLineupBlock = (team: Team): string => {
     .join('\n\n');
 };
 
-export const applyTemplateTags = (tpl: string, team: Team): string => {
+export const hasRsvpLinkTag = (tpl: string): boolean =>
+  /\[RSVP(?:\s+Link)?\]|\{RsvpLink\}/i.test(String(tpl || ''));
+
+export const applyTemplateTags = (tpl: string, team: Team, rsvpUrl?: string): string => {
   const m = team.matchInfo;
   const pendingPlayers = team.players.filter((p) => p.status === 'pending');
   const pending = pendingPlayers.map((p) => p.name).join('\n') || 'None';
   const subPlayers = getUnassignedAvailablePlayers(team);
   const subs = subPlayers.map((p) => p.name).join('\n') || 'None';
+  const cleanRsvpUrl = (rsvpUrl || '').trim();
 
   let text = String(tpl || '').replace(/\r\n/g, '\n');
 
@@ -742,8 +748,16 @@ export const applyTemplateTags = (tpl: string, team: Team): string => {
     .replace(/\{PendingList\}/g, pending)
     .replace(/\[Lineup\]|\{LineupBlock\}/g, formatTeamLineupBlock(team))
     .replace(/\[Subs\]|\{Subs\}/g, subs)
+    .replace(/\[RSVP(?:\s+Link)?\]|\{RsvpLink\}/gi, cleanRsvpUrl)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+};
+
+export const attachRsvpLinkToMessage = (message: string, tpl: string, rsvpUrl?: string): string => {
+  const cleanUrl = (rsvpUrl || '').trim();
+  if (!cleanUrl) return message;
+  if (hasRsvpLinkTag(tpl) || message.includes(cleanUrl)) return message;
+  return `${message}\n\nQuick RSVP (no login needed):\n${cleanUrl}`;
 };
 
 export const buildCoachTextMessage = (team: Team): string => {
@@ -809,8 +823,13 @@ export const sanitizeSmsNumber = (phone: string): string => {
   return digits.slice(0, 15);
 };
 
-export const buildPersonalizedCheckInMessage = (tpl: string, team: Team, playerName?: string): string => {
-  const base = applyTemplateTags(tpl, team);
+export const buildPersonalizedCheckInMessage = (
+  tpl: string,
+  team: Team,
+  playerName?: string,
+  rsvpUrl?: string
+): string => {
+  const base = attachRsvpLinkToMessage(applyTemplateTags(tpl, team, rsvpUrl), tpl, rsvpUrl);
   const cleanName = String(playerName || '').trim();
   if (!cleanName) return base;
   const parts = cleanName.split(/\s+/).filter(Boolean);

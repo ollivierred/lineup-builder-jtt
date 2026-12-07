@@ -51,7 +51,8 @@ export const computeTeamSignature = (team: Team, order: number): string =>
     players: team.players,
     courts: team.courts,
     history: team.history,
-    deletedHistory: team.deletedHistory || []
+    deletedHistory: team.deletedHistory || [],
+    rsvpPollId: team.rsvpPollId || ''
   });
 
 export const computeStateSignature = (state: AppState): string =>
@@ -68,7 +69,8 @@ export const computeStateSignature = (state: AppState): string =>
       players: t.players,
       courts: t.courts,
       history: t.history,
-      deletedHistory: t.deletedHistory || []
+      deletedHistory: t.deletedHistory || [],
+      rsvpPollId: t.rsvpPollId || ''
     }))
   });
 

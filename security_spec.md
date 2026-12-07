@@ -10,6 +10,11 @@
 5. **Identity Integrity & Immutability**: Every write stamps `updatedByUid == request.auth.uid`. `ownerId`, `id`, and `createdAt` are immutable after creation; `createdAt`/`updatedAt` strictly equal `request.time`.
 6. **PII Isolation & Query Enforcement**: `/coachInvites/{inviteId}` is readable/listable ONLY where `workspaceOwnerId == request.auth.uid` or `coachEmail == request.auth.token.email.lower()`. No `get()`/`exists()` calls exist inside any `allow list` block.
 7. **Strict Schema & Bounds**: All IDs match `^[a-zA-Z0-9_\-]+$` (1..128 chars), `editorEmails <= 10`, `players <= 100`, `courts <= 30`, `history <= 200`, templates `<= 5000` chars, and zero undeclared shadow fields are permitted.
+8. **Zero-PII Public Parent RSVP Polls (`/rsvpPolls/{pollId}` & `responses/{playerId}`)**:
+   - Poll IDs require high-entropy tokens (`20..64` chars matching `^[a-zA-Z0-9_\-]+$`); `allow list` on `/rsvpPolls` is strictly denied (`false`) to prevent enumeration.
+   - `/rsvpPolls/{pollId}` stores ONLY non-PII match info and `{ id, name }` player labels—never parent phones or coach emails. Coach write authorization resolves via Master Gate lookup against `/users/{ownerId}`.
+   - `/rsvpPolls/{pollId}/responses/{playerId}` denies all unauthenticated reads (`get`/`list` restricted strictly to verified workspace owner or listed co-coach via parent poll + workspace Master Gate) so parent notes are never visible to other families.
+   - Unauthenticated `create`/`update` on `/rsvpPolls/{pollId}/responses/{playerId}` requires `isOpen == true`, `playerId in poll.playerIds`, strict schema/bounds (`status in ['in','out','pending']`, `availabilityWindow in ['full','1st Hr','2nd Hr']`, `note <= 120` chars), and server timestamp `updatedAt == request.time`.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (All Must Return `PERMISSION_DENIED`)
 1. **Unverified Email Spoofing**: User with `email: "coach2@gmail.com"` and `email_verified: false` attempts to read `/users/owner1`.
@@ -24,3 +29,7 @@
 10. **Denial-of-Wallet Oversized `editorEmails`**: Owner attempts to write 11 emails into `editorEmails`.
 11. **Backdated Timestamp Tampering**: Coach creates/updates a team with a client-forged `updatedAt` timestamp instead of `request.time`.
 12. **PII Invite Scraping**: Unrelated verified user attempts `list` on `/coachInvites` without matching `workspaceOwnerId` or `coachEmail`.
+13. **RSVP Poll Enumeration**: Unauthenticated caller attempts `list` on `/rsvpPolls`.
+14. **Parent Reading Other Families' RSVP Notes**: Unauthenticated caller attempts `get` or `list` on `/rsvpPolls/{pollId}/responses`.
+15. **RSVP Write to Non-Roster Player or Closed Poll**: Unauthenticated caller attempts `create` on `/rsvpPolls/{pollId}/responses/fake_player` or when `isOpen == false`.
+16. **RSVP Note Overflow / Shadow Field**: Unauthenticated caller submits a 200-char note or undeclared field on `/rsvpPolls/{pollId}/responses/{playerId}`.

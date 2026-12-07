@@ -97,14 +97,27 @@ const sanitizePlayer = (p: Player): Player => {
     if (dedupedPhones.length >= 4) break;
   }
   const parentPhone = dedupedPhones[0] || '';
+  const status = p.status === 'in' || p.status === 'out' || p.status === 'pending' ? p.status : 'pending';
+  const availabilityWindow =
+    status === 'in' && (p.availabilityWindow === '1st Hr' || p.availabilityWindow === '2nd Hr')
+      ? p.availabilityWindow
+      : undefined;
+  const rsvpNote = clampStr(p.rsvpNote, 120).trim();
+  const rsvpUpdatedAtMs =
+    typeof p.rsvpUpdatedAtMs === 'number' && Number.isFinite(p.rsvpUpdatedAtMs) && p.rsvpUpdatedAtMs > 0
+      ? p.rsvpUpdatedAtMs
+      : undefined;
   return {
     id: sanitizeFirestoreId(p.id, 'p'),
     name: clampStr(p.name, 100) || 'Player',
     gender: clampStr(p.gender, 16),
     ...(parentPhone ? { parentPhone } : {}),
     ...(dedupedPhones.length > 1 ? { parentPhones: dedupedPhones } : {}),
-    status: p.status === 'in' || p.status === 'out' || p.status === 'pending' ? p.status : 'pending',
-    available: p.status === 'in'
+    status,
+    available: status === 'in',
+    ...(availabilityWindow ? { availabilityWindow } : {}),
+    ...(rsvpNote ? { rsvpNote } : {}),
+    ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {})
   };
 };
 
@@ -173,7 +186,10 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
       history: t.history.slice(0, MAX_HISTORY).map(sanitizeHistory),
       deletedHistory: pruneDeletedHistory(
         (t.deletedHistory || []).slice(0, MAX_DELETED_HISTORY).map(sanitizeDeletedHistory)
-      )
+      ),
+      ...(typeof t.rsvpPollId === 'string' && /^[a-zA-Z0-9_\-]{16,64}$/.test(t.rsvpPollId)
+        ? { rsvpPollId: t.rsvpPollId }
+        : {})
     };
   });
 
@@ -321,6 +337,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
               courts: team.courts,
               history: team.history,
               deletedHistory: team.deletedHistory || [],
+              rsvpPollId: team.rsvpPollId || '',
               editorEmails: cleanEditors,
               updatedByUid: actorUid,
               updatedAt: serverTimestamp()
@@ -334,6 +351,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
               courts: team.courts,
               history: team.history,
               deletedHistory: team.deletedHistory || [],
+              rsvpPollId: team.rsvpPollId || '',
               updatedByUid: actorUid,
               updatedAt: serverTimestamp()
             });
@@ -355,6 +373,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
           courts: team.courts,
           history: team.history,
           deletedHistory: team.deletedHistory || [],
+          rsvpPollId: team.rsvpPollId || '',
           editorEmails: cleanEditors,
           updatedByUid: actorUid,
           createdAt: serverTimestamp(),
@@ -626,7 +645,8 @@ export function subscribeToCloudWorkspace(
           players: Array.isArray(d.players) ? d.players : [],
           courts: Array.isArray(d.courts) ? d.courts : [],
           history: Array.isArray(d.history) ? d.history : [],
-          deletedHistory: Array.isArray(d.deletedHistory) ? d.deletedHistory : []
+          deletedHistory: Array.isArray(d.deletedHistory) ? d.deletedHistory : [],
+          ...(typeof d.rsvpPollId === 'string' && d.rsvpPollId ? { rsvpPollId: d.rsvpPollId } : {})
         });
       });
       latestTeams = nextTeams;

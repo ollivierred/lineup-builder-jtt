@@ -6,6 +6,7 @@ import type {
   CheckInTextMode,
   MatchInfo,
   PlayerStatus,
+  RsvpPoll,
   SettingsTab,
   Team,
   TemplateKey,
@@ -17,7 +18,7 @@ import {
   getPlayerPhones,
   hasPlayerNameTag
 } from '../utils/teamHelpers';
-import { ArrowRight, Copy, Lock, Phone, Unlock } from './Icons';
+import { ArrowRight, Copy, Eye, LinkIcon, Lock, Phone, RefreshCw, Unlock } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from './MessageTools';
 
@@ -209,10 +210,20 @@ interface CheckInTabProps {
   isDetailsLocked: boolean;
   onToggleDetailsLock: () => void;
   setPlayerStatus: (playerId: string, status: PlayerStatus) => void;
+  onClearPlayerWindow: (playerId: string) => void;
   markAllStatus: (status: PlayerStatus) => void;
   copyPlainText: (text: string, label?: string) => void;
   setSettingsTemplateTab: (tab: TemplateKey) => void;
   openSettingsModal: (tab?: SettingsTab) => void;
+  isCloudSignedIn: boolean;
+  activeRsvpPoll: RsvpPoll | null;
+  rsvpResponseCount: number;
+  isRsvpBusy: boolean;
+  onCreateRsvpLink: () => void;
+  onToggleRsvpOpen: () => void;
+  onCopyRsvpLink: () => void;
+  onPreviewRsvp: () => void;
+  getPlayerRsvpUrl: (playerId?: string) => string;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -235,10 +246,20 @@ export function CheckInTab({
   isDetailsLocked,
   onToggleDetailsLock,
   setPlayerStatus,
+  onClearPlayerWindow,
   markAllStatus,
   copyPlainText,
   setSettingsTemplateTab,
   openSettingsModal,
+  isCloudSignedIn,
+  activeRsvpPoll,
+  rsvpResponseCount,
+  isRsvpBusy,
+  onCreateRsvpLink,
+  onToggleRsvpOpen,
+  onCopyRsvpLink,
+  onPreviewRsvp,
+  getPlayerRsvpUrl,
   isDarkMode,
   theme,
   ui
@@ -730,11 +751,18 @@ export function CheckInTab({
         const missingPhoneCount = targetPlayers.filter(
           (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
         ).length;
-        const templateUsesPlayerName = hasPlayerNameTag(activeCheckInTemplate);
+        const hasActiveRsvp = Boolean(activeTeam.rsvpPollId);
+        const isRsvpOpen = hasActiveRsvp && activeRsvpPoll?.isOpen !== false;
+        const templateUsesPlayerName = hasPlayerNameTag(activeCheckInTemplate) || isRsvpOpen;
         const contactEntries = targetPlayersWithPhones.map(({ player, phones }) => ({
           player,
           phones,
-          message: buildPersonalizedCheckInMessage(activeCheckInTemplate, activeTeam, player.name),
+          message: buildPersonalizedCheckInMessage(
+            activeCheckInTemplate,
+            activeTeam,
+            player.name,
+            isRsvpOpen ? getPlayerRsvpUrl(player.id) : undefined
+          ),
           wasSent: textedKeys.has(`${checkInTextMode}:${player.id}`),
           disabled: player.status === 'out',
           disabledReason: player.status === 'out' ? 'Player is marked OUT' : undefined,
@@ -808,6 +836,106 @@ export function CheckInTab({
                   isDarkMode={isDarkMode}
                 />
               )}
+
+              {/* ONE-TAP PARENT RSVP LINK BAR */}
+              <div className={`rounded-xl border p-3 space-y-2.5 shrink-0 ${mutedSurface}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <LinkIcon className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                      <span className="text-xs font-extrabold tracking-tight">Parent RSVP Link</span>
+                      {hasActiveRsvp && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
+                            isRsvpOpen
+                              ? isDarkMode
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-emerald-100 text-emerald-800'
+                              : isDarkMode
+                                ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isRsvpOpen ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          {isRsvpOpen ? 'Live' : 'Closed'}
+                        </span>
+                      )}
+                    </div>
+                    <p className={`text-[11px] font-medium mt-0.5 leading-snug ${subtleText}`}>
+                      {!isCloudSignedIn
+                        ? 'Sign in with Google to let parents tap IN/OUT without an account.'
+                        : hasActiveRsvp
+                          ? isRsvpOpen
+                            ? `${rsvpResponseCount} of ${activeTeam.players.length} responded · Auto-attached to texts below`
+                            : `${rsvpResponseCount} of ${activeTeam.players.length} responded · Link paused`
+                          : 'Parents tap IN, OUT, or 1st/2nd Hr from their text — no login needed.'}
+                    </p>
+                  </div>
+
+                  {!isCloudSignedIn ? (
+                    <button
+                      type="button"
+                      onClick={() => openSettingsModal('sync')}
+                      {...btnProps('secondary', 'sm', 'shrink-0')}
+                    >
+                      Sign In
+                    </button>
+                  ) : !hasActiveRsvp ? (
+                    <button
+                      type="button"
+                      disabled={isRsvpBusy}
+                      onClick={onCreateRsvpLink}
+                      {...btnProps('primary', 'sm', 'shrink-0')}
+                    >
+                      {isRsvpBusy ? 'Creating…' : 'Create Link'}
+                    </button>
+                  ) : null}
+                </div>
+
+                {isCloudSignedIn && hasActiveRsvp && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onCopyRsvpLink}
+                      {...btnProps('secondary', 'sm')}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onPreviewRsvp}
+                      {...btnProps('secondary', 'sm')}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Preview</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRsvpBusy}
+                      onClick={onToggleRsvpOpen}
+                      {...btnProps('secondary', 'sm')}
+                    >
+                      {isRsvpOpen ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                      <span>{isRsvpOpen ? 'Close' : 'Reopen'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isRsvpBusy}
+                      onClick={onCreateRsvpLink}
+                      title="Generate a fresh RSVP link for this match"
+                      {...btnProps('secondary', 'sm')}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>New Link</span>
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <HighlightedMessagePreview
                 message={activeCheckInMessage}
@@ -991,12 +1119,33 @@ export function CheckInTab({
                     key={p.id}
                     className={`py-3 md:py-3.5 phone-landscape:py-2 md:border-b phone-landscape:border-b lg:border-b-0 xl:border-b flex items-center justify-between gap-3 ${borderLineClass}`}
                   >
-                    <div className="min-w-0 flex items-baseline gap-1.5 flex-wrap">
-                      <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
-                      {p.gender && (
-                        <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
-                          {p.gender}
-                        </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+                        {p.gender && (
+                          <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
+                            {p.gender}
+                          </span>
+                        )}
+                        {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
+                          <button
+                            type="button"
+                            onClick={() => onClearPlayerWindow(p.id)}
+                            title="Tap to clear hour restriction (mark available both hours)"
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
+                              isDarkMode
+                                ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                                : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
+                            }`}
+                          >
+                            {p.availabilityWindow} only ×
+                          </button>
+                        )}
+                      </div>
+                      {p.rsvpNote && (
+                        <p className={`text-xs font-medium italic mt-0.5 leading-snug break-words ${subtleText}`}>
+                          &ldquo;{p.rsvpNote}&rdquo;
+                        </p>
                       )}
                     </div>
                     <AvailabilitySlideToggle

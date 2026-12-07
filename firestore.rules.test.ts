@@ -124,5 +124,52 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     operation: 'list',
     path: '/coachInvites',
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 13,
+    name: 'Unauthenticated RSVP Poll Enumeration',
+    actor: { uid: '', email: '', emailVerified: false },
+    operation: 'list',
+    path: '/rsvpPolls',
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 14,
+    name: 'Unauthenticated Parent Reading Other Families RSVP Notes',
+    actor: { uid: '', email: '', emailVerified: false },
+    operation: 'list',
+    path: '/rsvpPolls/rsvp_0123456789abcdef01234567/responses',
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 15,
+    name: 'Unauthenticated RSVP Write for Non-Roster Player ID',
+    actor: { uid: '', email: '', emailVerified: false },
+    operation: 'create',
+    path: '/rsvpPolls/rsvp_0123456789abcdef01234567/responses/fake_player',
+    payload: {
+      playerId: 'fake_player',
+      status: 'in',
+      availabilityWindow: 'full',
+      note: '',
+      updatedAtMs: 1700000000000
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 16,
+    name: 'Unauthenticated RSVP Oversized Note & Shadow Field',
+    actor: { uid: '', email: '', emailVerified: false },
+    operation: 'create',
+    path: '/rsvpPolls/rsvp_0123456789abcdef01234567/responses/p_1',
+    payload: {
+      playerId: 'p_1',
+      status: 'in',
+      availabilityWindow: 'full',
+      note: 'x'.repeat(200),
+      isAdmin: true,
+      updatedAtMs: 1700000000000
+    },
+    expected: 'PERMISSION_DENIED'
   }
 ];

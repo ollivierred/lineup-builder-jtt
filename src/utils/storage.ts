@@ -342,6 +342,18 @@ export const normalizeState = (raw: unknown): AppState => {
           const rawGender = p.gender;
           const gender =
             rawGender === 'M' || rawGender === 'F' || rawGender === '' ? rawGender : '';
+          const availabilityWindow =
+            status === 'in' && (p.availabilityWindow === '1st Hr' || p.availabilityWindow === '2nd Hr')
+              ? p.availabilityWindow
+              : undefined;
+          const rsvpNote =
+            typeof p.rsvpNote === 'string' && p.rsvpNote.trim()
+              ? p.rsvpNote.trim().slice(0, 120)
+              : undefined;
+          const rsvpUpdatedAtMs =
+            typeof p.rsvpUpdatedAtMs === 'number' && Number.isFinite(p.rsvpUpdatedAtMs) && p.rsvpUpdatedAtMs > 0
+              ? p.rsvpUpdatedAtMs
+              : undefined;
           return {
             id: asString(p.id) || uid('p'),
             name: asString(p.name) || 'Player',
@@ -349,7 +361,10 @@ export const normalizeState = (raw: unknown): AppState => {
             ...(parentPhone ? { parentPhone } : {}),
             ...(dedupedPhones.length > 1 ? { parentPhones: dedupedPhones } : {}),
             status,
-            available: status === 'in'
+            available: status === 'in',
+            ...(availabilityWindow ? { availabilityWindow } : {}),
+            ...(rsvpNote ? { rsvpNote } : {}),
+            ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {})
           };
         })
       : [];
@@ -455,6 +470,11 @@ export const normalizeState = (raw: unknown): AppState => {
         : []
     );
 
+    const rsvpPollId =
+      typeof t.rsvpPollId === 'string' && /^[a-zA-Z0-9_\-]{16,64}$/.test(t.rsvpPollId)
+        ? t.rsvpPollId
+        : undefined;
+
     return {
       id: sanitizeFirestoreId(t.id, 'team'),
       name: asString(t.name) || 'My JTT Team',
@@ -462,7 +482,8 @@ export const normalizeState = (raw: unknown): AppState => {
       players,
       courts,
       history,
-      deletedHistory
+      deletedHistory,
+      ...(rsvpPollId ? { rsvpPollId } : {})
     };
   });
 

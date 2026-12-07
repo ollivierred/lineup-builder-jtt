@@ -283,12 +283,17 @@ export function SlotPickerModal({
                   (c) => c.timeSlot === activeSlotCourt.timeSlot && c.slots.includes(p.id)
                 );
               const st = playerStats[p.id] || { totalPlayed: 0, timesOut: 0 };
+              const wrongWave =
+                (p.availabilityWindow === '1st Hr' && activeSlotCourt.timeSlot !== '1st Hr') ||
+                (p.availabilityWindow === '2nd Hr' && activeSlotCourt.timeSlot !== '2nd Hr');
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, p.id)}
-                  className="w-full py-3 px-2 flex items-center justify-between gap-2 text-left hover:bg-slate-500/10 rounded-xl"
+                  className={`w-full py-3 px-2 flex items-center justify-between gap-2 text-left hover:bg-slate-500/10 rounded-xl ${
+                    wrongWave ? 'opacity-65' : ''
+                  }`}
                 >
                   <div className="min-w-0">
                     <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
@@ -298,10 +303,26 @@ export function SlotPickerModal({
                           {p.gender}
                         </span>
                       )}
+                      {p.availabilityWindow && p.availabilityWindow !== 'full' && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                            wrongWave
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                              : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                          }`}
+                        >
+                          {p.availabilityWindow} only
+                        </span>
+                      )}
                     </div>
                     <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
                       Played {st.totalPlayed} · Out {st.timesOut}
                     </div>
+                    {p.rsvpNote && (
+                      <div className={`text-[11px] font-medium italic mt-0.5 truncate ${subtleText}`}>
+                        &ldquo;{p.rsvpNote}&rdquo;
+                      </div>
+                    )}
                   </div>
                   {p.id === currentPid ? (
                     <span
@@ -309,6 +330,10 @@ export function SlotPickerModal({
                       style={{ backgroundColor: theme.accent400, color: theme.accentText }}
                     >
                       Current
+                    </span>
+                  ) : wrongWave ? (
+                    <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 text-xs font-bold shrink-0">
+                      Only {p.availabilityWindow}
                     </span>
                   ) : busy ? (
                     <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-300 text-xs font-bold shrink-0">

@@ -368,3 +368,17 @@ export const GoogleDrive = ({ className = 'w-4 h-4', style }: IconProps) => (
     <path fill="#2684FC" d="M8.01 15L4.58 21h14.84l3.43-6H8.01z" />
   </svg>
 );
+
+export const LinkIcon = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+  </IconBase>
+);
+
+export const Eye = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+    <circle cx="12" cy="12" r="3" />
+  </IconBase>
+);

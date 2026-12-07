@@ -1193,6 +1193,7 @@ export function SettingsModal({
                       '[Location]',
                       '[Home/Away]',
                       '[Check-In]',
+                      '[RSVP Link]',
                       '[Lineup]',
                       '[Subs]'
                     ].map((tag) => (

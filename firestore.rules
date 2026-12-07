@@ -31,6 +31,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidPollToken(id) {
+      return id is string && id.size() >= 16 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isValidEmail(val) {
       return val is string
         && val.size() >= 3
@@ -156,7 +160,7 @@ service cloud.firestore {
     function isValidTeamDocument(data, userId, teamId) {
       return data is map
         && data.keys().hasAll(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.id == teamId
         && isValidId(data.ownerId)
@@ -168,6 +172,7 @@ service cloud.firestore {
         && isBoundedMapList(data.courts, 30)
         && isBoundedMapList(data.history, 200)
         && (!('deletedHistory' in data) || isBoundedMapList(data.deletedHistory, 50))
+        && (!('rsvpPollId' in data) || data.rsvpPollId == '' || isValidPollToken(data.rsvpPollId))
         && isValidEditorEmails(data.editorEmails)
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
@@ -189,6 +194,54 @@ service cloud.firestore {
         && data.coachEmail != authEmail()
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidRsvpPoll(data, pollId) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerId', 'teamId', 'teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'teamId', 'teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && isValidPollToken(data.id)
+        && data.id == pollId
+        && isValidId(data.ownerId)
+        && isValidId(data.teamId)
+        && data.teamName is string && data.teamName.size() >= 1 && data.teamName.size() <= 120
+        && data.date is string && data.date.size() <= 64
+        && data.opponent is string && data.opponent.size() <= 120
+        && data.location is string && data.location.size() <= 160
+        && data.homeAway in ['Home', 'Away']
+        && data.checkInTime is string && data.checkInTime.size() <= 40
+        && data.doublesTime is string && data.doublesTime.size() <= 40
+        && data.singlesTime is string && data.singlesTime.size() <= 40
+        && isBoundedMapList(data.players, 100)
+        && isBoundedIdList(data.playerIds, 100)
+        && data.isOpen is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRsvpResponse(data, playerId) {
+      return data is map
+        && data.keys().hasAll(['playerId', 'status', 'availabilityWindow', 'note', 'updatedAtMs', 'updatedAt'])
+        && data.keys().hasOnly(['playerId', 'status', 'availabilityWindow', 'note', 'updatedAtMs', 'updatedAt'])
+        && isValidId(data.playerId)
+        && data.playerId == playerId
+        && data.status in ['in', 'out', 'pending']
+        && data.availabilityWindow in ['full', '1st Hr', '2nd Hr']
+        && data.note is string && data.note.size() <= 120
+        && data.updatedAtMs is number && data.updatedAtMs > 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isWorkspaceCoach(ownerId) {
+      return isVerified()
+        && isValidId(ownerId)
+        && exists(/databases/$(database)/documents/users/$(ownerId))
+        && (
+          (request.auth.uid == ownerId && get(/databases/$(database)/documents/users/$(ownerId)).data.ownerId == request.auth.uid)
+          || (get(/databases/$(database)/documents/users/$(ownerId)).data.ownerId == ownerId && isListedEditor(get(/databases/$(database)/documents/users/$(ownerId)).data))
+        );
     }
 
     // --- Collection: /users/{userId} (Workspace Root) ---
@@ -295,15 +348,15 @@ service cloud.firestore {
             (
               request.auth.uid == userId
               && parentDoc().ownerId == request.auth.uid
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'editorEmails', 'updatedByUid', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'updatedAt'])
             ) ||
-            // Tier 2 (Invited Co-Coach): Update team roster, lineups, scores, match info, or history
+            // Tier 2 (Invited Co-Coach): Update team roster, lineups, scores, match info, RSVP poll, or history
             (
               parentDoc().ownerId == userId
               && isListedEditor(parentDoc())
               && isListedEditor(existing())
               && incoming().editorEmails == existing().editorEmails
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'updatedByUid', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'rsvpPollId', 'updatedByUid', 'updatedAt'])
             )
           );
 
@@ -499,6 +552,86 @@ service cloud.firestore {
       allow delete: if isVerified()
         && isValidId(inviteId)
         && (existing().workspaceOwnerId == request.auth.uid || existing().coachEmail == authEmail());
+    }
+
+    // --- Collection: /rsvpPolls/{pollId} (No-Login Parent RSVP Polls, Zero PII) ---
+    match /rsvpPolls/{pollId} {
+      // Anyone with the unguessable 20..64-char poll token may load the non-PII match card & player list.
+      allow get: if isValidPollToken(pollId);
+
+      // Listing polls is strictly denied to prevent enumeration.
+      allow list: if false;
+
+      // Only the workspace owner or an invited co-coach may create, update, or delete an RSVP poll.
+      allow create: if isVerified()
+        && isValidPollToken(pollId)
+        && isValidRsvpPoll(incoming(), pollId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isWorkspaceCoach(incoming().ownerId);
+
+      allow update: if isVerified()
+        && isValidPollToken(pollId)
+        && isValidRsvpPoll(incoming(), pollId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().teamId == existing().teamId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'updatedAt'])
+        && isWorkspaceCoach(existing().ownerId);
+
+      allow delete: if isVerified()
+        && isValidPollToken(pollId)
+        && isWorkspaceCoach(existing().ownerId);
+
+      // --- Subcollection: /rsvpPolls/{pollId}/responses/{playerId} ---
+      match /responses/{playerId} {
+        function pollExists() {
+          return exists(/databases/$(database)/documents/rsvpPolls/$(pollId));
+        }
+
+        function pollDoc() {
+          return get(/databases/$(database)/documents/rsvpPolls/$(pollId)).data;
+        }
+
+        // Responses & parent notes are strictly private to the team's coaches (never readable by other parents).
+        allow get: if isVerified()
+          && isValidPollToken(pollId)
+          && isValidId(playerId)
+          && pollExists()
+          && isWorkspaceCoach(pollDoc().ownerId);
+
+        allow list: if isVerified()
+          && isValidPollToken(pollId)
+          && pollExists()
+          && isWorkspaceCoach(pollDoc().ownerId);
+
+        // Parents with the poll link may create or update a response ONLY for an existing roster player while the poll is open.
+        allow create: if isValidPollToken(pollId)
+          && isValidId(playerId)
+          && isValidRsvpResponse(incoming(), playerId)
+          && incoming().updatedAt == request.time
+          && pollExists()
+          && pollDoc().isOpen == true
+          && playerId in pollDoc().playerIds;
+
+        allow update: if isValidPollToken(pollId)
+          && isValidId(playerId)
+          && isValidRsvpResponse(incoming(), playerId)
+          && incoming().playerId == existing().playerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'availabilityWindow', 'note', 'updatedAtMs', 'updatedAt'])
+          && pollExists()
+          && pollDoc().isOpen == true
+          && playerId in pollDoc().playerIds;
+
+        allow delete: if isVerified()
+          && isValidPollToken(pollId)
+          && isValidId(playerId)
+          && pollExists()
+          && isWorkspaceCoach(pollDoc().ownerId);
+      }
     }
   }
 }

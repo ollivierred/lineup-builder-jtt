@@ -1,0 +1,389 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc
+} from 'firebase/firestore';
+import { OperationType, db, handleFirestoreError } from '../firebase';
+import type { AvailabilityWindow, PlayerStatus, RsvpPoll, RsvpPollPlayer, RsvpResponse, Team } from '../types';
+import { sanitizeFirestoreId } from './storage';
+
+const POLL_TOKEN_RE = /^[a-zA-Z0-9_\-]{16,64}$/;
+const TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const MAX_NOTE_LEN = 120;
+const RECEIPT_PREFIX = 'jtt_rsvp_receipt_v1:';
+
+const clampStr = (val: unknown, max: number): string => {
+  if (typeof val !== 'string') return '';
+  return val.length > max ? val.slice(0, max) : val;
+};
+
+export const isValidRsvpPollToken = (val: unknown): val is string =>
+  typeof val === 'string' && POLL_TOKEN_RE.test(val);
+
+export const generateRsvpPollToken = (): string => {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let token = '';
+  for (let i = 0; i < bytes.length; i++) {
+    token += TOKEN_ALPHABET[bytes[i] % TOKEN_ALPHABET.length];
+  }
+  return token;
+};
+
+export const buildRsvpUrl = (pollId: string, playerId?: string): string => {
+  if (!isValidRsvpPollToken(pollId)) return '';
+  if (typeof window === 'undefined') {
+    return playerId ? `?r=${encodeURIComponent(pollId)}&p=${encodeURIComponent(playerId)}` : `?r=${encodeURIComponent(pollId)}`;
+  }
+  try {
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('r', pollId);
+    if (playerId) {
+      url.searchParams.set('p', playerId);
+    }
+    return url.toString();
+  } catch {
+    return playerId ? `?r=${encodeURIComponent(pollId)}&p=${encodeURIComponent(playerId)}` : `?r=${encodeURIComponent(pollId)}`;
+  }
+};
+
+export const buildRsvpPollPlayers = (team: Team): { players: RsvpPollPlayer[]; playerIds: string[] } => {
+  const seen = new Set<string>();
+  const players: RsvpPollPlayer[] = [];
+  const playerIds: string[] = [];
+
+  for (const p of team.players) {
+    const id = sanitizeFirestoreId(p.id, 'p');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const name = clampStr(p.name.trim(), 100) || 'Player';
+    players.push({ id, name });
+    playerIds.push(id);
+    if (players.length >= 100) break;
+  }
+
+  return { players, playerIds };
+};
+
+const parseRsvpPollDoc = (pollId: string, raw: Record<string, unknown>): RsvpPoll => {
+  const rawPlayers = Array.isArray(raw.players) ? raw.players : [];
+  const players: RsvpPollPlayer[] = [];
+  const seen = new Set<string>();
+  for (const item of rawPlayers) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' && rec.id ? rec.id : '';
+    const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : '';
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    players.push({ id, name });
+    if (players.length >= 100) break;
+  }
+  const playerIds = Array.isArray(raw.playerIds)
+    ? raw.playerIds.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, 100)
+    : players.map((p) => p.id);
+
+  return {
+    id: pollId,
+    ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : '',
+    teamId: typeof raw.teamId === 'string' ? raw.teamId : '',
+    teamName: typeof raw.teamName === 'string' && raw.teamName.trim() ? raw.teamName.trim() : 'JTT Team',
+    date: typeof raw.date === 'string' ? raw.date : '',
+    opponent: typeof raw.opponent === 'string' ? raw.opponent : '',
+    location: typeof raw.location === 'string' ? raw.location : '',
+    homeAway: raw.homeAway === 'Away' ? 'Away' : 'Home',
+    checkInTime: typeof raw.checkInTime === 'string' ? raw.checkInTime : '',
+    doublesTime: typeof raw.doublesTime === 'string' ? raw.doublesTime : '',
+    singlesTime: typeof raw.singlesTime === 'string' ? raw.singlesTime : '',
+    players,
+    playerIds,
+    isOpen: raw.isOpen !== false
+  };
+};
+
+const parseRsvpResponseDoc = (docId: string, raw: Record<string, unknown>): RsvpResponse => {
+  const status: PlayerStatus =
+    raw.status === 'in' || raw.status === 'out' || raw.status === 'pending' ? raw.status : 'pending';
+  const availabilityWindow: AvailabilityWindow =
+    raw.availabilityWindow === '1st Hr' || raw.availabilityWindow === '2nd Hr' ? raw.availabilityWindow : 'full';
+  const updatedAtMs =
+    typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs) && raw.updatedAtMs > 0
+      ? raw.updatedAtMs
+      : Date.now();
+  return {
+    playerId: typeof raw.playerId === 'string' && raw.playerId ? raw.playerId : docId,
+    status,
+    availabilityWindow: status === 'in' ? availabilityWindow : 'full',
+    note: clampStr(raw.note, MAX_NOTE_LEN).trim(),
+    updatedAtMs
+  };
+};
+
+export async function createRsvpPoll(
+  team: Team,
+  workspaceOwnerId: string,
+  actorUid: string
+): Promise<RsvpPoll> {
+  const pollId = generateRsvpPollToken();
+  const path = `rsvpPolls/${pollId}`;
+  const { players, playerIds } = buildRsvpPollPlayers(team);
+  const m = team.matchInfo;
+  const teamId = sanitizeFirestoreId(team.id, 'team');
+  const teamName = clampStr(team.name.trim(), 120) || 'My JTT Team';
+  const homeAway = m.homeAway === 'Away' ? 'Away' : 'Home';
+
+  const payload = {
+    id: pollId,
+    ownerId: workspaceOwnerId,
+    teamId,
+    teamName,
+    date: clampStr(m.date, 64),
+    opponent: clampStr(m.opponent, 120),
+    location: clampStr(m.location, 160),
+    homeAway,
+    checkInTime: clampStr(m.checkInTime, 40),
+    doublesTime: clampStr(m.doublesTime, 40),
+    singlesTime: clampStr(m.singlesTime, 40),
+    players,
+    playerIds,
+    isOpen: true,
+    updatedByUid: actorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  };
+
+  try {
+    await setDoc(doc(db, 'rsvpPolls', pollId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  return {
+    id: pollId,
+    ownerId: workspaceOwnerId,
+    teamId,
+    teamName,
+    date: payload.date,
+    opponent: payload.opponent,
+    location: payload.location,
+    homeAway,
+    checkInTime: payload.checkInTime,
+    doublesTime: payload.doublesTime,
+    singlesTime: payload.singlesTime,
+    players,
+    playerIds,
+    isOpen: true
+  };
+}
+
+export async function syncRsvpPollMetadata(
+  pollId: string,
+  team: Team,
+  actorUid: string,
+  isOpen?: boolean
+): Promise<void> {
+  if (!isValidRsvpPollToken(pollId)) return;
+  const path = `rsvpPolls/${pollId}`;
+  const { players, playerIds } = buildRsvpPollPlayers(team);
+  const m = team.matchInfo;
+
+  const patch: Record<string, unknown> = {
+    teamName: clampStr(team.name.trim(), 120) || 'My JTT Team',
+    date: clampStr(m.date, 64),
+    opponent: clampStr(m.opponent, 120),
+    location: clampStr(m.location, 160),
+    homeAway: m.homeAway === 'Away' ? 'Away' : 'Home',
+    checkInTime: clampStr(m.checkInTime, 40),
+    doublesTime: clampStr(m.doublesTime, 40),
+    singlesTime: clampStr(m.singlesTime, 40),
+    players,
+    playerIds,
+    updatedByUid: actorUid,
+    updatedAt: serverTimestamp()
+  };
+  if (typeof isOpen === 'boolean') {
+    patch.isOpen = isOpen;
+  }
+
+  try {
+    await updateDoc(doc(db, 'rsvpPolls', pollId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function setRsvpPollOpenState(
+  pollId: string,
+  isOpen: boolean,
+  actorUid: string
+): Promise<void> {
+  if (!isValidRsvpPollToken(pollId)) return;
+  const path = `rsvpPolls/${pollId}`;
+  try {
+    await updateDoc(doc(db, 'rsvpPolls', pollId), {
+      isOpen,
+      updatedByUid: actorUid,
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchRsvpPollPublic(pollId: string): Promise<RsvpPoll | null> {
+  if (!isValidRsvpPollToken(pollId)) return null;
+  const path = `rsvpPolls/${pollId}`;
+  try {
+    const snap = await getDoc(doc(db, 'rsvpPolls', pollId));
+    if (!snap.exists()) return null;
+    return parseRsvpPollDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function submitParentRsvpResponse(
+  pollId: string,
+  input: {
+    playerId: string;
+    status: PlayerStatus;
+    availabilityWindow: AvailabilityWindow;
+    note: string;
+  }
+): Promise<RsvpResponse> {
+  if (!isValidRsvpPollToken(pollId)) {
+    throw new Error('Invalid RSVP link.');
+  }
+  const cleanPlayerId = sanitizeFirestoreId(input.playerId, 'p');
+  const status: PlayerStatus =
+    input.status === 'in' || input.status === 'out' || input.status === 'pending'
+      ? input.status
+      : 'pending';
+  const availabilityWindow: AvailabilityWindow =
+    status === 'in' && (input.availabilityWindow === '1st Hr' || input.availabilityWindow === '2nd Hr')
+      ? input.availabilityWindow
+      : 'full';
+  const note = clampStr(input.note.trim(), MAX_NOTE_LEN);
+  const updatedAtMs = Date.now();
+  const path = `rsvpPolls/${pollId}/responses/${cleanPlayerId}`;
+
+  try {
+    await setDoc(doc(db, 'rsvpPolls', pollId, 'responses', cleanPlayerId), {
+      playerId: cleanPlayerId,
+      status,
+      availabilityWindow,
+      note,
+      updatedAtMs,
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  const saved: RsvpResponse = {
+    playerId: cleanPlayerId,
+    status,
+    availabilityWindow,
+    note,
+    updatedAtMs
+  };
+  writeParentRsvpReceipt(pollId, saved);
+  return saved;
+}
+
+export function subscribeToRsvpPollAndResponses(
+  pollId: string,
+  callbacks: {
+    onPoll: (poll: RsvpPoll | null) => void;
+    onResponses: (responses: RsvpResponse[]) => void;
+    onError: (error: unknown) => void;
+  }
+): () => void {
+  if (!isValidRsvpPollToken(pollId)) {
+    callbacks.onPoll(null);
+    callbacks.onResponses([]);
+    return () => {};
+  }
+
+  const pollPath = `rsvpPolls/${pollId}`;
+  const responsesPath = `rsvpPolls/${pollId}/responses`;
+
+  const unsubPoll = onSnapshot(
+    doc(db, 'rsvpPolls', pollId),
+    (snap) => {
+      if (!snap.exists()) {
+        callbacks.onPoll(null);
+        return;
+      }
+      callbacks.onPoll(parseRsvpPollDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, pollPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    }
+  );
+
+  const unsubResponses = onSnapshot(
+    query(collection(db, 'rsvpPolls', pollId, 'responses'), limit(100)),
+    (snap) => {
+      const list: RsvpResponse[] = [];
+      snap.forEach((docSnap) => {
+        list.push(parseRsvpResponseDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+      });
+      callbacks.onResponses(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, responsesPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    }
+  );
+
+  return () => {
+    unsubPoll();
+    unsubResponses();
+  };
+}
+
+export const readParentRsvpReceipt = (pollId: string, playerId: string): RsvpResponse | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${RECEIPT_PREFIX}${pollId}:${playerId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return parseRsvpResponseDoc(playerId, parsed);
+  } catch {
+    return null;
+  }
+};
+
+export const writeParentRsvpReceipt = (pollId: string, response: RsvpResponse): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      `${RECEIPT_PREFIX}${pollId}:${response.playerId}`,
+      JSON.stringify(response)
+    );
+  } catch {
+    // Ignore storage errors on restricted mobile browsers
+  }
+};

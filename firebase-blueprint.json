@@ -114,6 +114,13 @@
           "type": "array",
           "description": "Bounded list (max 50) of soft-deleted match history entries retained for 30-day recovery."
         },
+        "rsvpPollId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 20,
+          "maxLength": 64,
+          "description": "Optional active parent RSVP poll token for the current week match."
+        },
         "editorEmails": {
           "type": "array",
           "description": "Bounded list (max 10) of lowercase co-coach emails synchronized from parent workspace."
@@ -372,6 +379,169 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RsvpPoll": {
+      "title": "Parent RSVP Poll",
+      "description": "Publicly readable (by unguessable token) match summary and non-PII player display list allowing parents to submit availability without signing in.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 20,
+          "maxLength": 64,
+          "description": "High-entropy RSVP poll token matching the Firestore document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owning coaching workspace."
+        },
+        "teamId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Team identifier in the owning coaching workspace."
+        },
+        "teamName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the JTT team."
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted match date."
+        },
+        "opponent": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Opponent team name."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Match venue or courts."
+        },
+        "homeAway": {
+          "type": "string",
+          "enum": ["Home", "Away"],
+          "description": "Home or Away indicator."
+        },
+        "checkInTime": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Player check-in time."
+        },
+        "doublesTime": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "1st hour / doubles start time."
+        },
+        "singlesTime": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "2nd hour / singles start time."
+        },
+        "players": {
+          "type": "array",
+          "description": "Bounded list (max 100) of non-PII player objects ({ id, name }) for selection on the RSVP form."
+        },
+        "playerIds": {
+          "type": "array",
+          "description": "Bounded list (max 100) of valid roster player IDs permitted to submit RSVP responses."
+        },
+        "isOpen": {
+          "type": "boolean",
+          "description": "Whether the poll is currently accepting parent responses."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the coach who created or last updated the poll."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the RSVP poll was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the RSVP poll was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "teamId",
+        "teamName",
+        "date",
+        "opponent",
+        "location",
+        "homeAway",
+        "checkInTime",
+        "doublesTime",
+        "singlesTime",
+        "players",
+        "playerIds",
+        "isOpen",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RsvpResponse": {
+      "title": "Parent RSVP Response",
+      "description": "Individual player availability response submitted by a parent without login; readable only by the team's coaches.",
+      "type": "object",
+      "properties": {
+        "playerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Roster player ID matching the response document ID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in", "out", "pending"],
+          "description": "Submitted availability status."
+        },
+        "availabilityWindow": {
+          "type": "string",
+          "enum": ["full", "1st Hr", "2nd Hr"],
+          "description": "Whether the player can play the full match or only one hour."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional short note from parent to coach."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client epoch milliseconds used to sequence coach overrides vs parent updates."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the RSVP response was submitted."
+        }
+      },
+      "required": [
+        "playerId",
+        "status",
+        "availabilityWindow",
+        "note",
+        "updatedAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -404,6 +574,18 @@
         "$ref": "#/entities/CoachInvite"
       },
       "description": "Private co-coach invite records readable only by the workspace owner and the specifically invited verified email."
+    },
+    "/rsvpPolls/{pollId}": {
+      "schema": {
+        "$ref": "#/entities/RsvpPoll"
+      },
+      "description": "Public-by-token RSVP poll metadata (zero PII). Only workspace owner or invited co-coaches may create, update, or delete."
+    },
+    "/rsvpPolls/{pollId}/responses/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/RsvpResponse"
+      },
+      "description": "Parent availability responses writable without login for valid roster IDs while poll is open; readable only by workspace owner or invited co-coaches."
     }
   }
 }

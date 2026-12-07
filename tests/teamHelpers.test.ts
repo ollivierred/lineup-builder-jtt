@@ -2,8 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import type { Court, MatchInfo, Player, Team } from '../src/types';
 import {
   applyTemplateTags,
+  attachRsvpLinkToMessage,
   buildAutoFilledCourts,
   buildCoachTextMessage,
+  buildPersonalizedCheckInMessage,
   computePlayerStats,
   computeScorecardTotals,
   computeSeasonRecord,
@@ -13,6 +15,12 @@ import {
 } from '../src/utils/teamHelpers';
 import { normalizeState } from '../src/utils/storage';
 import { sanitizeStateForCloud } from '../src/utils/cloudSync';
+import {
+  buildRsvpPollPlayers,
+  buildRsvpUrl,
+  generateRsvpPollToken,
+  isValidRsvpPollToken
+} from '../src/utils/rsvpSync';
 
 const baseMatchInfo: MatchInfo = {
   date: '2026-06-14',
@@ -261,5 +269,110 @@ describe('teamHelpers', () => {
     const cloudSanitized = sanitizeStateForCloud(normalized);
     expect(cloudSanitized.teams[0].courts[1].isDefaulted).toBe(true);
     expect(cloudSanitized.teams[0].courts[0].isDefaulted).toBeUndefined();
+  });
+
+  it('respects player availabilityWindow in auto-fill so 1st/2nd hour restrictions are never violated', () => {
+    const team = makeTeam({
+      players: [
+        { ...makePlayer('p1', 'First Hour Only', 'in', 'M'), availabilityWindow: '1st Hr' },
+        { ...makePlayer('p2', 'Second Hour Only', 'in', 'F'), availabilityWindow: '2nd Hr' },
+        makePlayer('p3', 'Full Player A', 'in', 'M'),
+        makePlayer('p4', 'Full Player B', 'in', 'F'),
+        makePlayer('p5', 'Full Player C', 'in', 'M'),
+        makePlayer('p6', 'Full Player D', 'in', 'F')
+      ]
+    });
+
+    const result = buildAutoFilledCourts(team);
+    const firstHrSlots = result.courts
+      .filter((c) => c.timeSlot === '1st Hr')
+      .flatMap((c) => c.slots)
+      .filter(Boolean);
+    const secondHrSlots = result.courts
+      .filter((c) => c.timeSlot === '2nd Hr')
+      .flatMap((c) => c.slots)
+      .filter(Boolean);
+
+    expect(firstHrSlots).not.toContain('p2');
+    expect(secondHrSlots).not.toContain('p1');
+    expect(result.filledSlots).toBe(6);
+  });
+
+  it('injects or appends Parent RSVP links cleanly in team and personalized Check-In messages', () => {
+    const team = makeTeam();
+    const url = 'https://clubhouse.example/?rsvp=rsvp_abcdef123456789012345678';
+    const personalUrl = `${url}&p=p1`;
+
+    const tagged = applyTemplateTags('Hi! RSVP for [Opponent] here: [RSVP Link]', team, url);
+    expect(tagged).toBe(`Hi! RSVP for Oakridge Tennis here: ${url}`);
+
+    const appended = attachRsvpLinkToMessage(
+      'Hi! Can your player make Sunday?',
+      'Hi! Can your player make Sunday?',
+      url
+    );
+    expect(appended).toContain('Quick RSVP (no login needed):');
+    expect(appended).toContain(url);
+
+    const personalized = buildPersonalizedCheckInMessage(
+      'Hi [First Name]! Checking availability vs [Opponent]',
+      team,
+      'Jordan Ellis',
+      personalUrl
+    );
+    expect(personalized).toContain('Hi Jordan!');
+    expect(personalized).toContain(personalUrl);
+  });
+
+  it('preserves rsvpPollId and player RSVP metadata across normalization and cloud sanitization, and builds zero-PII poll rosters', () => {
+    const token = generateRsvpPollToken();
+    expect(token.length).toBe(16);
+    expect(token.startsWith('rsvp_')).toBe(false);
+    expect(isValidRsvpPollToken(token)).toBe(true);
+    expect(isValidRsvpPollToken('rsvp_RirPuLAdDVZLohbBkQwoysKN')).toBe(true);
+    expect(isValidRsvpPollToken('short')).toBe(false);
+    expect(isValidRsvpPollToken('bad token with spaces!!')).toBe(false);
+    expect(buildRsvpUrl(token)).toBe(`?r=${token}`);
+    expect(buildRsvpUrl(token, 'p1')).toBe(`?r=${token}&p=p1`);
+
+    const team = makeTeam({
+      rsvpPollId: token,
+      players: [
+        {
+          ...makePlayer('p1', 'Jordan Ellis', 'in', 'M'),
+          phone: '(555) 111-2222',
+          parent1Name: 'Sam Ellis',
+          parent1Phone: '(555) 333-4444',
+          availabilityWindow: '1st Hr',
+          rsvpNote: 'Leaving right at 5:00 PM',
+          rsvpUpdatedAtMs: 1700000000000
+        }
+      ]
+    });
+
+    const pollRoster = buildRsvpPollPlayers(team);
+    expect(pollRoster.playerIds).toEqual(['p1']);
+    expect(pollRoster.players).toEqual([{ id: 'p1', name: 'Jordan Ellis' }]);
+    expect('phone' in pollRoster.players[0]).toBe(false);
+    expect('parent1Phone' in pollRoster.players[0]).toBe(false);
+
+    const rawState = {
+      teams: [team],
+      activeTeamId: team.id,
+      syncCode: 'TEST',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: []
+    };
+    const normalized = normalizeState(rawState);
+    expect(normalized.teams[0].rsvpPollId).toBe(token);
+    expect(normalized.teams[0].players[0].availabilityWindow).toBe('1st Hr');
+    expect(normalized.teams[0].players[0].rsvpNote).toBe('Leaving right at 5:00 PM');
+    expect(normalized.teams[0].players[0].rsvpUpdatedAtMs).toBe(1700000000000);
+
+    const sanitized = sanitizeStateForCloud(normalized);
+    expect(sanitized.teams[0].rsvpPollId).toBe(token);
+    expect(sanitized.teams[0].players[0].availabilityWindow).toBe('1st Hr');
+    expect(sanitized.teams[0].players[0].rsvpNote).toBe('Leaving right at 5:00 PM');
+    expect(sanitized.teams[0].players[0].rsvpUpdatedAtMs).toBe(1700000000000);
   });
 });

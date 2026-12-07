@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ParentRsvpPage } from './components/ParentRsvpPage';
 import './index.css';
 
 declare global {
@@ -33,12 +34,22 @@ function dismissSplashScreen() {
   }, remaining);
 }
 
+const searchParams =
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+const rsvpPollParam =
+  searchParams?.get('r')?.trim() || searchParams?.get('rsvp')?.trim() || '';
+const rsvpPlayerParam = searchParams?.get('p')?.trim() || '';
+
 const rootEl = document.getElementById('root');
 if (rootEl) {
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
       <ErrorBoundary>
-        <App />
+        {rsvpPollParam ? (
+          <ParentRsvpPage pollId={rsvpPollParam} preselectedPlayerId={rsvpPlayerParam} />
+        ) : (
+          <App />
+        )}
       </ErrorBoundary>
     </React.StrictMode>
   );

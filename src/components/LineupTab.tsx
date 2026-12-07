@@ -1059,7 +1059,7 @@ export function LineupTab({
                       }
                     >
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0 min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
                           <span className="text-[15px] lg:text-sm font-extrabold leading-snug break-words">
                             {sub.name}
                           </span>
@@ -1068,10 +1068,20 @@ export function LineupTab({
                               {sub.gender}
                             </span>
                           )}
+                          {sub.availabilityWindow && sub.availabilityWindow !== 'full' && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
+                              {sub.availabilityWindow} only
+                            </span>
+                          )}
                         </div>
                         <span className={`block text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
                           {formatPlayerHistorySummary(sStat)}
                         </span>
+                        {sub.rsvpNote && (
+                          <span className={`block text-[11px] font-medium italic mt-0.5 truncate ${subtleText}`}>
+                            &ldquo;{sub.rsvpNote}&rdquo;
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>

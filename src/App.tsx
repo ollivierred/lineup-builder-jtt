@@ -13,6 +13,7 @@ import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal } from './compone
 import { NotificationsModal } from './components/NotificationsModal';
 import type { AppNotification } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/PWAControls';
+import { ParentRsvpPage } from './components/ParentRsvpPage';
 import { SettingsModal } from './components/SettingsModal';
 import { TeamSwitcherBar } from './components/TeamSwitcherBar';
 import {
@@ -41,6 +42,8 @@ import type {
   MatchHistoryEntry,
   MatchInfo,
   PlayerStatus,
+  RsvpPoll,
+  RsvpResponse,
   SettingsTab,
   SlotRef,
   StepId,
@@ -54,6 +57,14 @@ import {
   findMatchingContact,
   parseRosterCsv
 } from './utils/phoneDirectory';
+import {
+  buildRsvpPollPlayers,
+  buildRsvpUrl,
+  createRsvpPoll,
+  setRsvpPollOpenState,
+  subscribeToRsvpPollAndResponses,
+  syncRsvpPollMetadata
+} from './utils/rsvpSync';
 import {
   applyCourtScoreDrafts,
   clearAllScoreDrafts,
@@ -75,6 +86,7 @@ import {
 } from './utils/syncSignatures';
 import {
   applyTemplateTags,
+  attachRsvpLinkToMessage,
   buildAutoFilledCourts,
   buildCoachTextMessage,
   buildMatchHistoryEntry,
@@ -182,6 +194,10 @@ export default function App() {
   const [newPlayerGender, setNewPlayerGender] = useState('M');
   const [toastMessage, setToastMessage] = useState('');
   const [toastAction, setToastAction] = useState<ToastAction | null>(null);
+  const [activeRsvpPoll, setActiveRsvpPoll] = useState<RsvpPoll | null>(null);
+  const [activeRsvpResponses, setActiveRsvpResponses] = useState<RsvpResponse[]>([]);
+  const [isRsvpBusy, setIsRsvpBusy] = useState(false);
+  const [isRsvpPreviewOpen, setIsRsvpPreviewOpen] = useState(false);
   const [lastDeletedMatch, setLastDeletedMatch] = useState<{
     teamId: string;
     index: number;
@@ -204,6 +220,8 @@ export default function App() {
   const forceImmediatePushRef = useRef(false);
   const autoSwitchedSharedRef = useRef(false);
   const invitesLoadedRef = useRef(false);
+  const lastRsvpMetaSigRef = useRef<string>('');
+  const rsvpMetaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const theme = THEME;
   const ui = getUiStyles(isDarkMode, theme);
@@ -714,6 +732,239 @@ export default function App() {
     }, delay);
   }, [appState, cloudUser, effectiveWorkspaceOwnerId, isWorkspaceOwner]);
 
+  // Live listener for active team's Parent RSVP poll & incoming responses
+  const activeTeamRsvpPollId = activeTeam.rsvpPollId || '';
+  const activeTeamIdForRsvp = activeTeam.id;
+
+  useEffect(() => {
+    if (!cloudUser || !cloudUser.emailVerified || !activeTeamRsvpPollId) {
+      setActiveRsvpPoll(null);
+      setActiveRsvpResponses([]);
+      lastRsvpMetaSigRef.current = '';
+      return;
+    }
+
+    const unsub = subscribeToRsvpPollAndResponses(activeTeamRsvpPollId, {
+      onPoll: (poll) => {
+        setActiveRsvpPoll(poll);
+        if (poll) {
+          lastRsvpMetaSigRef.current = JSON.stringify({
+            pollId: poll.id,
+            teamName: poll.teamName,
+            date: poll.date,
+            opponent: poll.opponent,
+            location: poll.location,
+            homeAway: poll.homeAway,
+            checkInTime: poll.checkInTime,
+            doublesTime: poll.doublesTime,
+            singlesTime: poll.singlesTime,
+            players: poll.players
+          });
+        }
+      },
+      onResponses: (responses) => {
+        setActiveRsvpResponses(responses);
+        if (responses.length === 0) return;
+        const respByPlayer = new Map(responses.map((r) => [r.playerId, r]));
+
+        setAppState((prev) => {
+          let changed = false;
+          const nextTeams = prev.teams.map((t) => {
+            if (t.id !== activeTeamIdForRsvp || t.rsvpPollId !== activeTeamRsvpPollId) return t;
+            const removedFromAll = new Set<string>();
+            const restrictedWave = new Map<string, '1st Hr' | '2nd Hr'>();
+
+            const nextPlayers = t.players.map((p) => {
+              const resp = respByPlayer.get(p.id);
+              if (!resp) return p;
+              const prevTs = p.rsvpUpdatedAtMs || 0;
+              if (resp.updatedAtMs <= prevTs) return p;
+
+              const nextWindow =
+                resp.status === 'in' && (resp.availabilityWindow === '1st Hr' || resp.availabilityWindow === '2nd Hr')
+                  ? resp.availabilityWindow
+                  : undefined;
+              const nextNote = resp.note ? resp.note : undefined;
+
+              changed = true;
+              if (resp.status !== 'in') {
+                removedFromAll.add(p.id);
+              } else if (nextWindow) {
+                restrictedWave.set(p.id, nextWindow);
+              }
+
+              const { availabilityWindow: _oldW, rsvpNote: _oldN, ...basePlayer } = p;
+              return {
+                ...basePlayer,
+                status: resp.status,
+                available: resp.status === 'in',
+                ...(nextWindow ? { availabilityWindow: nextWindow } : {}),
+                ...(nextNote ? { rsvpNote: nextNote } : {}),
+                rsvpUpdatedAtMs: resp.updatedAtMs
+              };
+            });
+
+            if (!changed) return t;
+
+            const nextCourts =
+              removedFromAll.size > 0 || restrictedWave.size > 0
+                ? t.courts.map((c) => ({
+                    ...c,
+                    slots: c.slots.map((sid) => {
+                      if (!sid) return '';
+                      if (removedFromAll.has(sid)) return '';
+                      const onlyWave = restrictedWave.get(sid);
+                      if (onlyWave && c.timeSlot !== onlyWave) return '';
+                      return sid;
+                    })
+                  }))
+                : t.courts;
+
+            return { ...t, players: nextPlayers, courts: nextCourts };
+          });
+
+          return changed ? { ...prev, teams: nextTeams } : prev;
+        });
+      },
+      onError: (err) => {
+        reportCloudError(err);
+      }
+    });
+
+    return () => {
+      unsub();
+    };
+  }, [cloudUser, activeTeamRsvpPollId, activeTeamIdForRsvp]);
+
+  // Keep live RSVP poll match details & roster in sync when coach edits them
+  const activeRsvpMetaSig = activeTeamRsvpPollId
+    ? JSON.stringify({
+        pollId: activeTeamRsvpPollId,
+        teamName: activeTeam.name.trim() || 'My JTT Team',
+        date: activeTeam.matchInfo.date,
+        opponent: activeTeam.matchInfo.opponent,
+        location: activeTeam.matchInfo.location,
+        homeAway: activeTeam.matchInfo.homeAway === 'Away' ? 'Away' : 'Home',
+        checkInTime: activeTeam.matchInfo.checkInTime,
+        doublesTime: activeTeam.matchInfo.doublesTime,
+        singlesTime: activeTeam.matchInfo.singlesTime,
+        players: buildRsvpPollPlayers(activeTeam).players
+      })
+    : '';
+
+  useEffect(() => {
+    if (
+      !cloudUser ||
+      !cloudUser.emailVerified ||
+      !activeTeamRsvpPollId ||
+      !activeRsvpPoll ||
+      activeRsvpPoll.id !== activeTeamRsvpPollId ||
+      isViewOnlyMode
+    ) {
+      return;
+    }
+    if (!activeRsvpMetaSig || activeRsvpMetaSig === lastRsvpMetaSigRef.current) return;
+
+    if (rsvpMetaTimerRef.current) {
+      clearTimeout(rsvpMetaTimerRef.current);
+    }
+
+    const pollId = activeTeamRsvpPollId;
+    const teamSnapshot = activeTeam;
+    const actorUid = cloudUser.uid;
+    const nextSig = activeRsvpMetaSig;
+
+    rsvpMetaTimerRef.current = setTimeout(() => {
+      rsvpMetaTimerRef.current = null;
+      void syncRsvpPollMetadata(pollId, teamSnapshot, actorUid)
+        .then(() => {
+          lastRsvpMetaSigRef.current = nextSig;
+        })
+        .catch(() => {
+          // Silent retry on next edit
+        });
+    }, 1200);
+
+    return () => {
+      if (rsvpMetaTimerRef.current) {
+        clearTimeout(rsvpMetaTimerRef.current);
+        rsvpMetaTimerRef.current = null;
+      }
+    };
+  }, [activeRsvpMetaSig, activeRsvpPoll, activeTeam, activeTeamRsvpPollId, cloudUser, isViewOnlyMode]);
+
+  const handleCreateRsvpLink = async () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified || !effectiveWorkspaceOwnerId) {
+      openSettingsModal('sync');
+      return showToast('Sign in with Google to create a live RSVP link');
+    }
+    if (isRsvpBusy) return;
+    setIsRsvpBusy(true);
+    try {
+      if (!workspaceExistsRef.current) {
+        const { pushStateToCloud } = await loadCloudSync();
+        const pushed = await pushStateToCloud(appStateRef.current, {
+          workspaceOwnerId: effectiveWorkspaceOwnerId,
+          actorUid: cloudUser.uid,
+          isOwner: isWorkspaceOwner,
+          editorEmails: editorEmailsRef.current,
+          knownWorkspaceExists: workspaceExistsRef.current,
+          knownCloudTeamIds: cloudTeamIdsRef.current,
+          lastSyncedWorkspaceSig: lastWorkspaceSigRef.current,
+          lastSyncedTeamSigs: lastTeamSigsRef.current
+        });
+        workspaceExistsRef.current = pushed.workspaceExists;
+        cloudTeamIdsRef.current = pushed.cloudTeamIds;
+        lastWorkspaceSigRef.current = pushed.workspaceSig;
+        lastTeamSigsRef.current = pushed.teamSigs;
+      }
+
+      const previousPollId = activeTeam.rsvpPollId;
+      const poll = await createRsvpPoll(activeTeam, effectiveWorkspaceOwnerId, cloudUser.uid);
+      if (previousPollId && previousPollId !== poll.id) {
+        void setRsvpPollOpenState(previousPollId, false, cloudUser.uid).catch(() => {});
+      }
+
+      forceImmediatePushRef.current = true;
+      updateActiveTeam((t) => ({ ...t, rsvpPollId: poll.id }));
+      setActiveRsvpPoll(poll);
+      setActiveRsvpResponses([]);
+      const url = buildRsvpUrl(poll.id);
+      if (url) {
+        copyPlainText(url, 'Parent RSVP link');
+      } else {
+        showToast('Parent RSVP link created');
+      }
+    } catch {
+      showToast('Could not create RSVP link — check connection and retry');
+    } finally {
+      setIsRsvpBusy(false);
+    }
+  };
+
+  const handleToggleRsvpOpen = async () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified || !activeTeam.rsvpPollId || isRsvpBusy) return;
+    const nextOpen = activeRsvpPoll ? !activeRsvpPoll.isOpen : false;
+    setIsRsvpBusy(true);
+    try {
+      await setRsvpPollOpenState(activeTeam.rsvpPollId, nextOpen, cloudUser.uid);
+      setActiveRsvpPoll((prev) => (prev ? { ...prev, isOpen: nextOpen } : prev));
+      showToast(nextOpen ? 'Parent RSVP link reopened' : 'Parent RSVP link closed');
+    } catch {
+      showToast('Could not update RSVP status');
+    } finally {
+      setIsRsvpBusy(false);
+    }
+  };
+
+  const handleCopyRsvpLink = () => {
+    if (!activeTeam.rsvpPollId) return;
+    const url = buildRsvpUrl(activeTeam.rsvpPollId);
+    if (url) copyPlainText(url, 'Parent RSVP link');
+  };
+
   const handleCloudSignIn = async () => {
     if (!isAuthReady || isCloudBusy) return;
     setIsCloudBusy(true);
@@ -1058,6 +1309,9 @@ export default function App() {
   const confirmFullReset = () => {
     if (isViewOnlyMode) return;
     const ids = new Set(selectedResetTeamIds.size > 0 ? selectedResetTeamIds : [activeTeam.id]);
+    const pollsToClose = appState.teams
+      .filter((t) => ids.has(t.id) && t.rsvpPollId)
+      .map((t) => t.rsvpPollId as string);
     const previousTeams = new Map(
       appState.teams
         .filter((t) => ids.has(t.id))
@@ -1066,7 +1320,8 @@ export default function App() {
           {
             courts: t.courts.map((c) => ({ ...c, slots: [...c.slots], oppNames: [...(c.oppNames || [])] })),
             players: t.players.map((p) => ({ ...p })),
-            matchInfo: { ...t.matchInfo }
+            matchInfo: { ...t.matchInfo },
+            rsvpPollId: t.rsvpPollId
           }
         ])
     );
@@ -1076,10 +1331,14 @@ export default function App() {
       ...prev,
       teams: prev.teams.map((t) => {
         if (!ids.has(t.id)) return t;
+        const { rsvpPollId: _clearedPoll, ...restTeam } = t;
         return {
-          ...t,
+          ...restTeam,
           courts: createDefaultCourts(),
-          players: t.players.map((p) => ({ ...p, status: 'pending', available: false })),
+          players: t.players.map((p) => {
+            const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, ...basePlayer } = p;
+            return { ...basePlayer, status: 'pending', available: false };
+          }),
           matchInfo: {
             ...t.matchInfo,
             opponent: '',
@@ -1095,6 +1354,11 @@ export default function App() {
         };
       })
     }));
+    if (cloudUser && cloudUser.emailVerified && pollsToClose.length > 0) {
+      pollsToClose.forEach((pollId) => {
+        void setRsvpPollOpenState(pollId, false, cloudUser.uid).catch(() => {});
+      });
+    }
     clearTeamScoreDrafts(ids);
     setSessionLoggedTeamIds((prev) => {
       const next = new Set(prev);
@@ -1114,7 +1378,8 @@ export default function App() {
               ...t,
               courts: snap.courts,
               players: snap.players,
-              matchInfo: snap.matchInfo
+              matchInfo: snap.matchInfo,
+              ...(snap.rsvpPollId ? { rsvpPollId: snap.rsvpPollId } : {})
             };
           })
         }));
@@ -1189,20 +1454,55 @@ export default function App() {
 
   const setPlayerStatus = (playerId: string, status: PlayerStatus) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const nowMs = Date.now();
     updateActiveTeam((t) => ({
       ...t,
-      players: t.players.map((p) => (p.id === playerId ? { ...p, status, available: status === 'in' } : p)),
+      players: t.players.map((p) => {
+        if (p.id !== playerId) return p;
+        const { availabilityWindow: _w, ...base } = p;
+        return {
+          ...base,
+          status,
+          available: status === 'in',
+          ...(status === 'in' && p.availabilityWindow ? { availabilityWindow: p.availabilityWindow } : {}),
+          rsvpUpdatedAtMs: nowMs
+        };
+      }),
       courts: status !== 'in'
         ? t.courts.map((c) => ({ ...c, slots: c.slots.map((sid) => (sid === playerId ? '' : sid)) }))
         : t.courts
     }));
   };
 
-  const markAllStatus = (status: PlayerStatus) => {
+  const clearPlayerAvailabilityWindow = (playerId: string) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const nowMs = Date.now();
     updateActiveTeam((t) => ({
       ...t,
-      players: t.players.map((p) => ({ ...p, status, available: status === 'in' })),
+      players: t.players.map((p) => {
+        if (p.id !== playerId) return p;
+        const { availabilityWindow: _w, ...base } = p;
+        return { ...base, rsvpUpdatedAtMs: nowMs };
+      })
+    }));
+    showToast('Cleared hour restriction — available both hours');
+  };
+
+  const markAllStatus = (status: PlayerStatus) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const nowMs = Date.now();
+    updateActiveTeam((t) => ({
+      ...t,
+      players: t.players.map((p) => {
+        const { availabilityWindow: _w, ...base } = p;
+        return {
+          ...base,
+          status,
+          available: status === 'in',
+          ...(status === 'in' && p.availabilityWindow ? { availabilityWindow: p.availabilityWindow } : {}),
+          rsvpUpdatedAtMs: nowMs
+        };
+      }),
       courts: status !== 'in' ? t.courts.map((c) => ({ ...c, slots: c.slots.map(() => '') })) : t.courts
     }));
   };
@@ -1960,7 +2260,13 @@ export default function App() {
 
   const activeCheckInTemplate =
     checkInTextMode === 'followup' ? appState.templates.followup : appState.templates.availability;
-  const activeCheckInMessage = applyTemplateTags(activeCheckInTemplate, activeTeam);
+  const isActiveRsvpOpen = Boolean(activeTeam.rsvpPollId) && activeRsvpPoll?.isOpen !== false;
+  const activeRsvpUrl = isActiveRsvpOpen && activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId) : '';
+  const activeCheckInMessage = attachRsvpLinkToMessage(
+    applyTemplateTags(activeCheckInTemplate, activeTeam, activeRsvpUrl),
+    activeCheckInTemplate,
+    activeRsvpUrl
+  );
   const lineupTextMessage = applyTemplateTags(appState.templates.lineup, activeTeam);
   const coachTextMessage = buildCoachTextMessage(activeTeam);
 
@@ -2472,10 +2778,26 @@ export default function App() {
                 isDetailsLocked={isActiveDetailsLocked}
                 onToggleDetailsLock={toggleDetailsLock}
                 setPlayerStatus={setPlayerStatus}
+                onClearPlayerWindow={clearPlayerAvailabilityWindow}
                 markAllStatus={markAllStatus}
                 copyPlainText={copyPlainText}
                 setSettingsTemplateTab={setSettingsTemplateTab}
                 openSettingsModal={openSettingsModal}
+                isCloudSignedIn={Boolean(cloudUser && cloudUser.emailVerified)}
+                activeRsvpPoll={activeRsvpPoll}
+                rsvpResponseCount={activeRsvpResponses.length}
+                isRsvpBusy={isRsvpBusy}
+                onCreateRsvpLink={() => {
+                  void handleCreateRsvpLink();
+                }}
+                onToggleRsvpOpen={() => {
+                  void handleToggleRsvpOpen();
+                }}
+                onCopyRsvpLink={handleCopyRsvpLink}
+                onPreviewRsvp={() => setIsRsvpPreviewOpen(true)}
+                getPlayerRsvpUrl={(playerId?: string) =>
+                  activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId, playerId) : ''
+                }
                 isDarkMode={isDarkMode}
                 theme={theme}
                 ui={ui}
@@ -2707,6 +3029,31 @@ export default function App() {
             theme={theme}
             ui={ui}
           />
+      )}
+
+      {/* IN-APP COACH PREVIEW OF PARENT RSVP PAGE */}
+      {isRsvpPreviewOpen && activeTeam.rsvpPollId && (
+        <ParentRsvpPage
+          pollId={activeTeam.rsvpPollId}
+          previewPoll={
+            activeRsvpPoll || {
+              id: activeTeam.rsvpPollId,
+              ownerId: effectiveWorkspaceOwnerId || '',
+              teamId: activeTeam.id,
+              teamName: activeTeam.name,
+              date: activeTeam.matchInfo.date,
+              opponent: activeTeam.matchInfo.opponent,
+              location: activeTeam.matchInfo.location,
+              homeAway: activeTeam.matchInfo.homeAway,
+              checkInTime: activeTeam.matchInfo.checkInTime,
+              doublesTime: activeTeam.matchInfo.doublesTime,
+              singlesTime: activeTeam.matchInfo.singlesTime,
+              ...buildRsvpPollPlayers(activeTeam),
+              isOpen: true
+            }
+          }
+          onClosePreview={() => setIsRsvpPreviewOpen(false)}
+        />
       )}
 
       {/* TOAST NOTIFICATION (WITH OPTIONAL UNDO) */}

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 
 export type PlayerStatus = 'in' | 'out' | 'pending';
+export type AvailabilityWindow = 'full' | '1st Hr' | '2nd Hr';
 export type CourtType = 'Doubles' | 'Singles' | 'Mixed';
 export type TimeSlot = '1st Hr' | '2nd Hr';
 export type HomeAway = 'Home' | 'Away';
@@ -20,6 +21,39 @@ export interface Player {
   parentPhones?: string[];
   status: PlayerStatus;
   available: boolean;
+  availabilityWindow?: AvailabilityWindow;
+  rsvpNote?: string;
+  rsvpUpdatedAtMs?: number;
+}
+
+export interface RsvpPollPlayer {
+  id: string;
+  name: string;
+}
+
+export interface RsvpPoll {
+  id: string;
+  ownerId: string;
+  teamId: string;
+  teamName: string;
+  date: string;
+  opponent: string;
+  location: string;
+  homeAway: HomeAway;
+  checkInTime: string;
+  doublesTime: string;
+  singlesTime: string;
+  players: RsvpPollPlayer[];
+  playerIds: string[];
+  isOpen: boolean;
+}
+
+export interface RsvpResponse {
+  playerId: string;
+  status: PlayerStatus;
+  availabilityWindow: AvailabilityWindow;
+  note: string;
+  updatedAtMs: number;
 }
 
 export interface Court {
@@ -78,6 +112,7 @@ export interface Team {
   courts: Court[];
   history: MatchHistoryEntry[];
   deletedHistory?: DeletedMatchEntry[];
+  rsvpPollId?: string;
 }
 
 export interface CoachContact {
