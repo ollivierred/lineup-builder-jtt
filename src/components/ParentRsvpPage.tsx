@@ -290,7 +290,7 @@ export function ParentRsvpPage({
                     <Check className="w-6 h-6" />
                   </div>
                   <h2 className="text-lg font-black tracking-tight text-slate-900">
-                    {isPreview ? 'Preview Response Recorded' : 'RSVP Saved!'}
+                    {isPreview ? 'Preview Response Recorded' : 'Player Confirmed!'}
                   </h2>
                   <p className="text-sm font-medium text-slate-600">
                     {isPreview
