@@ -323,7 +323,7 @@ export function ParentRsvpPage({
                       <span className="font-semibold text-slate-500">Availability</span>
                       <span className="font-bold text-slate-800">
                         {submittedReceipt.availabilityWindow === 'full'
-                          ? 'Full Match (Both Hours)'
+                          ? 'Both Hours'
                           : `${submittedReceipt.availabilityWindow} Only`}
                       </span>
                     </div>
@@ -539,7 +539,7 @@ export function ParentRsvpPage({
                     <div className="grid grid-cols-3 gap-1.5">
                       {(
                         [
-                          { id: 'full', label: 'Both Hours', sub: 'Full match' },
+                          { id: 'full', label: 'Both Hours', sub: '1st & 2nd Hr' },
                           { id: '1st Hr', label: '1st Hr Only', sub: poll.doublesTime || 'Doubles' },
                           { id: '2nd Hr', label: '2nd Hr Only', sub: poll.singlesTime || 'Singles' }
                         ] as const

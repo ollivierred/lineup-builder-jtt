@@ -104,6 +104,17 @@ export interface DeletedMatchEntry extends MatchHistoryEntry {
   deletedAt: string;
 }
 
+export interface ScheduledMatch {
+  id: string;
+  date: string;
+  opponent: string;
+  location: string;
+  homeAway: HomeAway;
+  checkInTime?: string;
+  doublesTime?: string;
+  singlesTime?: string;
+}
+
 export interface Team {
   id: string;
   name: string;
@@ -112,6 +123,7 @@ export interface Team {
   courts: Court[];
   history: MatchHistoryEntry[];
   deletedHistory?: DeletedMatchEntry[];
+  schedule?: ScheduledMatch[];
   rsvpPollId?: string;
 }
 

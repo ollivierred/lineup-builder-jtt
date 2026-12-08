@@ -160,7 +160,7 @@ service cloud.firestore {
     function isValidTeamDocument(data, userId, teamId) {
       return data is map
         && data.keys().hasAll(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.id == teamId
         && isValidId(data.ownerId)
@@ -172,6 +172,7 @@ service cloud.firestore {
         && isBoundedMapList(data.courts, 30)
         && isBoundedMapList(data.history, 200)
         && (!('deletedHistory' in data) || isBoundedMapList(data.deletedHistory, 50))
+        && (!('schedule' in data) || isBoundedMapList(data.schedule, 50))
         && (!('rsvpPollId' in data) || data.rsvpPollId == '' || isValidPollToken(data.rsvpPollId))
         && isValidEditorEmails(data.editorEmails)
         && isValidId(data.updatedByUid)
@@ -348,15 +349,15 @@ service cloud.firestore {
             (
               request.auth.uid == userId
               && parentDoc().ownerId == request.auth.uid
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'updatedAt'])
             ) ||
-            // Tier 2 (Invited Co-Coach): Update team roster, lineups, scores, match info, RSVP poll, or history
+            // Tier 2 (Invited Co-Coach): Update team roster, lineups, scores, match info, schedule, RSVP poll, or history
             (
               parentDoc().ownerId == userId
               && isListedEditor(parentDoc())
               && isListedEditor(existing())
               && incoming().editorEmails == existing().editorEmails
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'rsvpPollId', 'updatedByUid', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'updatedByUid', 'updatedAt'])
             )
           );
 

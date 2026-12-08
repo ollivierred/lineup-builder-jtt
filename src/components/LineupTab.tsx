@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
 import { formatPlayerHistorySummary } from '../utils/teamHelpers';
-import { ArrowLeftRight, History, Lock, MoreHorizontal, Sparkles } from './Icons';
+import { ArrowLeftRight, History, Lock, MoreHorizontal, Sparkles, Unlock } from './Icons';
 import { JttHelpTip } from './JttGuide';
 import { PlayerHistoryModal } from './Modals';
 import { TennisCourtSvg } from './TennisCourtSvg';
@@ -454,6 +454,7 @@ export function LineupTab({
   const filledCourtsCount = activeTeam.courts.filter(
     (c) => Boolean(c.isDefaulted) || (c.slots.length > 0 && c.slots.every(Boolean))
   ).length;
+  const isLineupComplete = activeTeam.courts.length > 0 && filledCourtsCount === activeTeam.courts.length;
 
   return (
     <div className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0">
@@ -469,21 +470,17 @@ export function LineupTab({
         <div className="flex items-center gap-3 min-w-0">
           <div data-tour="lineup-autofill" className="lg:hidden">
             {isLineupLocked ? (
-              <button
-                type="button"
-                onClick={onToggleLineupLock}
-                aria-pressed={true}
-                aria-label="Unlock lineup"
-                {...btnProps('primary', 'md', 'whitespace-nowrap shrink-0')}
+              <div
+                className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider px-1 ${subtleText}`}
               >
-                <Lock className="w-4 h-4 shrink-0" />
-                <span>Unlock Lineup</span>
-              </button>
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Lineup Locked</span>
+              </div>
             ) : (
               <button
                 type="button"
                 onClick={smartAutoFillLineup}
-                {...btnProps('primary', 'md', 'whitespace-nowrap shrink-0')}
+                {...btnProps(isLineupComplete ? 'secondary' : 'primary', 'md', 'whitespace-nowrap shrink-0')}
               >
                 <Sparkles className="w-4 h-4" />
                 <span>Auto-Fill</span>
@@ -507,95 +504,100 @@ export function LineupTab({
           </div>
         </div>
 
-        {/* Right Actions (Desktop includes primary Auto-Fill / Unlock CTA) */}
+        {/* Right Actions: Lock / Unlock + Overflow Menu (Desktop also includes Auto-Fill) */}
         <div className="flex items-center gap-2 shrink-0">
-          <div data-tour="lineup-autofill" className="hidden lg:block">
-            {isLineupLocked ? (
-              <button
-                type="button"
-                onClick={onToggleLineupLock}
-                aria-pressed={true}
-                aria-label="Unlock lineup"
-                {...btnProps('primary', 'sm', 'whitespace-nowrap shrink-0')}
-              >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>Unlock Lineup</span>
-              </button>
-            ) : (
+          {!isLineupLocked && (
+            <div data-tour="lineup-autofill" className="hidden lg:block">
               <button
                 type="button"
                 onClick={smartAutoFillLineup}
-                {...btnProps('primary', 'sm', 'whitespace-nowrap shrink-0')}
+                {...btnProps(isLineupComplete ? 'secondary' : 'primary', 'sm', 'whitespace-nowrap shrink-0')}
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Auto-Fill</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <button
             type="button"
-            onClick={() => setIsHistoryOpen(true)}
-            aria-label="Player match history"
-            {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+            onClick={onToggleLineupLock}
+            aria-pressed={isLineupLocked}
+            aria-label={isLineupLocked ? 'Unlock lineup' : 'Lock lineup'}
+            {...btnProps(
+              isLineupLocked || isLineupComplete ? 'primary' : 'secondary',
+              'sm',
+              'whitespace-nowrap shrink-0 min-h-[40px] lg:min-h-[34px] px-3.5 lg:px-3'
+            )}
           >
-            <History className="w-3.5 h-3.5" />
-            <span>History</span>
+            {isLineupLocked ? (
+              <>
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Unlock</span>
+              </>
+            ) : (
+              <>
+                <Unlock className="w-3.5 h-3.5 shrink-0" />
+                <span>Lock</span>
+              </>
+            )}
           </button>
 
-          {!isLineupLocked && (
-            <div ref={addMenuRef} className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsAddMenuOpen((o) => !o)}
-                aria-label="Lineup options"
-                aria-haspopup="menu"
-                aria-expanded={isAddMenuOpen}
-                {...btnProps('secondary', 'icon')}
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
-              {isAddMenuOpen && (
-                <div role="menu" className={`absolute right-0 top-11 w-48 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsAddMenuOpen(false);
-                      onToggleLineupLock();
-                    }}
-                    className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10 flex items-center gap-2"
-                  >
-                    <Lock className="w-3.5 h-3.5 opacity-75 shrink-0" />
-                    <span>Lock Lineup</span>
-                  </button>
-                  <div className={`my-1 border-t ${borderLineClass}`} />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsAddMenuOpen(false);
-                      addCourt('Doubles');
-                    }}
-                    className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
-                  >
-                    + Add Doubles
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsAddMenuOpen(false);
-                      addCourt('Singles');
-                    }}
-                    className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
-                  >
-                    + Add Singles
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          <div ref={addMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsAddMenuOpen((o) => !o)}
+              aria-label="Lineup options"
+              aria-haspopup="menu"
+              aria-expanded={isAddMenuOpen}
+              {...btnProps('secondary', 'icon')}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+            {isAddMenuOpen && (
+              <div role="menu" className={`absolute right-0 top-11 w-48 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsAddMenuOpen(false);
+                    setIsHistoryOpen(true);
+                  }}
+                  className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10 flex items-center gap-2"
+                >
+                  <History className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                  <span>Player History</span>
+                </button>
+                {!isLineupLocked && (
+                  <>
+                    <div className={`my-1 border-t ${borderLineClass}`} />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsAddMenuOpen(false);
+                        addCourt('Doubles');
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
+                    >
+                      + Add Doubles
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsAddMenuOpen(false);
+                        addCourt('Singles');
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
+                    >
+                      + Add Singles
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

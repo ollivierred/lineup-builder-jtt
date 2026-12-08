@@ -19,6 +19,7 @@ import type {
   MatchHistoryPlayerEntry,
   Player,
   PlayerStatus,
+  ScheduledMatch,
   Team,
   TimeSlot
 } from '../types';
@@ -26,6 +27,7 @@ import type {
 export const TRASH_RETENTION_DAYS = 30;
 export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 export const MAX_DELETED_HISTORY = 50;
+export const MAX_SCHEDULE = 50;
 
 export const pruneDeletedHistory = (
   entries: DeletedMatchEntry[],
@@ -470,6 +472,33 @@ export const normalizeState = (raw: unknown): AppState => {
         : []
     );
 
+    const schedule: ScheduledMatch[] = Array.isArray(t.schedule)
+      ? t.schedule
+          .map((rawItem): ScheduledMatch | null => {
+            if (!rawItem || typeof rawItem !== 'object') return null;
+            const s = asRecord(rawItem);
+            const date = asString(s.date).trim().slice(0, 64);
+            const opponent = asString(s.opponent).trim().slice(0, 120);
+            const location = asString(s.location).trim().slice(0, 160);
+            if (!date && !opponent && !location) return null;
+            const checkInTime = asString(s.checkInTime).trim().slice(0, 40);
+            const doublesTime = asString(s.doublesTime).trim().slice(0, 40);
+            const singlesTime = asString(s.singlesTime).trim().slice(0, 40);
+            return {
+              id: sanitizeFirestoreId(s.id, 'sched'),
+              date,
+              opponent,
+              location,
+              homeAway: s.homeAway === 'Away' ? 'Away' : 'Home',
+              ...(checkInTime ? { checkInTime } : {}),
+              ...(doublesTime ? { doublesTime } : {}),
+              ...(singlesTime ? { singlesTime } : {})
+            };
+          })
+          .filter((item): item is ScheduledMatch => Boolean(item))
+          .slice(0, MAX_SCHEDULE)
+      : [];
+
     const rsvpPollId =
       typeof t.rsvpPollId === 'string' && /^[a-zA-Z0-9_\-]{16,64}$/.test(t.rsvpPollId)
         ? t.rsvpPollId
@@ -483,6 +512,7 @@ export const normalizeState = (raw: unknown): AppState => {
       courts,
       history,
       deletedHistory,
+      schedule,
       ...(rsvpPollId ? { rsvpPollId } : {})
     };
   });

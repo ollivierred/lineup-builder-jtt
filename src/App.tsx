@@ -13,6 +13,7 @@ import { JttGuideModal, readWeeklyGuideDismissed, writeWeeklyGuideDismissed } fr
 import { LineupTab } from './components/LineupTab';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
 import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal } from './components/Modals';
+import type { WrapUpWeekOptions } from './components/Modals';
 import { NotificationsModal } from './components/NotificationsModal';
 import type { AppNotification } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/PWAControls';
@@ -47,6 +48,7 @@ import type {
   PlayerStatus,
   RsvpPoll,
   RsvpResponse,
+  ScheduledMatch,
   SettingsTab,
   SlotRef,
   StepId,
@@ -68,7 +70,9 @@ import {
   subscribeToRsvpPollAndResponses,
   syncRsvpPollMetadata
 } from './utils/rsvpSync';
+import { applyScheduledMatchToInfo } from './utils/scheduleHelpers';
 import {
+  MAX_SCHEDULE,
   applyCourtScoreDrafts,
   clearAllScoreDrafts,
   clearTeamScoreDrafts,
@@ -960,7 +964,7 @@ export default function App() {
     try {
       await setRsvpPollOpenState(activeTeam.rsvpPollId, nextOpen, cloudUser.uid);
       setActiveRsvpPoll((prev) => (prev ? { ...prev, isOpen: nextOpen } : prev));
-      showToast(nextOpen ? 'Parent RSVP link reopened' : 'Parent RSVP link closed');
+      showToast(nextOpen ? 'Parent RSVP link enabled' : 'Parent RSVP link disabled');
     } catch {
       showToast('Could not update RSVP status');
     } finally {
@@ -1315,24 +1319,41 @@ export default function App() {
     });
   };
 
-  const confirmFullReset = () => {
+  const confirmFullReset = (options: WrapUpWeekOptions) => {
     if (isViewOnlyMode) return;
     const ids = new Set(selectedResetTeamIds.size > 0 ? selectedResetTeamIds : [activeTeam.id]);
-    const pollsToClose = appState.teams
-      .filter((t) => ids.has(t.id) && t.rsvpPollId)
+    const targetTeams = appState.teams.filter((t) => ids.has(t.id));
+    const pollsToClose = targetTeams
+      .filter((t) => Boolean(t.rsvpPollId))
       .map((t) => t.rsvpPollId as string);
+
+    const teamCanLog = (team: Team): boolean => {
+      if (sessionLoggedTeamIds.has(team.id)) return false;
+      const scores = computeScorecardTotals(team);
+      if (scores.hasAnyScore) return true;
+      if (team.courts.some((c) => c.slots.some(Boolean))) return true;
+      return Boolean(team.matchInfo.opponent.trim());
+    };
+
+    const loggedCount = options.logBeforeReset
+      ? targetTeams.filter((t) => teamCanLog(t)).length
+      : 0;
+    const loadedNextCount = options.loadNextScheduled
+      ? targetTeams.filter((t) => (t.schedule?.length || 0) > 0).length
+      : 0;
+
     const previousTeams = new Map(
-      appState.teams
-        .filter((t) => ids.has(t.id))
-        .map((t) => [
-          t.id,
-          {
-            courts: t.courts.map((c) => ({ ...c, slots: [...c.slots], oppNames: [...(c.oppNames || [])] })),
-            players: t.players.map((p) => ({ ...p })),
-            matchInfo: { ...t.matchInfo },
-            rsvpPollId: t.rsvpPollId
-          }
-        ])
+      targetTeams.map((t) => [
+        t.id,
+        {
+          courts: t.courts.map((c) => ({ ...c, slots: [...c.slots], oppNames: [...(c.oppNames || [])] })),
+          players: t.players.map((p) => ({ ...p })),
+          matchInfo: { ...t.matchInfo },
+          history: t.history.map((h) => ({ ...h })),
+          schedule: (t.schedule || []).map((s) => ({ ...s })),
+          rsvpPollId: t.rsvpPollId
+        }
+      ])
     );
     const previousLoggedIds = new Set(sessionLoggedTeamIds);
 
@@ -1341,25 +1362,37 @@ export default function App() {
       teams: prev.teams.map((t) => {
         if (!ids.has(t.id)) return t;
         const { rsvpPollId: _clearedPoll, ...restTeam } = t;
+        const nextHistory =
+          options.logBeforeReset && teamCanLog(t)
+            ? [buildMatchHistoryEntry(t), ...t.history]
+            : t.history;
+        const currentSchedule = t.schedule || [];
+        const shouldLoadNext = options.loadNextScheduled && currentSchedule.length > 0;
+        const nextMatchInfo = shouldLoadNext
+          ? applyScheduledMatchToInfo(t.matchInfo, currentSchedule[0])
+          : {
+              ...t.matchInfo,
+              opponent: '',
+              location: '',
+              homeAway: 'Home' as const,
+              date: '',
+              checkInTime: '',
+              doublesTime: '',
+              singlesTime: '',
+              locked: false,
+              lineupLocked: false
+            };
+        const nextSchedule = shouldLoadNext ? currentSchedule.slice(1) : currentSchedule;
         return {
           ...restTeam,
+          history: nextHistory,
+          schedule: nextSchedule,
           courts: createDefaultCourts(),
           players: t.players.map((p) => {
             const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, ...basePlayer } = p;
             return { ...basePlayer, status: 'pending', available: false };
           }),
-          matchInfo: {
-            ...t.matchInfo,
-            opponent: '',
-            location: '',
-            homeAway: 'Home',
-            date: '',
-            checkInTime: '',
-            doublesTime: '',
-            singlesTime: '',
-            locked: false,
-            lineupLocked: false
-          }
+          matchInfo: nextMatchInfo
         };
       })
     }));
@@ -1375,7 +1408,22 @@ export default function App() {
       return next;
     });
     setIsResetModalOpen(false);
-    showToast(`Reset ${ids.size} team${ids.size > 1 ? 's' : ''} for next week`, {
+
+    const teamLabel = `${ids.size} team${ids.size > 1 ? 's' : ''}`;
+    const summaryParts: string[] = [];
+    if (loggedCount > 0) summaryParts.push(`Logged ${loggedCount}`);
+    summaryParts.push(`reset ${teamLabel}`);
+    if (loadedNextCount > 0) {
+      summaryParts.push(
+        loadedNextCount === 1 ? 'loaded next match' : `loaded ${loadedNextCount} next matches`
+      );
+    }
+    const toastMessage =
+      summaryParts.length > 1
+        ? `${summaryParts[0].charAt(0).toUpperCase()}${summaryParts[0].slice(1)} & ${summaryParts.slice(1).join(', ')}`
+        : `Reset ${teamLabel} for next week`;
+
+    showToast(toastMessage, {
       label: 'Undo',
       onClick: () => {
         setAppState((prev) => ({
@@ -1388,12 +1436,79 @@ export default function App() {
               courts: snap.courts,
               players: snap.players,
               matchInfo: snap.matchInfo,
+              history: snap.history,
+              schedule: snap.schedule,
               ...(snap.rsvpPollId ? { rsvpPollId: snap.rsvpPollId } : {})
             };
           })
         }));
         setSessionLoggedTeamIds(previousLoggedIds);
-        showToast('Weekly reset undone');
+        showToast('Reset undone');
+      }
+    });
+  };
+
+  const addScheduledMatches = (matches: ScheduledMatch[]) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (matches.length === 0) return;
+    const existingCount = activeTeam.schedule?.length || 0;
+    const room = Math.max(0, MAX_SCHEDULE - existingCount);
+    if (room === 0) {
+      showToast(`Season Schedule is full (${MAX_SCHEDULE} matches max)`);
+      return;
+    }
+    const toAdd = matches.slice(0, room);
+    updateActiveTeam((t) => ({
+      ...t,
+      schedule: [...(t.schedule || []), ...toAdd]
+    }));
+    showToast(
+      `Added ${toAdd.length} match${toAdd.length === 1 ? '' : 'es'} to Season Schedule`
+    );
+  };
+
+  const updateScheduledMatch = (matchId: string, patch: Partial<ScheduledMatch>) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      schedule: (t.schedule || []).map((item) =>
+        item.id === matchId ? { ...item, ...patch } : item
+      )
+    }));
+  };
+
+  const removeScheduledMatch = (matchId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    updateActiveTeam((t) => ({
+      ...t,
+      schedule: (t.schedule || []).filter((m) => m.id !== matchId)
+    }));
+    showToast('Removed match from Season Schedule');
+  };
+
+  const loadScheduledMatch = (matchId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const target = (activeTeam.schedule || []).find((m) => m.id === matchId);
+    if (!target) return;
+    const prevMatchInfo = { ...activeTeam.matchInfo };
+    const prevSchedule = [...(activeTeam.schedule || [])];
+    const teamId = activeTeam.id;
+    updateActiveTeam((t) => ({
+      ...t,
+      matchInfo: applyScheduledMatchToInfo(t.matchInfo, target),
+      schedule: (t.schedule || []).filter((m) => m.id !== matchId)
+    }));
+    const label = target.opponent ? `vs ${target.opponent}` : target.date || 'scheduled match';
+    showToast(`Loaded ${label}`, {
+      label: 'Undo',
+      onClick: () => {
+        setAppState((prev) => ({
+          ...prev,
+          teams: prev.teams.map((t) =>
+            t.id === teamId ? { ...t, matchInfo: prevMatchInfo, schedule: prevSchedule } : t
+          )
+        }));
+        showToast('Restored previous match details');
       }
     });
   };
@@ -2375,7 +2490,7 @@ export default function App() {
         unloggedTeamStats.length === 1
           ? 'Unlogged Match Ready'
           : `${unloggedTeamStats.length} Unlogged Matches`,
-      message: `${teamList} ${unloggedTeamStats.length === 1 ? 'has' : 'have'} match results ready to log to History before Weekly Reset.`,
+      message: `${teamList} ${unloggedTeamStats.length === 1 ? 'has' : 'have'} match results ready to log to History in Reset.`,
       tone: 'accent',
       badge: 'Log',
       actionLabel: 'Review & Log',
@@ -2853,6 +2968,10 @@ export default function App() {
                 updateMatchDate={updateMatchDate}
                 isDetailsLocked={isActiveDetailsLocked}
                 onToggleDetailsLock={toggleDetailsLock}
+                onAddScheduledMatches={addScheduledMatches}
+                onUpdateScheduledMatch={updateScheduledMatch}
+                onRemoveScheduledMatch={removeScheduledMatch}
+                onLoadScheduledMatch={loadScheduledMatch}
                 setPlayerStatus={setPlayerStatus}
                 onClearPlayerWindow={clearPlayerAvailabilityWindow}
                 markAllStatus={markAllStatus}
@@ -2992,8 +3111,11 @@ export default function App() {
           selectedResetTeamIds={selectedResetTeamIds}
           setSelectedResetTeamIds={setSelectedResetTeamIds}
           toggleResetTeamSelection={toggleResetTeamSelection}
+          sessionLoggedTeamIds={sessionLoggedTeamIds}
           confirmFullReset={confirmFullReset}
           onClose={() => setIsResetModalOpen(false)}
+          isDarkMode={isDarkMode}
+          theme={theme}
           ui={ui}
         />
       )}
@@ -3126,13 +3248,7 @@ export default function App() {
           setExportSubTab(subTab);
           navigateStep(3);
         }}
-        onGoLogOrReset={() => {
-          if (isTeamLogged) {
-            openResetConfirmModal();
-          } else {
-            logActiveTeamFromScorecard();
-          }
-        }}
+        onGoLogOrReset={openResetConfirmModal}
         onStartTour={startCoachTour}
         isChecklistDismissed={isWeeklyChecklistDismissed}
         onToggleChecklistVisibility={() => {

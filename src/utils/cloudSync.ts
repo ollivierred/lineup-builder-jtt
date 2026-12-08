@@ -19,8 +19,8 @@ import {
   DEFAULT_SYNC_CODE
 } from '../constants';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import type { AppState, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, Team, Templates } from '../types';
-import { MAX_DELETED_HISTORY, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
+import type { AppState, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, ScheduledMatch, Team, Templates } from '../types';
+import { MAX_DELETED_HISTORY, MAX_SCHEDULE, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
 import {
   MAX_EDITOR_EMAILS,
   computeAllTeamSignatures,
@@ -161,6 +161,22 @@ const sanitizeDeletedHistory = (h: DeletedMatchEntry): DeletedMatchEntry => ({
       : new Date().toISOString()
 });
 
+const sanitizeScheduledMatch = (s: ScheduledMatch): ScheduledMatch => {
+  const checkInTime = clampStr(s.checkInTime, 40).trim();
+  const doublesTime = clampStr(s.doublesTime, 40).trim();
+  const singlesTime = clampStr(s.singlesTime, 40).trim();
+  return {
+    id: sanitizeFirestoreId(s.id, 'sched'),
+    date: clampStr(s.date, 64).trim(),
+    opponent: clampStr(s.opponent, 120).trim(),
+    location: clampStr(s.location, 160).trim(),
+    homeAway: s.homeAway === 'Away' ? 'Away' : 'Home',
+    ...(checkInTime ? { checkInTime } : {}),
+    ...(doublesTime ? { doublesTime } : {}),
+    ...(singlesTime ? { singlesTime } : {})
+  };
+};
+
 export const sanitizeStateForCloud = (state: AppState): AppState => {
   const normalized = normalizeState(state);
   const idMap = new Map<string, string>();
@@ -187,6 +203,7 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
       deletedHistory: pruneDeletedHistory(
         (t.deletedHistory || []).slice(0, MAX_DELETED_HISTORY).map(sanitizeDeletedHistory)
       ),
+      schedule: (t.schedule || []).slice(0, MAX_SCHEDULE).map(sanitizeScheduledMatch),
       ...(typeof t.rsvpPollId === 'string' && /^[a-zA-Z0-9_\-]{16,64}$/.test(t.rsvpPollId)
         ? { rsvpPollId: t.rsvpPollId }
         : {})
@@ -337,6 +354,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
               courts: team.courts,
               history: team.history,
               deletedHistory: team.deletedHistory || [],
+              schedule: team.schedule || [],
               rsvpPollId: team.rsvpPollId || '',
               editorEmails: cleanEditors,
               updatedByUid: actorUid,
@@ -351,6 +369,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
               courts: team.courts,
               history: team.history,
               deletedHistory: team.deletedHistory || [],
+              schedule: team.schedule || [],
               rsvpPollId: team.rsvpPollId || '',
               updatedByUid: actorUid,
               updatedAt: serverTimestamp()
@@ -373,6 +392,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
           courts: team.courts,
           history: team.history,
           deletedHistory: team.deletedHistory || [],
+          schedule: team.schedule || [],
           rsvpPollId: team.rsvpPollId || '',
           editorEmails: cleanEditors,
           updatedByUid: actorUid,
@@ -646,6 +666,7 @@ export function subscribeToCloudWorkspace(
           courts: Array.isArray(d.courts) ? d.courts : [],
           history: Array.isArray(d.history) ? d.history : [],
           deletedHistory: Array.isArray(d.deletedHistory) ? d.deletedHistory : [],
+          schedule: Array.isArray(d.schedule) ? d.schedule : [],
           ...(typeof d.rsvpPollId === 'string' && d.rsvpPollId ? { rsvpPollId: d.rsvpPollId } : {})
         });
       });

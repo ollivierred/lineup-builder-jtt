@@ -22,6 +22,7 @@ import {
   generateRsvpPollToken,
   isValidRsvpPollToken
 } from '../src/utils/rsvpSync';
+import { applyScheduledMatchToInfo, parseScheduleLines } from '../src/utils/scheduleHelpers';
 
 const baseMatchInfo: MatchInfo = {
   date: '2026-06-14',
@@ -396,5 +397,83 @@ describe('teamHelpers', () => {
     expect(sanitized.teams[0].players[0].availabilityWindow).toBe('1st Hr');
     expect(sanitized.teams[0].players[0].rsvpNote).toBe('Leaving right at 5:00 PM');
     expect(sanitized.teams[0].players[0].rsvpUpdatedAtMs).toBe(1700000000000);
+  });
+
+  it('parses bulk season schedules, applies scheduled matches, and preserves schedule across normalization and cloud sanitization', () => {
+    const raw = [
+      'Date, Opponent, Location, Home/Away',
+      'Sun, Dec 20, @ Oakridge, Metro Park',
+      'Dec 27 | vs Blue Valley | KCRC | Home',
+      'Jan 3\tSummit South\tWestside Courts\tAway'
+    ].join('\n');
+
+    const parsed = parseScheduleLines(raw, {
+      checkInTime: '3:45 PM',
+      doublesTime: '4:00 PM',
+      singlesTime: '5:00 PM'
+    });
+
+    expect(parsed.length).toBe(3);
+    expect(parsed[0]).toMatchObject({
+      date: 'Sun, Dec 20',
+      opponent: 'Oakridge',
+      location: 'Metro Park',
+      homeAway: 'Away',
+      checkInTime: '3:45 PM',
+      doublesTime: '4:00 PM',
+      singlesTime: '5:00 PM'
+    });
+    expect(parsed[1]).toMatchObject({
+      date: 'Dec 27',
+      opponent: 'Blue Valley',
+      location: 'KCRC',
+      homeAway: 'Home'
+    });
+    expect(parsed[2]).toMatchObject({
+      date: 'Jan 3',
+      opponent: 'Summit South',
+      location: 'Westside Courts',
+      homeAway: 'Away'
+    });
+
+    const lockedCurrent: MatchInfo = {
+      ...baseMatchInfo,
+      locked: true,
+      lineupLocked: true
+    };
+    const nextWithoutTimes = {
+      id: 'sched_1',
+      date: 'Jan 10',
+      opponent: 'Lakeside Club',
+      location: 'North Courts',
+      homeAway: 'Away' as const
+    };
+    const applied = applyScheduledMatchToInfo(lockedCurrent, nextWithoutTimes);
+    expect(applied).toEqual({
+      date: 'Jan 10',
+      opponent: 'Lakeside Club',
+      location: 'North Courts',
+      homeAway: 'Away',
+      checkInTime: '3:45 PM',
+      doublesTime: '4:00 PM',
+      singlesTime: '5:00 PM',
+      locked: false,
+      lineupLocked: false
+    });
+
+    const teamWithSchedule = makeTeam({ schedule: parsed });
+    const normalized = normalizeState({
+      teams: [teamWithSchedule],
+      activeTeamId: teamWithSchedule.id,
+      syncCode: 'TEST',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: []
+    });
+    expect(normalized.teams[0].schedule?.length).toBe(3);
+    expect(normalized.teams[0].schedule?.[0].opponent).toBe('Oakridge');
+
+    const sanitized = sanitizeStateForCloud(normalized);
+    expect(sanitized.teams[0].schedule?.length).toBe(3);
+    expect(sanitized.teams[0].schedule?.[1].opponent).toBe('Blue Valley');
   });
 });

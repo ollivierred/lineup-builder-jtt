@@ -1,24 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 import type {
   AppTheme,
   CheckInSubTab,
   CheckInTextMode,
+  HomeAway,
   MatchInfo,
   PlayerStatus,
   RsvpPoll,
+  ScheduledMatch,
   SettingsTab,
   Team,
   TemplateKey,
   UiStyles
 } from '../types';
+import { parseScheduleLines } from '../utils/scheduleHelpers';
+import { uid } from '../utils/storage';
 import {
   buildPersonalizedCheckInMessage,
   formatTimeInput,
   getPlayerPhones,
   hasPlayerNameTag
 } from '../utils/teamHelpers';
-import { ArrowRight, Copy, Eye, LinkIcon, Lock, Phone, RefreshCw, Unlock } from './Icons';
+import { ArrowRight, Calendar, Copy, Eye, FileSpreadsheet, LinkIcon, Lock, MoreHorizontal, Phone, Plus, RefreshCw, Trash, Unlock } from './Icons';
 import { JttHelpTip } from './JttGuide';
 import { MatchDatePicker } from './MatchDatePicker';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from './MessageTools';
@@ -225,10 +229,29 @@ interface CheckInTabProps {
   onCopyRsvpLink: () => void;
   onPreviewRsvp: () => void;
   getPlayerRsvpUrl: (playerId?: string) => string;
+  onAddScheduledMatches: (matches: ScheduledMatch[]) => void;
+  onUpdateScheduledMatch: (matchId: string, patch: Partial<ScheduledMatch>) => void;
+  onRemoveScheduledMatch: (matchId: string) => void;
+  onLoadScheduledMatch: (matchId: string) => void;
   onOpenJttGuide?: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
+}
+
+type DetailsFormMode =
+  | { kind: 'current' }
+  | { kind: 'new' }
+  | { kind: 'edit'; matchId: string };
+
+interface ScheduledMatchDraft {
+  date: string;
+  homeAway: HomeAway;
+  opponent: string;
+  location: string;
+  checkInTime: string;
+  doublesTime: string;
+  singlesTime: string;
 }
 
 export function CheckInTab({
@@ -262,20 +285,144 @@ export function CheckInTab({
   onCopyRsvpLink,
   onPreviewRsvp,
   getPlayerRsvpUrl,
+  onAddScheduledMatches,
+  onUpdateScheduledMatch,
+  onRemoveScheduledMatch,
+  onLoadScheduledMatch,
   onOpenJttGuide,
   isDarkMode,
   theme,
   ui
 }: CheckInTabProps) {
   const m = activeTeam.matchInfo;
+  const schedule = activeTeam.schedule || [];
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
   const doublesTimeRef = useRef<HTMLInputElement | null>(null);
   const singlesTimeRef = useRef<HTMLInputElement | null>(null);
+  const detailsSectionRef = useRef<HTMLElement | null>(null);
+  const rsvpMenuRef = useRef<HTMLDivElement | null>(null);
   const [textedKeys, setTextedKeys] = useState<Set<string>>(() => new Set());
+  const [formMode, setFormMode] = useState<DetailsFormMode>({ kind: 'current' });
+  const [isPasteOpen, setIsPasteOpen] = useState(false);
+  const [isRsvpMenuOpen, setIsRsvpMenuOpen] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState('');
+  const [draftMatch, setDraftMatch] = useState<ScheduledMatchDraft>(() => ({
+    date: '',
+    homeAway: 'Home',
+    opponent: '',
+    location: '',
+    checkInTime: m.checkInTime || '',
+    doublesTime: m.doublesTime || '',
+    singlesTime: m.singlesTime || ''
+  }));
 
   useEffect(() => {
     setTextedKeys(new Set());
+    setFormMode({ kind: 'current' });
+    setIsPasteOpen(false);
+    setIsRsvpMenuOpen(false);
+    setPasteDraft('');
   }, [activeTeam.id]);
+
+  useEffect(() => {
+    if (!isRsvpMenuOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (rsvpMenuRef.current && !rsvpMenuRef.current.contains(e.target as Node)) {
+        setIsRsvpMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsRsvpMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [isRsvpMenuOpen]);
+
+  // If the queued match being edited was deleted or loaded, fall back to This Week
+  const editingMatchIdx =
+    formMode.kind === 'edit' ? schedule.findIndex((item) => item.id === formMode.matchId) : -1;
+  const editingMatch = editingMatchIdx >= 0 ? schedule[editingMatchIdx] : null;
+  const activeFormKind: 'current' | 'new' | 'edit' =
+    formMode.kind === 'edit' && !editingMatch ? 'current' : formMode.kind;
+
+  const parsedPastePreview = useMemo(
+    () =>
+      parseScheduleLines(pasteDraft, {
+        checkInTime: m.checkInTime,
+        doublesTime: m.doublesTime,
+        singlesTime: m.singlesTime
+      }),
+    [pasteDraft, m.checkInTime, m.doublesTime, m.singlesTime]
+  );
+
+  const openNewScheduledMatch = () => {
+    setDraftMatch({
+      date: '',
+      homeAway: 'Home',
+      opponent: '',
+      location: '',
+      checkInTime: m.checkInTime || '',
+      doublesTime: m.doublesTime || '',
+      singlesTime: m.singlesTime || ''
+    });
+    setIsPasteOpen(false);
+    setFormMode({ kind: 'new' });
+    detailsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const openEditScheduledMatch = (matchId: string) => {
+    setIsPasteOpen(false);
+    setFormMode({ kind: 'edit', matchId });
+    detailsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const saveDraftScheduledMatch = (addAnother: boolean) => {
+    const date = draftMatch.date.trim();
+    const opponent = draftMatch.opponent.trim();
+    const location = draftMatch.location.trim();
+    if (!date && !opponent) return;
+    const checkInTime = draftMatch.checkInTime.trim();
+    const doublesTime = draftMatch.doublesTime.trim();
+    const singlesTime = draftMatch.singlesTime.trim();
+    onAddScheduledMatches([
+      {
+        id: uid('sched'),
+        date,
+        opponent,
+        location,
+        homeAway: draftMatch.homeAway,
+        ...(checkInTime ? { checkInTime } : {}),
+        ...(doublesTime ? { doublesTime } : {}),
+        ...(singlesTime ? { singlesTime } : {})
+      }
+    ]);
+    if (addAnother) {
+      setDraftMatch({
+        date: '',
+        homeAway: 'Home',
+        opponent: '',
+        location: '',
+        checkInTime,
+        doublesTime,
+        singlesTime
+      });
+    } else {
+      setFormMode({ kind: 'current' });
+    }
+  };
+
+  const handleImportPaste = () => {
+    if (parsedPastePreview.length === 0) return;
+    onAddScheduledMatches(parsedPastePreview);
+    setPasteDraft('');
+    setIsPasteOpen(false);
+  };
 
   const markPlayerTexted = (playerId: string) => {
     const key = `${checkInTextMode}:${playerId}`;
@@ -385,220 +532,644 @@ export function CheckInTab({
             isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
           }`}
         >
-          {/* LEFT COLS: STRUCTURED MATCH DETAILS WORKSPACE */}
-          <section
-            data-tour="checkin-details"
-            className={`lg:col-span-7 xl:col-span-8 w-full rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 xl:p-10 space-y-5 phone-landscape:space-y-3 ${cardSurface} lg:bg-transparent`}
-          >
-            <div className={`flex items-start justify-between gap-2.5 lg:pb-4 lg:border-b ${borderLineClass}`}>
-              <div className="min-w-0">
-                <h2 className="text-base md:text-lg lg:text-xl font-black tracking-tight">Match Details</h2>
-                <p className={`text-xs font-semibold mt-0.5 leading-snug ${subtleText}`}>
-                  {isDetailsLocked ? 'Locked · Tap Unlock to edit' : 'Date, opponent, location & court times'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onToggleDetailsLock}
-                aria-pressed={isDetailsLocked}
-                aria-label={isDetailsLocked ? 'Unlock match details' : 'Lock match details'}
-                {...btnProps(isDetailsLocked ? 'primary' : 'secondary', 'sm', 'shrink-0')}
+          {/* LEFT COLS: UNIFIED MATCH DETAILS & SEASON SCHEDULE WORKSPACE */}
+          {(() => {
+            const formValues =
+              activeFormKind === 'new'
+                ? draftMatch
+                : activeFormKind === 'edit' && editingMatch
+                  ? {
+                      date: editingMatch.date,
+                      homeAway: editingMatch.homeAway,
+                      opponent: editingMatch.opponent,
+                      location: editingMatch.location,
+                      checkInTime: editingMatch.checkInTime ?? m.checkInTime ?? '',
+                      doublesTime: editingMatch.doublesTime ?? m.doublesTime ?? '',
+                      singlesTime: editingMatch.singlesTime ?? m.singlesTime ?? ''
+                    }
+                  : {
+                      date: m.date,
+                      homeAway: m.homeAway || 'Home',
+                      opponent: m.opponent,
+                      location: m.location,
+                      checkInTime: m.checkInTime,
+                      doublesTime: m.doublesTime,
+                      singlesTime: m.singlesTime
+                    };
+
+            const formInstanceKey =
+              activeFormKind === 'current'
+                ? 'current'
+                : activeFormKind === 'new'
+                  ? `new-${schedule.length}`
+                  : `edit-${editingMatch?.id || ''}`;
+
+            const handleFieldDateChange = (nextDate: string, applyAll: boolean) => {
+              if (activeFormKind === 'current') {
+                updateMatchDate(nextDate, applyAll);
+              } else if (activeFormKind === 'new') {
+                setDraftMatch((prev) => ({ ...prev, date: nextDate }));
+              } else if (editingMatch) {
+                onUpdateScheduledMatch(editingMatch.id, { date: nextDate });
+              }
+            };
+
+            const handleFieldChange = (
+              field: 'homeAway' | 'opponent' | 'location' | 'checkInTime' | 'doublesTime' | 'singlesTime',
+              value: string
+            ) => {
+              if (activeFormKind === 'current') {
+                if (field === 'homeAway') {
+                  updateMatchInfo('homeAway', value as HomeAway);
+                } else {
+                  updateMatchInfo(field, value);
+                }
+              } else if (activeFormKind === 'new') {
+                setDraftMatch((prev) => ({
+                  ...prev,
+                  [field]: field === 'homeAway' ? (value as HomeAway) : value
+                }));
+              } else if (editingMatch) {
+                onUpdateScheduledMatch(
+                  editingMatch.id,
+                  field === 'homeAway'
+                    ? { homeAway: value as HomeAway }
+                    : { [field]: value }
+                );
+              }
+            };
+
+            const showLockedView = activeFormKind === 'current' && isDetailsLocked;
+            const canSaveDraft = Boolean(draftMatch.date.trim() || draftMatch.opponent.trim());
+
+            return (
+              <section
+                ref={detailsSectionRef}
+                data-tour="checkin-details"
+                className={`lg:col-span-7 xl:col-span-8 w-full rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 xl:p-10 space-y-5 phone-landscape:space-y-3 ${cardSurface} lg:bg-transparent`}
               >
-                {isDetailsLocked ? (
-                  <>
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Unlock</span>
-                  </>
+                {/* UNIFIED HEADER OR MODE SWITCHER */}
+                {activeFormKind === 'current' ? (
+                  <div className={`flex items-center justify-between gap-3 lg:pb-4 lg:border-b ${borderLineClass}`}>
+                    <div className="min-w-0">
+                      <h2 className="text-base md:text-lg lg:text-xl font-black tracking-tight leading-tight">
+                        Match Details
+                      </h2>
+                      <p className={`text-xs font-semibold mt-0.5 truncate tabular-nums ${subtleText}`}>
+                        {isDetailsLocked
+                          ? 'Locked · Tap Unlock to edit'
+                          : m.date || m.opponent
+                            ? [m.date || 'Date TBD', m.homeAway || 'Home'].filter(Boolean).join(' · ')
+                            : 'This week’s match & court times'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onToggleDetailsLock}
+                      aria-pressed={isDetailsLocked}
+                      aria-label={isDetailsLocked ? 'Unlock match details' : 'Lock match details'}
+                      className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition active:scale-[0.98] ${
+                        isDetailsLocked
+                          ? 'border-transparent shadow-sm'
+                          : isDarkMode
+                            ? 'bg-slate-800/80 border-slate-700 text-slate-100 hover:bg-slate-800'
+                            : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200/80'
+                      }`}
+                      style={
+                        isDetailsLocked
+                          ? isDarkMode
+                            ? { backgroundColor: theme.accent400, color: theme.accentText }
+                            : { backgroundColor: theme.dark900, color: theme.accent400 }
+                          : undefined
+                      }
+                    >
+                      {isDetailsLocked ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Unlock</span>
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="w-3.5 h-3.5" />
+                          <span>Lock</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 ) : (
-                  <>
-                    <Unlock className="w-3.5 h-3.5" />
-                    <span>Lock</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {isDetailsLocked ? (
-              <div className="space-y-3 pt-1">
-                <div className="grid grid-cols-2 gap-3">
-                  <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                      Match Date
-                    </span>
-                    <div className="mt-0.5 text-sm font-extrabold truncate">
-                      {m.date || <span className={`font-semibold ${subtleText}`}>Not set</span>}
-                    </div>
-                  </div>
-                  <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                      Home / Away
-                    </span>
-                    <div className="mt-0.5 text-sm font-extrabold truncate">{m.homeAway || 'Home'}</div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                      Opponent
-                    </span>
-                    <div className="mt-0.5 text-sm font-extrabold truncate">
-                      {m.opponent || <span className={`font-semibold ${subtleText}`}>Not set</span>}
-                    </div>
-                  </div>
-                  <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                      Location
-                    </span>
-                    <div className="mt-0.5 text-sm font-extrabold truncate">
-                      {m.location || <span className={`font-semibold ${subtleText}`}>Not set</span>}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-3">
-                  {[
-                    { label: 'Check-In', val: m.checkInTime },
-                    { label: 'Doubles', val: m.doublesTime },
-                    { label: 'Singles', val: m.singlesTime }
-                  ].map((item) => (
-                    <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
-                      <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                        {item.label}
-                      </span>
-                      <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
-                        {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4 pt-1">
-                <div className="grid grid-cols-2 gap-3 items-start">
-                  <div className="block min-w-0">
-                    <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Match Date</span>
-                    <MatchDatePicker
-                      value={m.date}
-                      onChange={updateMatchDate}
-                      teamCount={teamCount}
-                      inputSurface={inputSurface}
-                      cardSurface={cardSurface}
-                      isDarkMode={isDarkMode}
-                      theme={theme}
-                      btnProps={btnProps}
-                    />
-                  </div>
-                  <div className="block min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
-                      <JttHelpTip
-                        title="Home vs. Away in JTT"
-                        body="Home teams record and submit the official game scorecard. Choosing Away hides score entry while still letting you send lineups and log your W/L/T record."
-                        align="right"
-                        isDarkMode={isDarkMode}
-                        theme={theme}
-                        onOpenFullGuide={onOpenJttGuide}
-                      />
-                    </div>
+                  <div className={`space-y-2.5 lg:pb-4 lg:border-b ${borderLineClass}`}>
                     <div
-                      role="group"
-                      aria-label="Home or Away"
-                      className={`mt-1.5 h-[42px] grid grid-cols-2 p-1 rounded-xl border ${
-                        isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
+                      role="tablist"
+                      aria-label="Match editor scope"
+                      className={`grid grid-cols-2 p-1 rounded-xl border gap-1 ${
+                        isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
                       }`}
                     >
-                      {(['Home', 'Away'] as const).map((opt) => {
-                        const active = (m.homeAway || 'Home') === opt;
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={false}
+                        onClick={() => setFormMode({ kind: 'current' })}
+                        className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition truncate ${
+                          isDarkMode ? 'text-slate-400 hover:text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        This Week
+                      </button>
+                      <div
+                        role="tab"
+                        aria-selected={true}
+                        className="min-h-[36px] px-3 rounded-lg text-xs font-extrabold flex items-center justify-center shadow-sm truncate"
+                        style={
+                          isDarkMode
+                            ? { backgroundColor: theme.accent400, color: theme.accentText }
+                            : { backgroundColor: theme.dark900, color: theme.accent400 }
+                        }
+                      >
+                        {activeFormKind === 'new'
+                          ? `New Match (#${schedule.length + 1})`
+                          : `Upcoming #${editingMatchIdx + 1}`}
+                      </div>
+                    </div>
+                    <p className={`text-xs font-semibold leading-snug ${subtleText}`}>
+                      {activeFormKind === 'new'
+                        ? 'Times pre-filled from this week · saves to your upcoming queue'
+                        : 'Changes save automatically · tap Load when ready to make this active'}
+                    </p>
+                  </div>
+                )}
+
+                {/* SINGLE UNIFIED FORM (THIS WEEK, ADD UPCOMING, OR EDIT UPCOMING) */}
+                {showLockedView ? (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                        <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                          Match Date
+                        </span>
+                        <div className="mt-0.5 text-sm font-extrabold truncate">
+                          {m.date || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                        </div>
+                      </div>
+                      <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                        <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                          Home / Away
+                        </span>
+                        <div className="mt-0.5 text-sm font-extrabold truncate">{m.homeAway || 'Home'}</div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                        <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                          Opponent
+                        </span>
+                        <div className="mt-0.5 text-sm font-extrabold truncate">
+                          {m.opponent || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                        </div>
+                      </div>
+                      <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                        <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                          Location
+                        </span>
+                        <div className="mt-0.5 text-sm font-extrabold truncate">
+                          {m.location || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3">
+                      {[
+                        { label: 'Check-In', val: m.checkInTime },
+                        { label: 'Doubles', val: m.doublesTime },
+                        { label: 'Singles', val: m.singlesTime }
+                      ].map((item) => (
+                        <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
+                          <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                            {item.label}
+                          </span>
+                          <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
+                            {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-4 pt-1">
+                    <div className="grid grid-cols-2 gap-3 items-start">
+                      <div className="block min-w-0">
+                        <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Match Date</span>
+                        <MatchDatePicker
+                          value={formValues.date}
+                          onChange={handleFieldDateChange}
+                          teamCount={activeFormKind === 'current' ? teamCount : 1}
+                          inputSurface={inputSurface}
+                          cardSurface={cardSurface}
+                          isDarkMode={isDarkMode}
+                          theme={theme}
+                          btnProps={btnProps}
+                        />
+                      </div>
+                      <div className="block min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
+                          <JttHelpTip
+                            title="Home vs. Away in JTT"
+                            body="Home teams record and submit the official game scorecard. Choosing Away hides score entry while still letting you send lineups and log your W/L/T record."
+                            align="right"
+                            isDarkMode={isDarkMode}
+                            theme={theme}
+                            onOpenFullGuide={onOpenJttGuide}
+                          />
+                        </div>
+                        <div
+                          role="group"
+                          aria-label="Home or Away"
+                          className={`mt-1.5 h-[42px] grid grid-cols-2 p-1 rounded-xl border ${
+                            isDarkMode ? 'bg-slate-950 border-slate-700' : 'bg-slate-100 border-slate-200'
+                          }`}
+                        >
+                          {(['Home', 'Away'] as const).map((opt) => {
+                            const active = (formValues.homeAway || 'Home') === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => handleFieldChange('homeAway', opt)}
+                                className={`h-full rounded-lg text-sm flex items-center justify-center transition ${
+                                  active
+                                    ? 'font-extrabold shadow-sm'
+                                    : isDarkMode
+                                      ? 'font-semibold text-slate-400 hover:text-slate-200'
+                                      : 'font-semibold text-slate-500 hover:text-slate-700'
+                                }`}
+                                style={
+                                  active
+                                    ? isDarkMode
+                                      ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                      : { backgroundColor: theme.dark900, color: theme.accent400 }
+                                    : undefined
+                                }
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 items-start">
+                      <label className="block min-w-0">
+                        <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Opponent</span>
+                        <input
+                          type="text"
+                          value={formValues.opponent}
+                          placeholder="Opponent Team"
+                          onChange={(e) => handleFieldChange('opponent', e.target.value)}
+                          className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Location</span>
+                        <input
+                          type="text"
+                          value={formValues.location}
+                          placeholder="Club / Courts"
+                          onChange={(e) => handleFieldChange('location', e.target.value)}
+                          className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-3 gap-3 items-start">
+                      <TimeInput
+                        key={`${activeTeam.id}-${formInstanceKey}-checkInTime`}
+                        label="Check-In"
+                        value={formValues.checkInTime}
+                        placeholder="3:45 PM"
+                        enterKeyHint="next"
+                        nextInputRef={doublesTimeRef}
+                        onCommit={(val) => handleFieldChange('checkInTime', val)}
+                        inputSurface={inputSurface}
+                        subtleText={subtleText}
+                      />
+                      <TimeInput
+                        key={`${activeTeam.id}-${formInstanceKey}-doublesTime`}
+                        inputRef={doublesTimeRef}
+                        label="Doubles"
+                        value={formValues.doublesTime}
+                        placeholder="4:00 PM"
+                        enterKeyHint="next"
+                        nextInputRef={singlesTimeRef}
+                        onCommit={(val) => handleFieldChange('doublesTime', val)}
+                        inputSurface={inputSurface}
+                        subtleText={subtleText}
+                      />
+                      <TimeInput
+                        key={`${activeTeam.id}-${formInstanceKey}-singlesTime`}
+                        inputRef={singlesTimeRef}
+                        label="Singles"
+                        value={formValues.singlesTime}
+                        placeholder="5:00 PM"
+                        enterKeyHint="done"
+                        onCommit={(val) => handleFieldChange('singlesTime', val)}
+                        inputSurface={inputSurface}
+                        subtleText={subtleText}
+                      />
+                    </div>
+
+                    {activeFormKind === 'new' && (
+                      <div className="grid grid-cols-2 gap-3 pt-1">
+                        <button
+                          type="button"
+                          disabled={!canSaveDraft}
+                          onClick={() => saveDraftScheduledMatch(true)}
+                          className={`h-11 rounded-xl border text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] disabled:opacity-45 ${
+                            isDarkMode
+                              ? 'bg-slate-800/80 border-slate-700 text-slate-100 hover:bg-slate-800'
+                              : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200/80'
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Save &amp; Add</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canSaveDraft}
+                          onClick={() => saveDraftScheduledMatch(false)}
+                          className="h-11 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98] disabled:opacity-45"
+                          style={
+                            isDarkMode
+                              ? { backgroundColor: theme.accent400, color: theme.accentText }
+                              : { backgroundColor: theme.dark900, color: theme.accent400 }
+                          }
+                        >
+                          <span>Save Match</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {activeFormKind === 'edit' && editingMatch && (
+                      <div className="flex items-center justify-between gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRemoveScheduledMatch(editingMatch.id);
+                            setFormMode({ kind: 'current' });
+                          }}
+                          className={`h-10 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
+                            isDarkMode
+                              ? 'text-rose-300 hover:bg-rose-500/15'
+                              : 'text-rose-600 hover:bg-rose-50'
+                          }`}
+                        >
+                          <Trash className="w-3.5 h-3.5" />
+                          <span>Remove</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onLoadScheduledMatch(editingMatch.id);
+                            setFormMode({ kind: 'current' });
+                          }}
+                          className="h-10 px-4 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center shadow-sm transition active:scale-[0.98]"
+                          style={
+                            isDarkMode
+                              ? { backgroundColor: theme.accent400, color: theme.accentText }
+                              : { backgroundColor: theme.dark900, color: theme.accent400 }
+                          }
+                        >
+                          Load as This Week
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* INTEGRATED UPCOMING SCHEDULE SECTION */}
+                <div className={`pt-4 border-t space-y-3 ${borderLineClass}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Calendar className={`w-3.5 h-3.5 shrink-0 ${subtleText}`} />
+                      <h3 className={`text-xs font-extrabold uppercase tracking-[0.1em] truncate ${subtleText}`}>
+                        Upcoming Schedule
+                      </h3>
+                    </div>
+                    <span className={`text-xs font-semibold tabular-nums shrink-0 ${subtleText}`}>
+                      {schedule.length > 0 ? `${schedule.length} queued` : 'Auto-loads on Reset'}
+                    </span>
+                  </div>
+
+                  {schedule.length > 0 && (
+                    <div
+                      className={`rounded-xl border divide-y overflow-hidden ${mutedSurface} ${
+                        isDarkMode ? 'divide-slate-800' : 'divide-slate-200/80'
+                      }`}
+                    >
+                      {schedule.map((item, idx) => {
+                        const isSelected = activeFormKind === 'edit' && editingMatch?.id === item.id;
                         return (
-                          <button
-                            key={opt}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => updateMatchInfo('homeAway', opt)}
-                            className={`h-full rounded-lg text-sm flex items-center justify-center transition ${
-                              active
-                                ? 'font-extrabold shadow-sm'
-                                : isDarkMode
-                                  ? 'font-semibold text-slate-400 hover:text-slate-200'
-                                  : 'font-semibold text-slate-500 hover:text-slate-700'
-                            }`}
-                            style={
-                              active
+                          <div
+                            key={item.id}
+                            className={`px-3 py-2.5 flex items-center justify-between gap-2.5 transition ${
+                              isSelected
                                 ? isDarkMode
-                                  ? { backgroundColor: theme.accent400, color: theme.accentText }
-                                  : { backgroundColor: theme.dark900, color: theme.accent400 }
-                                : undefined
-                            }
+                                  ? 'bg-slate-800/80'
+                                  : 'bg-slate-200/65'
+                                : ''
+                            }`}
                           >
-                            {opt}
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isSelected ? setFormMode({ kind: 'current' }) : openEditScheduledMatch(item.id)
+                              }
+                              className="min-w-0 flex-1 text-left py-0.5 rounded-lg"
+                              aria-label={`Edit scheduled match ${item.opponent || item.date}`}
+                            >
+                              <div className="flex items-center gap-1.5 text-xs font-extrabold truncate tabular-nums">
+                                <span
+                                  className="shrink-0"
+                                  style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                                >
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <span className="truncate">
+                                  {item.date || 'Date TBD'}
+                                </span>
+                                <span className={`font-semibold shrink-0 ${subtleText}`}>
+                                  · {item.homeAway}
+                                </span>
+                                {isSelected && (
+                                  <span
+                                    className="text-[10px] font-black uppercase tracking-wider shrink-0"
+                                    style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                                  >
+                                    · Editing
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`text-xs font-semibold truncate mt-0.5 ${subtleText}`}>
+                                {[item.opponent ? `vs ${item.opponent}` : 'Opponent TBD', item.location]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onLoadScheduledMatch(item.id);
+                                  if (isSelected) setFormMode({ kind: 'current' });
+                                }}
+                                className={`h-8 px-2.5 rounded-lg text-xs font-extrabold border transition active:scale-[0.97] whitespace-nowrap ${
+                                  idx === 0 && !isSelected
+                                    ? 'border-transparent shadow-sm'
+                                    : isDarkMode
+                                      ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                                      : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                                }`}
+                                style={
+                                  idx === 0 && !isSelected
+                                    ? isDarkMode
+                                      ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                      : { backgroundColor: theme.dark900, color: theme.accent400 }
+                                    : undefined
+                                }
+                              >
+                                Load
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRemoveScheduledMatch(item.id);
+                                  if (isSelected) setFormMode({ kind: 'current' });
+                                }}
+                                aria-label={`Remove scheduled match ${item.opponent || item.date}`}
+                                className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition ${
+                                  isDarkMode
+                                    ? 'text-slate-400 hover:text-rose-400 hover:bg-slate-800'
+                                    : 'text-slate-400 hover:text-rose-600 hover:bg-slate-200/70'
+                                }`}
+                              >
+                                <Trash className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
+                  )}
+
+                  {/* BALANCED 2-COLUMN ACTION BAR ALIGNED WITH FORM INPUTS */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeFormKind === 'new') {
+                          setFormMode({ kind: 'current' });
+                        } else {
+                          openNewScheduledMatch();
+                        }
+                      }}
+                      className={`h-11 rounded-xl border text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${
+                        activeFormKind === 'new'
+                          ? 'border-transparent shadow-sm'
+                          : isDarkMode
+                            ? 'bg-slate-950/70 border-slate-800 text-slate-100 hover:border-slate-700 hover:bg-slate-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                      }`}
+                      style={
+                        activeFormKind === 'new'
+                          ? isDarkMode
+                            ? { backgroundColor: theme.accent400, color: theme.accentText }
+                            : { backgroundColor: theme.dark900, color: theme.accent400 }
+                          : undefined
+                      }
+                    >
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>Add Match</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsPasteOpen((v) => !v);
+                        if (activeFormKind === 'new') setFormMode({ kind: 'current' });
+                      }}
+                      aria-expanded={isPasteOpen}
+                      className={`h-11 rounded-xl border text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${
+                        isPasteOpen
+                          ? 'border-transparent shadow-sm'
+                          : isDarkMode
+                            ? 'bg-slate-950/70 border-slate-800 text-slate-100 hover:border-slate-700 hover:bg-slate-900'
+                            : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+                      }`}
+                      style={
+                        isPasteOpen
+                          ? isDarkMode
+                            ? { backgroundColor: theme.accent400, color: theme.accentText }
+                            : { backgroundColor: theme.dark900, color: theme.accent400 }
+                          : undefined
+                      }
+                    >
+                      <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                      <span>Paste List</span>
+                    </button>
                   </div>
+
+                  {isPasteOpen && (
+                    <div className={`rounded-xl border p-3 space-y-2.5 ${mutedSurface}`}>
+                      <textarea
+                        rows={4}
+                        value={pasteDraft}
+                        onChange={(e) => setPasteDraft(e.target.value)}
+                        placeholder={'One match per line (comma, tab, or |):\nSun, Dec 20 | Oakridge | Metro Park | Home\nSun, Dec 27 | @ Summit South | Westside'}
+                        aria-label="Paste season schedule lines"
+                        className={`w-full rounded-xl border px-3 py-2.5 text-xs font-medium leading-relaxed resize-y ${inputSurface}`}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[11px] font-semibold tabular-nums ${subtleText}`}>
+                          {parsedPastePreview.length > 0
+                            ? `${parsedPastePreview.length} ${parsedPastePreview.length === 1 ? 'match' : 'matches'} ready`
+                            : 'Use "@ Opponent" to mark Away'}
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsPasteOpen(false);
+                              setPasteDraft('');
+                            }}
+                            className={`h-9 px-3 rounded-xl border text-xs font-extrabold transition ${
+                              isDarkMode
+                                ? 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={parsedPastePreview.length === 0}
+                            onClick={handleImportPaste}
+                            className="h-9 px-3.5 rounded-xl text-xs font-extrabold shadow-sm transition disabled:opacity-45"
+                            style={
+                              isDarkMode
+                                ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                : { backgroundColor: theme.dark900, color: theme.accent400 }
+                            }
+                          >
+                            Import {parsedPastePreview.length > 0 ? parsedPastePreview.length : ''}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 gap-3 items-start">
-                  <label className="block min-w-0">
-                    <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Opponent</span>
-                    <input
-                      type="text"
-                      value={m.opponent}
-                      placeholder="Opponent Team"
-                      onChange={(e) => updateMatchInfo('opponent', e.target.value)}
-                      className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
-                    />
-                  </label>
-                  <label className="block min-w-0">
-                    <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Location</span>
-                    <input
-                      type="text"
-                      value={m.location}
-                      placeholder="Club / Courts"
-                      onChange={(e) => updateMatchInfo('location', e.target.value)}
-                      className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
-                    />
-                  </label>
-                </div>
-                <div className="grid grid-cols-3 gap-3 items-start">
-                  <TimeInput
-                    key={`${activeTeam.id}-checkInTime`}
-                    label="Check-In"
-                    value={m.checkInTime}
-                    placeholder="3:45 PM"
-                    enterKeyHint="next"
-                    nextInputRef={doublesTimeRef}
-                    onCommit={(val) => updateMatchInfo('checkInTime', val)}
-                    inputSurface={inputSurface}
-                    subtleText={subtleText}
-                  />
-                  <TimeInput
-                    key={`${activeTeam.id}-doublesTime`}
-                    inputRef={doublesTimeRef}
-                    label="Doubles"
-                    value={m.doublesTime}
-                    placeholder="4:00 PM"
-                    enterKeyHint="next"
-                    nextInputRef={singlesTimeRef}
-                    onCommit={(val) => updateMatchInfo('doublesTime', val)}
-                    inputSurface={inputSurface}
-                    subtleText={subtleText}
-                  />
-                  <TimeInput
-                    key={`${activeTeam.id}-singlesTime`}
-                    inputRef={singlesTimeRef}
-                    label="Singles"
-                    value={m.singlesTime}
-                    placeholder="5:00 PM"
-                    enterKeyHint="done"
-                    onCommit={(val) => updateMatchInfo('singlesTime', val)}
-                    inputSurface={inputSurface}
-                    subtleText={subtleText}
-                  />
-                </div>
-              </div>
-            )}
-          </section>
+              </section>
+            );
+          })()}
 
           {/* RIGHT COLS: DESKTOP MATCHDAY BRIEF TOWER */}
           <aside
@@ -687,6 +1258,43 @@ export function CheckInTab({
                   ))}
                 </div>
               </div>
+
+              {schedule.length > 0 && (
+                <div
+                  className={`border-t pt-4 space-y-1.5 ${
+                    isDarkMode ? 'border-white/10' : 'border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`text-[11px] font-extrabold uppercase tracking-[0.14em] ${
+                        isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    >
+                      Up Next ({schedule.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onLoadScheduledMatch(schedule[0].id);
+                        setFormMode({ kind: 'current' });
+                      }}
+                      className="text-[11px] font-extrabold underline underline-offset-2"
+                      style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                    >
+                      Load Next
+                    </button>
+                  </div>
+                  <div className="text-xs font-extrabold truncate">
+                    {schedule[0].opponent ? `vs ${schedule[0].opponent}` : 'Opponent TBD'}
+                  </div>
+                  <div className={`text-[11px] font-medium truncate tabular-nums ${subtleText}`}>
+                    {[schedule[0].date || 'Date TBD', schedule[0].homeAway, schedule[0].location]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-bold tabular-nums">
@@ -854,41 +1462,23 @@ export function CheckInTab({
               {/* ONE-TAP PARENT RSVP LINK BAR */}
               <div
                 data-tour="checkin-rsvp"
-                className={`rounded-xl border p-3 space-y-2.5 shrink-0 ${mutedSurface}`}
+                className={`rounded-xl border p-3.5 space-y-3 shrink-0 ${mutedSurface}`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <LinkIcon className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                      <span className="text-xs font-extrabold tracking-tight">Parent RSVP Link</span>
-                      {hasActiveRsvp && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
-                            isRsvpOpen
-                              ? isDarkMode
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : 'bg-emerald-100 text-emerald-800'
-                              : isDarkMode
-                                ? 'bg-amber-500/15 text-amber-300'
-                                : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              isRsvpOpen ? 'bg-emerald-500' : 'bg-amber-500'
-                            }`}
-                          />
-                          {isRsvpOpen ? 'Live' : 'Closed'}
-                        </span>
-                      )}
+                      <span className="text-sm font-extrabold tracking-tight truncate">
+                        Parent RSVP Link
+                      </span>
                     </div>
-                    <p className={`text-[11px] font-medium mt-0.5 leading-snug ${subtleText}`}>
+                    <p className={`text-xs font-medium mt-0.5 leading-snug tabular-nums ${subtleText}`}>
                       {!isCloudSignedIn
                         ? 'Sign in with Google to let parents tap IN/OUT without an account.'
                         : hasActiveRsvp
                           ? isRsvpOpen
-                            ? `${rsvpResponseCount} of ${activeTeam.players.length} responded · Auto-attached to texts below`
-                            : `${rsvpResponseCount} of ${activeTeam.players.length} responded · Link paused`
+                            ? `${rsvpResponseCount} of ${activeTeam.players.length} responded · Auto-attached to texts`
+                            : `${rsvpResponseCount} of ${activeTeam.players.length} responded · Link disabled`
                           : 'Parents tap IN, OUT, or 1st/2nd Hr from their text — no login needed.'}
                     </p>
                   </div>
@@ -897,7 +1487,11 @@ export function CheckInTab({
                     <button
                       type="button"
                       onClick={() => openSettingsModal('sync')}
-                      {...btnProps('secondary', 'sm', 'shrink-0')}
+                      className={`h-9 px-3 rounded-xl border text-xs font-extrabold shrink-0 transition active:scale-[0.98] ${
+                        isDarkMode
+                          ? 'bg-slate-800 border-slate-700 text-slate-100 hover:bg-slate-700'
+                          : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                      }`}
                     >
                       Sign In
                     </button>
@@ -906,49 +1500,138 @@ export function CheckInTab({
                       type="button"
                       disabled={isRsvpBusy}
                       onClick={onCreateRsvpLink}
-                      {...btnProps('primary', 'sm', 'shrink-0')}
+                      className="h-9 px-3.5 rounded-xl text-xs font-extrabold shrink-0 shadow-sm transition active:scale-[0.98] disabled:opacity-50"
+                      style={
+                        isDarkMode
+                          ? { backgroundColor: theme.accent400, color: theme.accentText }
+                          : { backgroundColor: theme.dark900, color: theme.accent400 }
+                      }
                     >
                       {isRsvpBusy ? 'Creating…' : 'Create Link'}
                     </button>
-                  ) : null}
+                  ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isRsvpBusy}
+                        onClick={onToggleRsvpOpen}
+                        aria-pressed={isRsvpOpen}
+                        aria-label={isRsvpOpen ? 'Disable RSVP link' : 'Enable RSVP link'}
+                        title={isRsvpOpen ? 'Tap to disable RSVP link' : 'Tap to enable RSVP link'}
+                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-50 ${
+                          isRsvpOpen
+                            ? isDarkMode
+                              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                              : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100/80'
+                            : isDarkMode
+                              ? 'bg-amber-500/15 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                              : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100/80'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            isRsvpOpen ? 'bg-emerald-400' : 'bg-amber-400'
+                          }`}
+                        />
+                        <span>{isRsvpOpen ? 'Live' : 'Disabled'}</span>
+                      </button>
+
+                      <div ref={rsvpMenuRef} className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setIsRsvpMenuOpen((v) => !v)}
+                          aria-expanded={isRsvpMenuOpen}
+                          aria-label="More RSVP link options"
+                          className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center transition ${
+                            isRsvpMenuOpen
+                              ? isDarkMode
+                                ? 'bg-slate-800 border-slate-600 text-white'
+                                : 'bg-slate-200 border-slate-300 text-slate-900'
+                              : isDarkMode
+                                ? 'bg-slate-900/70 border-slate-700 text-slate-300 hover:text-white hover:bg-slate-800'
+                                : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                          }`}
+                        >
+                          <MoreHorizontal className="w-4 h-4" />
+                        </button>
+
+                        {isRsvpMenuOpen && (
+                          <div
+                            role="menu"
+                            className={`absolute right-0 top-full mt-1.5 z-30 w-52 rounded-xl border p-1 shadow-xl ${
+                              isDarkMode
+                                ? 'bg-slate-900 border-slate-700 text-slate-100'
+                                : 'bg-white border-slate-200 text-slate-900'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={isRsvpBusy}
+                              onClick={() => {
+                                setIsRsvpMenuOpen(false);
+                                onToggleRsvpOpen();
+                              }}
+                              className={`w-full px-3 py-2 rounded-lg text-left text-xs font-bold flex items-center gap-2 transition disabled:opacity-50 ${
+                                isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                              }`}
+                            >
+                              {isRsvpOpen ? <Lock className="w-3.5 h-3.5 shrink-0" /> : <Unlock className="w-3.5 h-3.5 shrink-0" />}
+                              <span>{isRsvpOpen ? 'Disable Link' : 'Enable Link'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={isRsvpBusy}
+                              onClick={() => {
+                                setIsRsvpMenuOpen(false);
+                                onCreateRsvpLink();
+                              }}
+                              className={`w-full px-3 py-2 rounded-lg text-left flex items-start gap-2 transition disabled:opacity-50 ${
+                                isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                              }`}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold leading-tight">Generate New Link</div>
+                                <div className={`text-[11px] font-medium mt-0.5 ${subtleText}`}>
+                                  Replaces current link
+                                </div>
+                              </div>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {isCloudSignedIn && hasActiveRsvp && (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={onCopyRsvpLink}
-                      {...btnProps('secondary', 'sm')}
+                      className="h-10 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                      style={
+                        isDarkMode
+                          ? { backgroundColor: theme.accent400, color: theme.accentText }
+                          : { backgroundColor: theme.dark900, color: theme.accent400 }
+                      }
                     >
-                      <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
                       <span>Copy Link</span>
                     </button>
                     <button
                       type="button"
                       onClick={onPreviewRsvp}
-                      {...btnProps('secondary', 'sm')}
+                      className={`h-10 rounded-xl border text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${
+                        isDarkMode
+                          ? 'bg-slate-900/80 border-slate-700 text-slate-100 hover:bg-slate-800'
+                          : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+                      }`}
                     >
-                      <Eye className="w-3.5 h-3.5" />
+                      <Eye className="w-3.5 h-3.5 shrink-0" />
                       <span>Preview</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isRsvpBusy}
-                      onClick={onToggleRsvpOpen}
-                      {...btnProps('secondary', 'sm')}
-                    >
-                      {isRsvpOpen ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                      <span>{isRsvpOpen ? 'Close' : 'Reopen'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isRsvpBusy}
-                      onClick={onCreateRsvpLink}
-                      title="Generate a fresh RSVP link for this match"
-                      {...btnProps('secondary', 'sm')}
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>New Link</span>
                     </button>
                   </div>
                 )}

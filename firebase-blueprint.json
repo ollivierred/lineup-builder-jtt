@@ -114,6 +114,10 @@
           "type": "array",
           "description": "Bounded list (max 50) of soft-deleted match history entries retained for 30-day recovery."
         },
+        "schedule": {
+          "type": "array",
+          "description": "Bounded list (max 50) of upcoming queued season matches for one-tap rollover."
+        },
         "rsvpPollId": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9_\\-]+$",

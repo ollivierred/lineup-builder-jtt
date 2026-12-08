@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AppTheme, Court, PlayerStats, SettingsTab, SlotRef, Team, UiStyles } from '../types';
-import { getPlayerMatchLog, getPlayerName } from '../utils/teamHelpers';
+import { computeScorecardTotals, getPlayerMatchLog, getPlayerName } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { ChevronDown, X } from './Icons';
+import { Check, ChevronDown, X } from './Icons';
 
 interface SquadSheetModalProps {
   teams: Team[];
@@ -98,27 +98,68 @@ export function SquadSheetModal({
   );
 }
 
+export interface WrapUpWeekOptions {
+  logBeforeReset: boolean;
+  loadNextScheduled: boolean;
+}
+
 interface ResetWeekModalProps {
   teams: Team[];
   selectedResetTeamIds: Set<string>;
   setSelectedResetTeamIds: (ids: Set<string>) => void;
   toggleResetTeamSelection: (teamId: string) => void;
-  confirmFullReset: () => void;
+  sessionLoggedTeamIds: Set<string>;
+  confirmFullReset: (options: WrapUpWeekOptions) => void;
   onClose: () => void;
+  isDarkMode: boolean;
+  theme: AppTheme;
   ui: UiStyles;
 }
+
+const teamHasLoggableActivity = (team: Team): boolean => {
+  const scores = computeScorecardTotals(team);
+  if (scores.hasAnyScore) return true;
+  if (team.courts.some((c) => c.slots.some(Boolean))) return true;
+  return Boolean(team.matchInfo.opponent.trim());
+};
 
 export function ResetWeekModal({
   teams,
   selectedResetTeamIds,
   setSelectedResetTeamIds,
   toggleResetTeamSelection,
+  sessionLoggedTeamIds,
   confirmFullReset,
   onClose,
+  isDarkMode,
+  theme,
   ui
 }: ResetWeekModalProps) {
-  const { cardSurface, mutedSurface, subtleText, btnProps } = ui;
+  const { cardSurface, mutedSurface, subtleText, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
+  const [logBeforeReset, setLogBeforeReset] = useState(true);
+  const [loadNextScheduled, setLoadNextScheduled] = useState(true);
+
+  const selectedTeams = teams.filter((t) => selectedResetTeamIds.has(t.id));
+  const unloggedTeams = selectedTeams.filter(
+    (t) => !sessionLoggedTeamIds.has(t.id) && teamHasLoggableActivity(t)
+  );
+  const scheduledTeams = selectedTeams.filter((t) => (t.schedule?.length || 0) > 0);
+
+  const willLog = logBeforeReset && unloggedTeams.length > 0;
+  const willLoadNext = loadNextScheduled && scheduledTeams.length > 0;
+
+  const confirmLabel =
+    willLog && willLoadNext
+      ? 'Log & Load Next'
+      : willLog
+        ? 'Log & Reset'
+        : willLoadNext
+          ? 'Reset & Load Next'
+          : 'Reset';
+
+  const usePrimaryConfirm = willLog || willLoadNext;
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center phone-landscape:items-center justify-center p-3 pb-[calc(0.75rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-3 phone-landscape:pb-3"
@@ -135,11 +176,11 @@ export function ResetWeekModal({
       >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 id="reset-modal-title" className="text-lg font-black">
-              Reset Match Week?
+            <h2 id="reset-modal-title" className="text-lg font-black tracking-tight">
+              Reset
             </h2>
-            <p className={`text-sm mt-0.5 leading-snug ${subtleText}`}>
-              Select which team(s) to clear for the upcoming match.
+            <p className={`text-xs sm:text-sm mt-0.5 leading-snug ${subtleText}`}>
+              Save results to History, reset availability &amp; courts, and prep your next match in one step.
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" {...btnProps('secondary', 'icon')}>
@@ -147,12 +188,12 @@ export function ResetWeekModal({
           </button>
         </div>
 
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
-              Teams to Reset
-            </span>
-            {teams.length > 1 && (
+        {teams.length > 1 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
+                Teams to Reset
+              </span>
               <button
                 type="button"
                 onClick={() => setSelectedResetTeamIds(new Set(teams.map((t) => t.id)))}
@@ -160,42 +201,159 @@ export function ResetWeekModal({
               >
                 Select All
               </button>
-            )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {teams.map((t) => {
+                const sel = selectedResetTeamIds.has(t.id);
+                const logged = sessionLoggedTeamIds.has(t.id);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={sel}
+                    onClick={() => toggleResetTeamSelection(t.id)}
+                    {...btnProps(sel ? 'primary' : 'secondary', 'sm')}
+                  >
+                    <span>{t.name}</span>
+                    {logged && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {teams.map((t) => {
-              const sel = selectedResetTeamIds.has(t.id);
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  aria-pressed={sel}
-                  onClick={() => toggleResetTeamSelection(t.id)}
-                  {...btnProps(sel ? 'primary' : 'secondary', 'sm')}
-                >
-                  {t.name}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        )}
 
-        <div className={`rounded-2xl border p-3.5 text-sm space-y-1.5 ${mutedSurface}`}>
-          <div className="font-extrabold">This will clear:</div>
-          <ul className="list-disc pl-4 space-y-1 text-xs opacity-90 leading-relaxed">
-            <li>All court assignments (restored to 2 Doubles + 2 Singles)</li>
-            <li>Scorecard opponents, games won, and tiebreak scores</li>
-            <li>Player availability (all marked Pending)</li>
-            <li>Opponent, Location, Match Date, and Check-In / Court Times</li>
-          </ul>
+        {/* STEP 1: LOG TO HISTORY */}
+        {unloggedTeams.length > 0 ? (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={logBeforeReset}
+            onClick={() => setLogBeforeReset((v) => !v)}
+            className={`w-full text-left rounded-2xl border p-3.5 flex items-start gap-3 transition ${mutedSurface}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
+                logBeforeReset
+                  ? 'border-transparent'
+                  : isDarkMode
+                    ? 'border-slate-600 bg-slate-900'
+                    : 'border-slate-300 bg-white'
+              }`}
+              style={
+                logBeforeReset
+                  ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900, color: isDarkMode ? theme.accentText : '#FFFFFF' }
+                  : undefined
+              }
+            >
+              {logBeforeReset && <Check className="w-3.5 h-3.5" />}
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="text-sm font-extrabold leading-tight">
+                Log match {unloggedTeams.length === 1 ? 'result' : 'results'} to History first
+              </div>
+              <div className={`text-xs space-y-0.5 ${subtleText}`}>
+                {unloggedTeams.map((t) => {
+                  const sc = computeScorecardTotals(t);
+                  const isAway = (t.matchInfo.homeAway || 'Home') === 'Away';
+                  const resultTag =
+                    sc.ourGames > sc.oppGames ? 'W' : sc.ourGames < sc.oppGames ? 'L' : 'T';
+                  const scoreText = isAway
+                    ? 'Away · Lineup & participation'
+                    : sc.hasAnyScore
+                      ? `${sc.ourGames}–${sc.oppGames} (${resultTag})`
+                      : 'Lineup & participation';
+                  return (
+                    <div key={t.id} className="truncate tabular-nums">
+                      {t.name}
+                      {t.matchInfo.opponent ? ` vs ${t.matchInfo.opponent}` : ''} · {scoreText}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </button>
+        ) : (
+          <div className={`rounded-2xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-bold ${
+            isDarkMode
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}>
+            <Check className="w-4 h-4 shrink-0" />
+            <span>
+              {selectedTeams.some((t) => sessionLoggedTeamIds.has(t.id))
+                ? 'Already logged to History — safe to reset.'
+                : 'No unlogged match results to save.'}
+            </span>
+          </div>
+        )}
+
+        {/* STEP 2: LOAD NEXT SCHEDULED MATCH (IF QUEUED) */}
+        {scheduledTeams.length > 0 && (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={loadNextScheduled}
+            onClick={() => setLoadNextScheduled((v) => !v)}
+            className={`w-full text-left rounded-2xl border p-3.5 flex items-start gap-3 transition ${mutedSurface}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
+                loadNextScheduled
+                  ? 'border-transparent'
+                  : isDarkMode
+                    ? 'border-slate-600 bg-slate-900'
+                    : 'border-slate-300 bg-white'
+              }`}
+              style={
+                loadNextScheduled
+                  ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900, color: isDarkMode ? theme.accentText : '#FFFFFF' }
+                  : undefined
+              }
+            >
+              {loadNextScheduled && <Check className="w-3.5 h-3.5" />}
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="text-sm font-extrabold leading-tight">
+                Load next scheduled match
+              </div>
+              <div className={`text-xs space-y-0.5 ${subtleText}`}>
+                {scheduledTeams.map((t) => {
+                  const next = t.schedule?.[0];
+                  if (!next) return null;
+                  return (
+                    <div key={t.id} className="truncate tabular-nums">
+                      {teams.length > 1 ? `${t.name}: ` : ''}
+                      {next.date || 'Date TBD'} · vs {next.opponent || 'Opponent TBD'} · {next.homeAway}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </button>
+        )}
+
+        {/* STEP 3: CLEAR SUMMARY */}
+        <div className={`rounded-2xl border p-3.5 text-xs space-y-1 ${borderLineClass} ${mutedSurface}`}>
+          <div className="font-extrabold text-[13px]">Resets for the new week:</div>
+          <p className={`leading-relaxed ${subtleText}`}>
+            Marks roster Pending, closes active Parent RSVP links, restores 2 Doubles + 2 Singles courts, and clears scorecard scores
+            {willLoadNext ? ' — then pre-fills your next scheduled match.' : ' and match details.'}
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={onClose} {...btnProps('secondary', 'lg', 'w-full')}>
             Cancel
           </button>
-          <button type="button" onClick={confirmFullReset} {...btnProps('destructive', 'lg', 'w-full')}>
-            Confirm Reset
+          <button
+            type="button"
+            onClick={() => confirmFullReset({ logBeforeReset: willLog, loadNextScheduled: willLoadNext })}
+            {...btnProps(usePrimaryConfirm ? 'primary' : 'destructive', 'lg', 'w-full')}
+          >
+            {confirmLabel}
           </button>
         </div>
       </div>

@@ -809,7 +809,7 @@ export function ExportTab({
       {/* MOBILE & TABLET PORTRAIT SUB-TAB BAR (< lg) */}
       <div
         role="tablist"
-        aria-label="Export sections"
+        aria-label="Matchday sections"
         className={`lg:hidden shrink-0 w-full grid grid-cols-3 p-1 phone-landscape:p-0.5 rounded-2xl phone-landscape:rounded-xl border shadow-sm gap-1 ${cardSurface}`}
       >
         {subTabs.map(([id, lbl]) => (
@@ -841,7 +841,7 @@ export function ExportTab({
             : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
-        <div role="tablist" aria-label="Export sections" className="flex items-center gap-6">
+        <div role="tablist" aria-label="Matchday sections" className="flex items-center gap-6">
           {subTabs.map(([id, lbl]) => {
             const active = exportSubTab === id;
             return (
@@ -1701,7 +1701,7 @@ export function ExportTab({
               <div
                 data-tour="export-messages"
                 role="tablist"
-                aria-label="Export message type"
+                aria-label="Matchday message type"
                 className={`shrink-0 grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
               >
                 {messageModes.map(([id, lbl]) => (

@@ -48,7 +48,7 @@ export function DesktopSidebar({
     { id: 0, label: 'Home', Icon: TennisBall },
     { id: 1, label: 'Check-In', Icon: Users },
     { id: 2, label: 'Lineup', Icon: LayoutGrid },
-    { id: 3, label: 'Export', Icon: Send }
+    { id: 3, label: 'Matchday', Icon: Send }
   ];
 
   const deskSurface = isDarkMode

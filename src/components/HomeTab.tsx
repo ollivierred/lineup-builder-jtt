@@ -337,7 +337,7 @@ export function HomeTab({
 
   const primaryAction = isTeamLogged
     ? {
-        text: 'Match logged — ready for next week?',
+        text: 'Match logged — ready for the next match?',
         cta: 'Reset',
         icon: 'reset' as const,
         isDestructive: false,
@@ -764,7 +764,7 @@ export function HomeTab({
               className={`text-xs font-bold transition hover:opacity-80 inline-flex items-center gap-1 ${subtleText}`}
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Week</span>
+              <span>Reset</span>
             </button>
           </div>
 
@@ -1055,13 +1055,7 @@ export function HomeTab({
               setExportSubTab(subTab);
               navigateStep(3);
             }}
-            onGoLogOrReset={() => {
-              if (isTeamLogged) {
-                openResetConfirmModal();
-              } else {
-                logActiveTeamFromScorecard();
-              }
-            }}
+            onGoLogOrReset={openResetConfirmModal}
             onOpenGuide={onOpenJttGuide}
             onStartTour={onStartTour}
             onDismiss={onDismissWeeklyChecklist}
@@ -1210,13 +1204,7 @@ export function HomeTab({
                 setExportSubTab(subTab);
                 navigateStep(3);
               }}
-              onGoLogOrReset={() => {
-                if (isTeamLogged) {
-                  openResetConfirmModal();
-                } else {
-                  logActiveTeamFromScorecard();
-                }
-              }}
+              onGoLogOrReset={openResetConfirmModal}
               onOpenGuide={onOpenJttGuide}
               onStartTour={onStartTour}
               onDismiss={onDismissWeeklyChecklist}
@@ -1269,11 +1257,11 @@ export function HomeTab({
                     type="button"
                     data-tour="home-reset"
                     onClick={openResetConfirmModal}
-                    aria-label="Reset teams for next week"
-                    {...btnProps('destructive', 'sm', 'whitespace-nowrap shrink-0')}
+                    aria-label="Reset and prepare next match"
+                    {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset Week</span>
+                    <span>Reset</span>
                   </button>
                 </div>
               </div>

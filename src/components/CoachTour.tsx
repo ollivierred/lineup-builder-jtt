@@ -49,8 +49,8 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
     target: 'checkin-details',
     step: 1,
     checkInSubTab: 'details',
-    title: 'Set Match Details & Home/Away',
-    body: 'Enter the date, opponent, site, and times. Home matches track official game scores; Away matches automatically skip the scorecard.'
+    title: 'Set Match Details or Queue Your Season',
+    body: 'Enter the date, opponent, site, and Home/Away—or add upcoming matches to your Season Schedule below so future weeks load in one tap.'
   },
   {
     id: 'checkin-rsvp',
@@ -72,15 +72,15 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
     target: 'export-messages',
     step: 3,
     exportSubTab: 'messages',
-    title: 'Send Parent & Coach Texts',
-    body: 'Switch between Parents (arrival time & subs) and Coaches (clean court matchups for the opposing captain). Home matches also track game scores in Scorecard.'
+    title: 'Matchday Texts, Scores & History',
+    body: 'On Matchday, switch between Parents (arrival time & subs) and Coaches (clean court matchups). Track Home game scores in Scorecard and view your record in History.'
   },
   {
     id: 'home-reset',
     target: 'home-reset',
     step: 0,
-    title: 'Log First, Then Reset Week',
-    body: 'After match day, always Log Match first so your W/L/T record and player counts save to History. Then tap Reset Week to clear availability and courts for next week.'
+    title: 'Reset in One Step',
+    body: 'After match day, tap Reset to log your results to History, reset availability and courts, and automatically load your next scheduled match.'
   }
 ];
 
