@@ -1699,6 +1699,7 @@ export function ExportTab({
               </div>
 
               <div
+                data-tour="export-messages"
                 role="tablist"
                 aria-label="Export message type"
                 className={`shrink-0 grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}

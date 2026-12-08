@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
 import { formatPlayerHistorySummary } from '../utils/teamHelpers';
 import { ArrowLeftRight, History, Lock, MoreHorizontal, Sparkles } from './Icons';
+import { JttHelpTip } from './JttGuide';
 import { PlayerHistoryModal } from './Modals';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
@@ -57,6 +58,7 @@ interface LineupTabProps {
   handleSwapTap: (courtId: string, slotIdx: number) => void;
   onLineupDrop: (source: LineupDragSource, target: LineupDropTarget) => void;
   hasTopTeamBar?: boolean;
+  onOpenJttGuide?: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -83,6 +85,7 @@ export function LineupTab({
   handleSwapTap,
   onLineupDrop,
   hasTopTeamBar = false,
+  onOpenJttGuide,
   isDarkMode,
   theme,
   ui
@@ -464,7 +467,7 @@ export function LineupTab({
       >
         {/* Mobile & tablet portrait left CTA (< lg) + Desktop left Match Context */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="lg:hidden">
+          <div data-tour="lineup-autofill" className="lg:hidden">
             {isLineupLocked ? (
               <button
                 type="button"
@@ -506,7 +509,7 @@ export function LineupTab({
 
         {/* Right Actions (Desktop includes primary Auto-Fill / Unlock CTA) */}
         <div className="flex items-center gap-2 shrink-0">
-          <div className="hidden lg:block">
+          <div data-tour="lineup-autofill" className="hidden lg:block">
             {isLineupLocked ? (
               <button
                 type="button"
@@ -622,10 +625,20 @@ export function LineupTab({
               className="flex flex-col gap-2.5 md:gap-3.5 lg:gap-4 xl:gap-5 lg:p-5 xl:p-8 min-w-0"
             >
               <div className="flex items-center justify-between gap-3 px-1 lg:px-0 shrink-0">
-                <div className="flex items-baseline gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <h3 className={`text-xs font-extrabold uppercase tracking-[0.14em] ${subtleText}`}>
                     {group.title}
                   </h3>
+                  {group.wave === '1st Hr' && (
+                    <JttHelpTip
+                      title="1st Hr, 2nd Hr & Split Hour"
+                      body="JTT plays Doubles in Hour 1 and Singles in Hour 2 (one court per player per hour). With only 3 players IN, Auto-Fill moves 1 Doubles and 1 Singles to split hours so everyone plays twice. Short a court? Tap ••• on a court to Mark Defaulted."
+                      align="left"
+                      isDarkMode={isDarkMode}
+                      theme={theme}
+                      onOpenFullGuide={onOpenJttGuide}
+                    />
+                  )}
                   <span className={`hidden md:inline text-xs font-semibold tabular-nums ${subtleText}`}>
                     · {group.courts.length} {group.courts.length === 1 ? 'Court' : 'Courts'}
                   </span>

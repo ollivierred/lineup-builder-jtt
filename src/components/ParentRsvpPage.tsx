@@ -292,7 +292,7 @@ export function ParentRsvpPage({
                   <h2 className="text-lg font-black tracking-tight text-slate-900">
                     {isPreview ? 'Preview Response Recorded' : 'RSVP Saved!'}
                   </h2>
-                  <p className="text-sm font-medium text-slate-500">
+                  <p className="text-sm font-medium text-slate-600">
                     {isPreview
                       ? 'In live mode, this updates your Check-In tab immediately.'
                       : 'Your coach has been updated automatically.'}
@@ -340,11 +340,17 @@ export function ParentRsvpPage({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <p className="text-center text-xs font-semibold text-slate-500">
+                  {isPreview
+                    ? 'Preview complete — tap × above to return to your team.'
+                    : "You're all set — you can safely close this page."}
+                </p>
+
+                <div className="pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setSubmittedReceipt(null)}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-extrabold text-slate-800 transition"
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
                   >
                     Change Response
                   </button>
@@ -356,10 +362,9 @@ export function ParentRsvpPage({
                       setStatus(null);
                       setNote('');
                     }}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-extrabold transition"
-                    style={{ backgroundColor: THEME.dark900, color: THEME.accent400 }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
                   >
-                    Another Player
+                    RSVP Another Player
                   </button>
                 </div>
               </div>

@@ -3,10 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, MouseEvent as ReactMouseEvent, TouchEvent } from 'react';
 import { BottomDock } from './components/BottomDock';
 import { CheckInTab } from './components/CheckInTab';
+import { CoachTourOverlay, writeCoachTourDone } from './components/CoachTour';
+import type { CoachTourStep } from './components/CoachTour';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
-import { Bell, Lock, Settings, TennisBall } from './components/Icons';
+import { Bell, HelpCircle, Lock, Settings, TennisBall } from './components/Icons';
+import { JttGuideModal, readWeeklyGuideDismissed, writeWeeklyGuideDismissed } from './components/JttGuide';
 import { LineupTab } from './components/LineupTab';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
 import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal } from './components/Modals';
@@ -198,6 +201,12 @@ export default function App() {
   const [activeRsvpResponses, setActiveRsvpResponses] = useState<RsvpResponse[]>([]);
   const [isRsvpBusy, setIsRsvpBusy] = useState(false);
   const [isRsvpPreviewOpen, setIsRsvpPreviewOpen] = useState(false);
+  const [isJttGuideOpen, setIsJttGuideOpen] = useState(false);
+  const [isCoachTourOpen, setIsCoachTourOpen] = useState(false);
+  const [coachTourStep, setCoachTourStep] = useState(0);
+  const [isWeeklyChecklistDismissed, setIsWeeklyChecklistDismissed] = useState<boolean>(() =>
+    readWeeklyGuideDismissed()
+  );
   const [lastDeletedMatch, setLastDeletedMatch] = useState<{
     teamId: string;
     index: number;
@@ -2517,6 +2526,40 @@ export default function App() {
     });
   };
 
+  const startCoachTour = () => {
+    setIsSettingsOpen(false);
+    setIsJttGuideOpen(false);
+    setIsNotificationsOpen(false);
+    setIsResetModalOpen(false);
+    setOpenCourtMenuId(null);
+    setCoachTourStep(0);
+    setIsCoachTourOpen(true);
+  };
+
+  const handleTourNavigate = (tourStep: CoachTourStep) => {
+    navigateStep(tourStep.step);
+    if (tourStep.checkInSubTab) {
+      setCheckInSubTab(tourStep.checkInSubTab);
+    }
+    if (tourStep.exportSubTab) {
+      setExportSubTab(tourStep.exportSubTab);
+      if (tourStep.exportSubTab === 'messages') {
+        setExportMessageMode('lineup');
+      }
+    }
+  };
+
+  const handleFinishCoachTour = () => {
+    setIsCoachTourOpen(false);
+    writeCoachTourDone(true);
+    showToast("Tour complete — you're ready for match day!");
+  };
+
+  const handleSkipCoachTour = () => {
+    setIsCoachTourOpen(false);
+    writeCoachTourDone(true);
+  };
+
   if (fatalCloudError) {
     throw fatalCloudError;
   }
@@ -2539,6 +2582,7 @@ export default function App() {
         notificationsCount={appNotifications.length}
         openNotificationsModal={openNotificationsModal}
         openSettingsModal={openSettingsModal}
+        onOpenJttGuide={() => setIsJttGuideOpen(true)}
         isDarkMode={isDarkMode}
         theme={theme}
       />
@@ -2590,6 +2634,18 @@ export default function App() {
                   <span className="hidden sm:inline">View-Only</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setIsJttGuideOpen(true)}
+                aria-label="JTT Guide & Weekly Checklist"
+                className={`w-10 h-10 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                  isDarkMode
+                    ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
+                    : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700 shadow-2xs'
+                }`}
+              >
+                <HelpCircle className="w-[18px] h-[18px]" />
+              </button>
               <button
                 type="button"
                 onClick={openNotificationsModal}
@@ -2680,6 +2736,18 @@ export default function App() {
               )}
               <button
                 type="button"
+                onClick={() => setIsJttGuideOpen(true)}
+                aria-label="JTT Guide & Weekly Checklist"
+                className={`w-8 h-8 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                  isDarkMode
+                    ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
+                    : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
+                }`}
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
                 onClick={openNotificationsModal}
                 aria-label={
                   hasUnreadNotificationDot
@@ -2754,6 +2822,14 @@ export default function App() {
                   setActiveSlotPicker({ courtId, slotIdx });
                 }}
                 onOpenCourtScorecard={(courtId) => setActiveScorecardCourtId(courtId)}
+                showWeeklyChecklist={!isWeeklyChecklistDismissed}
+                onDismissWeeklyChecklist={() => {
+                  setIsWeeklyChecklistDismissed(true);
+                  writeWeeklyGuideDismissed(true);
+                  showToast('Checklist hidden — tap ? anytime to bring it back');
+                }}
+                onOpenJttGuide={() => setIsJttGuideOpen(true)}
+                onStartTour={startCoachTour}
                 isDarkMode={isDarkMode}
                 theme={theme}
                 ui={ui}
@@ -2798,6 +2874,7 @@ export default function App() {
                 getPlayerRsvpUrl={(playerId?: string) =>
                   activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId, playerId) : ''
                 }
+                onOpenJttGuide={() => setIsJttGuideOpen(true)}
                 isDarkMode={isDarkMode}
                 theme={theme}
                 ui={ui}
@@ -2825,6 +2902,7 @@ export default function App() {
                 removeCourt={removeCourt}
                 handleSwapTap={handleSwapTap}
                 onLineupDrop={handleLineupDrop}
+                onOpenJttGuide={() => setIsJttGuideOpen(true)}
                 isDarkMode={isDarkMode}
                 theme={theme}
                 ui={ui}
@@ -3022,6 +3100,8 @@ export default function App() {
             onApplyUpdate={() => {
               void applyUpdate();
             }}
+            onOpenJttGuide={() => setIsJttGuideOpen(true)}
+            onStartTour={startCoachTour}
             showToast={showToast}
             onClose={() => setIsSettingsOpen(false)}
             isDarkMode={isDarkMode}
@@ -3030,6 +3110,54 @@ export default function App() {
             ui={ui}
           />
       )}
+
+      {/* JTT COACH QUICK GUIDE & LIVE CHECKLIST MODAL */}
+      <JttGuideModal
+        isOpen={isJttGuideOpen}
+        onClose={() => setIsJttGuideOpen(false)}
+        activeTeam={activeTeam}
+        isTeamLogged={isTeamLogged}
+        onGoDetailsOrRsvp={(mode) => {
+          setCheckInSubTab(mode);
+          navigateStep(1);
+        }}
+        onGoLineup={() => navigateStep(2)}
+        onGoShareOrScore={(subTab) => {
+          setExportSubTab(subTab);
+          navigateStep(3);
+        }}
+        onGoLogOrReset={() => {
+          if (isTeamLogged) {
+            openResetConfirmModal();
+          } else {
+            logActiveTeamFromScorecard();
+          }
+        }}
+        onStartTour={startCoachTour}
+        isChecklistDismissed={isWeeklyChecklistDismissed}
+        onToggleChecklistVisibility={() => {
+          const next = !isWeeklyChecklistDismissed;
+          setIsWeeklyChecklistDismissed(next);
+          writeWeeklyGuideDismissed(next);
+          showToast(next ? 'Checklist bar hidden on Home' : 'Checklist bar shown on Home');
+        }}
+        isDarkMode={isDarkMode}
+        theme={theme}
+        ui={ui}
+      />
+
+      {/* INTERACTIVE 6-STEP COACH SPOTLIGHT TOUR */}
+      <CoachTourOverlay
+        isOpen={isCoachTourOpen}
+        stepIndex={coachTourStep}
+        onStepChange={setCoachTourStep}
+        onFinish={handleFinishCoachTour}
+        onSkip={handleSkipCoachTour}
+        onNavigateToStep={handleTourNavigate}
+        isDarkMode={isDarkMode}
+        theme={theme}
+        ui={ui}
+      />
 
       {/* IN-APP COACH PREVIEW OF PARENT RSVP PAGE */}
       {isRsvpPreviewOpen && activeTeam.rsvpPollId && (

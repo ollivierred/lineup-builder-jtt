@@ -19,6 +19,7 @@ import {
   hasPlayerNameTag
 } from '../utils/teamHelpers';
 import { ArrowRight, Copy, Eye, LinkIcon, Lock, Phone, RefreshCw, Unlock } from './Icons';
+import { JttHelpTip } from './JttGuide';
 import { MatchDatePicker } from './MatchDatePicker';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from './MessageTools';
 
@@ -224,6 +225,7 @@ interface CheckInTabProps {
   onCopyRsvpLink: () => void;
   onPreviewRsvp: () => void;
   getPlayerRsvpUrl: (playerId?: string) => string;
+  onOpenJttGuide?: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -260,6 +262,7 @@ export function CheckInTab({
   onCopyRsvpLink,
   onPreviewRsvp,
   getPlayerRsvpUrl,
+  onOpenJttGuide,
   isDarkMode,
   theme,
   ui
@@ -384,6 +387,7 @@ export function CheckInTab({
         >
           {/* LEFT COLS: STRUCTURED MATCH DETAILS WORKSPACE */}
           <section
+            data-tour="checkin-details"
             className={`lg:col-span-7 xl:col-span-8 w-full rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 xl:p-10 space-y-5 phone-landscape:space-y-3 ${cardSurface} lg:bg-transparent`}
           >
             <div className={`flex items-start justify-between gap-2.5 lg:pb-4 lg:border-b ${borderLineClass}`}>
@@ -486,7 +490,17 @@ export function CheckInTab({
                     />
                   </div>
                   <div className="block min-w-0">
-                    <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
+                      <JttHelpTip
+                        title="Home vs. Away in JTT"
+                        body="Home teams record and submit the official game scorecard. Choosing Away hides score entry while still letting you send lineups and log your W/L/T record."
+                        align="right"
+                        isDarkMode={isDarkMode}
+                        theme={theme}
+                        onOpenFullGuide={onOpenJttGuide}
+                      />
+                    </div>
                     <div
                       role="group"
                       aria-label="Home or Away"
@@ -838,7 +852,10 @@ export function CheckInTab({
               )}
 
               {/* ONE-TAP PARENT RSVP LINK BAR */}
-              <div className={`rounded-xl border p-3 space-y-2.5 shrink-0 ${mutedSurface}`}>
+              <div
+                data-tour="checkin-rsvp"
+                className={`rounded-xl border p-3 space-y-2.5 shrink-0 ${mutedSurface}`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">

@@ -23,6 +23,7 @@ import {
   Download,
   GoogleDrive,
   GoogleG,
+  HelpCircle,
   LayoutGrid,
   Lock,
   MessageSquare,
@@ -32,6 +33,7 @@ import {
   RefreshCw,
   RotateCcw,
   Share,
+  Sparkles,
   Sun,
   Trash,
   Upload,
@@ -95,6 +97,8 @@ interface SettingsModalProps {
   lastUpdateCheckAt: number | null;
   onCheckForUpdates: () => void;
   onApplyUpdate: () => void;
+  onOpenJttGuide: () => void;
+  onStartTour: () => void;
   showToast: (msg: string) => void;
   onClose: () => void;
   isDarkMode: boolean;
@@ -175,6 +179,8 @@ export function SettingsModal({
   lastUpdateCheckAt,
   onCheckForUpdates,
   onApplyUpdate,
+  onOpenJttGuide,
+  onStartTour,
   showToast,
   onClose,
   isDarkMode,
@@ -665,6 +671,40 @@ export function SettingsModal({
                       {isCheckingUpdate ? 'Checking' : 'Check'}
                     </span>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onStartTour();
+                  }}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                >
+                  <Sparkles className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[15px] font-semibold truncate">Interactive Coach Tour</div>
+                    <div className={`text-xs truncate ${rowMetaTone}`}>
+                      6-step guided walkthrough with live tooltips
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenJttGuide();
+                  }}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                >
+                  <HelpCircle className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[15px] font-semibold truncate">JTT Quick Guide</div>
+                    <div className={`text-xs truncate ${rowMetaTone}`}>
+                      Weekly checklist, split hours, defaults &amp; terms
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
               </div>
 
