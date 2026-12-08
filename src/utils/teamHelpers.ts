@@ -736,6 +736,14 @@ export const applyTemplateTags = (tpl: string, team: Team, rsvpUrl?: string): st
     text = text.replace(/\n{0,2}Matchplay \/ Subs:?\s*\n(?:\[Subs\]|\{Subs\})(?=\n|$)/i, '');
   }
 
+  // If no RSVP link is active, cleanly omit standalone "Quick Confirm: [RSVP Link]" / "RSVP: [RSVP Link]" lines
+  if (!cleanRsvpUrl) {
+    text = text.replace(
+      /(?:^|\n{1,2})(?:(?:Quick\s+)?(?:Confirm|RSVP(?:\s+Link)?)\s*:?\s*)?(?:\[RSVP(?:\s+Link)?\]|\{RsvpLink\})[ \t]*(?=\n|$)/gi,
+      ''
+    );
+  }
+
   return text
     .replace(/\[Team\]|\{Team\}/g, team.name || 'My JTT Team')
     .replace(/\[Date\]|\{Date\}/g, m.date || 'TBD')
@@ -757,7 +765,7 @@ export const attachRsvpLinkToMessage = (message: string, tpl: string, rsvpUrl?: 
   const cleanUrl = (rsvpUrl || '').trim();
   if (!cleanUrl) return message;
   if (hasRsvpLinkTag(tpl) || message.includes(cleanUrl)) return message;
-  return `${message}\n\nQuick RSVP (no login needed):\n${cleanUrl}`;
+  return `${message}\n\nQuick Confirm: ${cleanUrl}`;
 };
 
 export const buildCoachTextMessage = (team: Team): string => {

@@ -313,8 +313,14 @@ describe('teamHelpers', () => {
       'Hi! Can your player make Sunday?',
       url
     );
-    expect(appended).toContain('Quick RSVP (no login needed):');
-    expect(appended).toContain(url);
+    expect(appended).toBe(`Hi! Can your player make Sunday?\n\nQuick Confirm: ${url}`);
+
+    const omittedWhenNoLink = applyTemplateTags(
+      'Is [<First Name/>] available?\n\nQuick Confirm: [RSVP Link]',
+      team,
+      ''
+    );
+    expect(omittedWhenNoLink).toBe('Is [<First Name/>] available?');
 
     const personalized = buildPersonalizedCheckInMessage(
       'Hi [First Name]! Checking availability vs [Opponent]',
@@ -323,7 +329,7 @@ describe('teamHelpers', () => {
       personalUrl
     );
     expect(personalized).toContain('Hi Jordan!');
-    expect(personalized).toContain(personalUrl);
+    expect(personalized).toContain(`Quick Confirm: ${personalUrl}`);
   });
 
   it('preserves rsvpPollId and player RSVP metadata across normalization and cloud sanitization, and builds zero-PII poll rosters', () => {

@@ -41,6 +41,16 @@ export const LEGACY_DEFAULT_AVAILABILITY_TEMPLATES: readonly string[] = [
     'Singles at [Singles]',
     '',
     'Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
+  ].join('\n'),
+  [
+    'JTT Availability for [Date]',
+    '',
+    'Opponent: [Opponent]',
+    'Location: [Location] ([Home/Away])',
+    'Check-in: [Check-In]',
+    'Doubles: [Doubles] / Singles: [Singles]',
+    '',
+    'Is [<First Name/>] available? Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
   ].join('\n')
 ];
 
@@ -95,7 +105,9 @@ export const DEFAULT_AVAILABILITY_TEMPLATE = [
   'Check-in: [Check-In]',
   'Doubles: [Doubles] / Singles: [Singles]',
   '',
-  'Is [<First Name/>] available? Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
+  'Is [<First Name/>] available? Please confirm by Thursday so I can finalize the lineup. Thanks!',
+  '',
+  'Quick Confirm: [RSVP Link]'
 ].join('\n');
 
 export const DEFAULT_FOLLOWUP_TEMPLATE = [

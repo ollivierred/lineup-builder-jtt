@@ -57,7 +57,6 @@ interface LineupTabProps {
   removeCourt: (courtId: string) => void;
   handleSwapTap: (courtId: string, slotIdx: number) => void;
   onLineupDrop: (source: LineupDragSource, target: LineupDropTarget) => void;
-  hasTopTeamBar?: boolean;
   onOpenJttGuide?: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
@@ -84,7 +83,6 @@ export function LineupTab({
   removeCourt,
   handleSwapTap,
   onLineupDrop,
-  hasTopTeamBar = false,
   onOpenJttGuide,
   isDarkMode,
   theme,
@@ -965,11 +963,7 @@ export function LineupTab({
         {/* RIGHT COLS: BENCH / SUBS DUGOUT TOWER ON DESKTOP (lg+) */}
         <section
           data-drop-subs="true"
-          className={`lg:col-span-3 min-w-0 ${
-            hasTopTeamBar
-              ? 'scroll-mt-[calc(7rem+env(safe-area-inset-top))]'
-              : 'scroll-mt-[calc(4.25rem+env(safe-area-inset-top))]'
-          } lg:scroll-mt-4 phone-landscape:scroll-mt-4 flex flex-col rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden transition-all ${cardSurface} ${
+          className={`lg:col-span-3 min-w-0 scroll-mt-[calc(4.25rem+env(safe-area-inset-top))] lg:scroll-mt-4 phone-landscape:scroll-mt-4 flex flex-col rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden transition-all ${cardSurface} ${
             isDarkMode ? 'lg:bg-[#0F1B2E] lg:text-white' : 'lg:bg-[#F4F6FA] lg:text-slate-900'
           }`}
           style={
@@ -1112,11 +1106,7 @@ export function LineupTab({
         <div
           role="status"
           aria-live="polite"
-          className={`fixed inset-x-0 phone-landscape:left-[calc(4rem+env(safe-area-inset-left))] lg:left-56 xl:left-64 ${
-            hasTopTeamBar
-              ? 'top-[calc(6.25rem+env(safe-area-inset-top))]'
-              : 'top-[calc(3.5rem+env(safe-area-inset-top))]'
-          } phone-landscape:top-2 lg:top-14 z-[45] px-3.5 md:px-6 xl:px-8 pt-2 phone-landscape:pt-0 lg:pt-0 pointer-events-none`}
+          className="fixed inset-x-0 phone-landscape:left-[calc(4rem+env(safe-area-inset-left))] lg:left-56 xl:left-64 top-[calc(3.5rem+env(safe-area-inset-top))] phone-landscape:top-2 lg:top-14 z-[45] px-3.5 md:px-6 xl:px-8 pt-2 phone-landscape:pt-0 lg:pt-0 pointer-events-none"
         >
           <div
             className="max-w-lg md:max-w-3xl phone-landscape:max-w-none lg:max-w-none mx-auto px-4 py-2.5 rounded-2xl border shadow-xl flex items-center justify-between gap-3"

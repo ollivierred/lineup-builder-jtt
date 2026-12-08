@@ -2,16 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AppTheme, CheckInSubTab, ExportSubTab, StepId, UiStyles } from '../types';
 import { ChevronLeft, ChevronRight, X } from './Icons';
 
-export const COACH_TOUR_DONE_KEY = 'jtt_coach_tour_done_v1';
-
-export const readCoachTourDone = (): boolean => {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(COACH_TOUR_DONE_KEY) === '1';
-  } catch {
-    return false;
-  }
-};
+const COACH_TOUR_DONE_KEY = 'jtt_coach_tour_done_v1';
 
 export const writeCoachTourDone = (done: boolean): void => {
   if (typeof window === 'undefined') return;

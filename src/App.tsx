@@ -2815,7 +2815,6 @@ export default function App() {
                   sessionLoggedTeamIds={sessionLoggedTeamIds}
                   isDarkMode={isDarkMode}
                   theme={theme}
-                  variant="landscape"
                 />
               ) : (
                 <div className="flex items-center gap-2 min-w-0">
