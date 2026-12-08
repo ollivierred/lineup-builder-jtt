@@ -340,11 +340,24 @@ export function ParentRsvpPage({
                   )}
                 </div>
 
-                <p className="text-center text-xs font-semibold text-slate-500">
-                  {isPreview
-                    ? 'Preview complete — tap × above to return to your team.'
-                    : "You're all set — you can safely close this page."}
-                </p>
+                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3.5 py-2.5 text-center">
+                  <p className="text-xs font-bold text-emerald-900">
+                    {isPreview
+                      ? 'Preview complete — tap Close Preview below to return to your team.'
+                      : "You're all set — you can close this tab or switch back to your messages."}
+                  </p>
+                </div>
+
+                {isPreview && onClosePreview && (
+                  <button
+                    type="button"
+                    onClick={onClosePreview}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-black tracking-tight shadow-sm transition active:scale-[0.99]"
+                    style={{ backgroundColor: THEME.dark900, color: THEME.accent400 }}
+                  >
+                    Close Preview
+                  </button>
+                )}
 
                 <div className="pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
@@ -364,7 +377,7 @@ export function ParentRsvpPage({
                     }}
                     className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
                   >
-                    RSVP Another Player
+                    Confirm Another Player
                   </button>
                 </div>
               </div>
@@ -614,7 +627,7 @@ export function ParentRsvpPage({
                       : undefined
                   }
                 >
-                  {isSubmitting ? 'Saving…' : 'Submit RSVP'}
+                  {isSubmitting ? 'Saving…' : 'Confirm'}
                 </button>
               </div>
             )}
