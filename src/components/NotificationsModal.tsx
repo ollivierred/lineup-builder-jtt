@@ -327,14 +327,14 @@ export function NotificationsModal({
                 </div>
                 <p className={`text-[11px] leading-snug mt-0.5 ${subtleText}`}>
                   {isPushActive
-                    ? 'Alerts fire on RSVP updates, lineup drops & urgent match deadlines while open.'
+                    ? 'Active for RSVPs, lineup drops & urgent match alerts while open.'
                     : isPushBlocked
-                      ? 'Notifications are blocked in your browser settings for this site.'
+                      ? 'Blocked in browser settings for this site.'
                       : notificationSupport.isIOSBrowserTab
-                        ? 'Add this app to your iPhone Home Screen first to enable iOS notifications.'
+                        ? 'Add to your iPhone Home Screen first to enable alerts.'
                         : !notificationSupport.supported
-                          ? 'Browser notifications are not supported on this device.'
-                          : 'Get instant alerts on parent RSVPs, lineup drops & urgent match tasks.'}
+                          ? 'Not supported on this browser.'
+                          : 'Get alerts for RSVPs, lineup drops & urgent tasks.'}
                 </p>
               </div>
               {isPushActive ? (
@@ -367,17 +367,17 @@ export function NotificationsModal({
                     {
                       key: 'rsvpUpdates' as const,
                       label: 'Parent RSVPs & Changes',
-                      desc: 'New confirmations, status flips, and parent notes'
+                      desc: 'Confirmations, status changes & notes'
                     },
                     {
                       key: 'lineupDrops' as const,
                       label: 'Lineup-Breaking Drops',
-                      desc: 'Assigned player switches to OUT or 1-hour only'
+                      desc: 'Assigned player switches to OUT or 1-hr only'
                     },
                     {
                       key: 'urgentReminders' as const,
                       label: 'Urgent Match Reminders',
-                      desc: 'Daily ping when a match is within 48 hrs with open tasks'
+                      desc: 'Daily ping within 48 hrs when tasks stay open'
                     }
                   ] as const
                 ).map((item) => {
@@ -460,7 +460,7 @@ export function NotificationsModal({
               </div>
               <p className="text-sm font-semibold">You&apos;re all caught up</p>
               <p className={`text-xs mt-1 max-w-[260px] ${subtleText}`}>
-                Parent RSVPs, lineup changes, urgent match reminders, and app updates will appear here.
+                RSVPs, lineup alerts, and updates appear here.
               </p>
             </div>
           ) : (

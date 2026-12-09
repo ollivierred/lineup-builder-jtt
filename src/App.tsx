@@ -1,25 +1,40 @@
 import type { User } from 'firebase/auth';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, MouseEvent as ReactMouseEvent, TouchEvent } from 'react';
 import { BottomDock } from './components/BottomDock';
 import { CheckInTab } from './components/CheckInTab';
-import { CoachTourOverlay, writeCoachTourDone } from './components/CoachTour';
-import type { CoachTourStep } from './components/CoachTour';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
 import { Bell, HelpCircle, Lock, Settings, TennisBall } from './components/Icons';
-import { JttGuideModal, readWeeklyGuideDismissed, writeWeeklyGuideDismissed } from './components/JttGuide';
 import { LineupTab } from './components/LineupTab';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
-import { ResetWeekModal, ScorecardCourtDrawer, SlotPickerModal } from './components/Modals';
 import type { WrapUpWeekOptions } from './components/Modals';
-import { NotificationsModal } from './components/NotificationsModal';
 import type { AppNotification } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/PWAControls';
-import { ParentRsvpPage } from './components/ParentRsvpPage';
-import { SettingsModal } from './components/SettingsModal';
 import { TeamSwitcherBar } from './components/TeamSwitcherBar';
+
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const NotificationsModal = lazy(() =>
+  import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal }))
+);
+const JttGuideModal = lazy(() =>
+  import('./components/JttGuide').then((m) => ({ default: m.JttGuideModal }))
+);
+const ParentRsvpPage = lazy(() =>
+  import('./components/ParentRsvpPage').then((m) => ({ default: m.ParentRsvpPage }))
+);
+const ResetWeekModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ResetWeekModal }))
+);
+const SlotPickerModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.SlotPickerModal }))
+);
+const ScorecardCourtDrawer = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.ScorecardCourtDrawer }))
+);
 import {
   ACTIVE_WORKSPACE_KEY,
   DARK_MODE_KEY,
@@ -222,11 +237,6 @@ export default function App() {
   const [isRsvpBusy, setIsRsvpBusy] = useState(false);
   const [isRsvpPreviewOpen, setIsRsvpPreviewOpen] = useState(false);
   const [isJttGuideOpen, setIsJttGuideOpen] = useState(false);
-  const [isCoachTourOpen, setIsCoachTourOpen] = useState(false);
-  const [coachTourStep, setCoachTourStep] = useState(0);
-  const [isWeeklyChecklistDismissed, setIsWeeklyChecklistDismissed] = useState<boolean>(() =>
-    readWeeklyGuideDismissed()
-  );
   const [lastDeletedMatch, setLastDeletedMatch] = useState<{
     teamId: string;
     index: number;
@@ -2838,8 +2848,8 @@ export default function App() {
           : `${pastDueTeams.length} Past Matches to Log`,
       message:
         pastDueTeams.length === 1
-          ? `${first.team.name} (${first.team.matchInfo.date}) has passed. Log results and reset for next week.`
-          : `${formatTeamNames(pastDueTeams.map((s) => s.team.name))} have past matches waiting to be logged and reset.`,
+          ? `${first.team.name} (${first.team.matchInfo.date}) passed — log results and reset.`
+          : `${formatTeamNames(pastDueTeams.map((s) => s.team.name))} have past matches to log and reset.`,
       tone: 'amber',
       badge: 'Overdue',
       actionLabel: 'Review & Reset',
@@ -2885,7 +2895,7 @@ export default function App() {
         quietPendingCount === 1
           ? '1 Pending Check-In'
           : `${quietPendingCount} Pending Check-Ins`,
-      message: `Players still marked ? in ${teamList}. Send a quick 1-on-1 follow-up text.`,
+      message: `Still marked ? in ${teamList}. Send a quick follow-up.`,
       tone: 'neutral',
       actionLabel: 'Follow Up',
       onAction: () => {
@@ -2907,7 +2917,7 @@ export default function App() {
         totalMissingPhones === 1
           ? '1 Missing Contact Number'
           : `${totalMissingPhones} Missing Contact Numbers`,
-      message: `Active players in ${teamList} don't have a phone number saved for SMS check-ins.`,
+      message: `Some active players in ${teamList} have no phone saved.`,
       tone: 'neutral',
       actionLabel: 'Add Phones',
       onAction: () => {
@@ -2922,7 +2932,7 @@ export default function App() {
       id: 'recently-deleted',
       group: 'reminder',
       title: 'Recently Deleted Matches',
-      message: `${totalDeletedMatches} deleted ${totalDeletedMatches === 1 ? 'match' : 'matches'} can be restored from Match History for 30 days.`,
+      message: `${totalDeletedMatches} deleted ${totalDeletedMatches === 1 ? 'match' : 'matches'} can be restored in History for 30 days.`,
       tone: 'neutral',
       actionLabel: 'View History',
       onAction: () => {
@@ -2937,7 +2947,7 @@ export default function App() {
       id: 'local-backup-nudge',
       group: 'reminder',
       title: 'Local-Only Storage',
-      message: 'Your rosters and match history are stored only on this device. Export a backup or sign in with Google to sync.',
+      message: 'Saved on this device only. Export a backup or sign in with Google to sync.',
       tone: 'neutral',
       actionLabel: 'Open Backups',
       onAction: () => {
@@ -3005,7 +3015,7 @@ export default function App() {
   const handleSendTestNotification = async () => {
     const sent = await sendLocalPushNotification({
       title: `JTT Lineup Alerts Active (${activeTeam.name})`,
-      body: "You'll get notified here when parents RSVP, change availability, or leave a note.",
+      body: 'Alerts for RSVPs, lineup drops, and notes will appear here.',
       tag: 'jtt-test-alert',
       teamId: activeTeam.id,
       step: 1,
@@ -3108,40 +3118,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urgentReminderKey, notificationPrefs.enabled, notificationPrefs.urgentReminders, notificationSupport.permission]);
 
-  const startCoachTour = () => {
-    setIsSettingsOpen(false);
-    setIsJttGuideOpen(false);
-    setIsNotificationsOpen(false);
-    setIsResetModalOpen(false);
-    setOpenCourtMenuId(null);
-    setCoachTourStep(0);
-    setIsCoachTourOpen(true);
-  };
-
-  const handleTourNavigate = (tourStep: CoachTourStep) => {
-    navigateStep(tourStep.step);
-    if (tourStep.checkInSubTab) {
-      setCheckInSubTab(tourStep.checkInSubTab);
-    }
-    if (tourStep.exportSubTab) {
-      setExportSubTab(tourStep.exportSubTab);
-      if (tourStep.exportSubTab === 'messages') {
-        setExportMessageMode('lineup');
-      }
-    }
-  };
-
-  const handleFinishCoachTour = () => {
-    setIsCoachTourOpen(false);
-    writeCoachTourDone(true);
-    showToast("Tour complete — you're ready for match day!");
-  };
-
-  const handleSkipCoachTour = () => {
-    setIsCoachTourOpen(false);
-    writeCoachTourDone(true);
-  };
-
   if (fatalCloudError) {
     throw fatalCloudError;
   }
@@ -3210,7 +3186,7 @@ export default function App() {
                   type="button"
                   onClick={() => openSettingsModal('hub')}
                   aria-label="View-Only Mode is active. Open Settings to unlock."
-                  className="min-h-[36px] px-2.5 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
+                  className="min-h-[44px] px-3 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
                 >
                   <Lock className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">View-Only</span>
@@ -3220,13 +3196,13 @@ export default function App() {
                 type="button"
                 onClick={() => setIsJttGuideOpen(true)}
                 aria-label="JTT Guide & Weekly Checklist"
-                className={`w-10 h-10 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                className={`w-11 h-11 rounded-full border flex items-center justify-center transition active:scale-95 ${
                   isDarkMode
                     ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
                     : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700 shadow-2xs'
                 }`}
               >
-                <HelpCircle className="w-[18px] h-[18px]" />
+                <HelpCircle className="w-[19px] h-[19px]" />
               </button>
               <button
                 type="button"
@@ -3236,17 +3212,17 @@ export default function App() {
                     ? `Notifications (${appNotifications.length} active)`
                     : 'Notifications'
                 }
-                className={`relative w-10 h-10 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                className={`relative w-11 h-11 rounded-full border flex items-center justify-center transition active:scale-95 ${
                   isDarkMode
                     ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
                     : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700 shadow-2xs'
                 }`}
               >
-                <Bell className="w-[18px] h-[18px]" />
+                <Bell className="w-[19px] h-[19px]" />
                 {hasUnreadNotificationDot && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0B192C]"
+                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0B192C]"
                   />
                 )}
               </button>
@@ -3254,14 +3230,14 @@ export default function App() {
                 type="button"
                 onClick={() => openSettingsModal('hub')}
                 aria-label="Settings"
-                className={`w-10 h-10 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                className={`w-11 h-11 rounded-full border flex items-center justify-center transition active:scale-95 ${
                   isDarkMode
                     ? 'bg-white/10 hover:bg-white/15 border-white/15'
                     : 'bg-[#0B192C] hover:bg-[#132542] border-[#0B192C] shadow-2xs'
                 }`}
                 style={{ color: theme.accent400 }}
               >
-                <Settings className="w-[18px] h-[18px]" />
+                <Settings className="w-[19px] h-[19px]" />
               </button>
             </div>
           </div>
@@ -3309,7 +3285,7 @@ export default function App() {
                   type="button"
                   onClick={() => openSettingsModal('hub')}
                   aria-label="View-Only Mode is active. Open Settings to unlock."
-                  className="h-8 px-2.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
+                  className="h-9 px-2.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
                 >
                   <Lock className="w-3 h-3 shrink-0" />
                   <span>View-Only</span>
@@ -3319,7 +3295,7 @@ export default function App() {
                 type="button"
                 onClick={() => setIsJttGuideOpen(true)}
                 aria-label="JTT Guide & Weekly Checklist"
-                className={`w-8 h-8 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 ${
                   isDarkMode
                     ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
                     : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
@@ -3335,7 +3311,7 @@ export default function App() {
                     ? `Notifications (${appNotifications.length} active)`
                     : 'Notifications'
                 }
-                className={`relative w-8 h-8 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 ${
                   isDarkMode
                     ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
                     : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
@@ -3345,7 +3321,7 @@ export default function App() {
                 {hasUnreadNotificationDot && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"
+                    className="absolute top-2 right-2 w-2 h-2 rounded-full"
                     style={{
                       backgroundColor: isDarkMode ? theme.accent400 : '#059669'
                     }}
@@ -3356,7 +3332,7 @@ export default function App() {
                 type="button"
                 onClick={() => openSettingsModal('hub')}
                 aria-label="Settings"
-                className={`w-8 h-8 rounded-full border flex items-center justify-center transition active:scale-95 ${
+                className={`w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 ${
                   isDarkMode
                     ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
                     : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
@@ -3403,14 +3379,6 @@ export default function App() {
                   setActiveSlotPicker({ courtId, slotIdx });
                 }}
                 onOpenCourtScorecard={(courtId) => setActiveScorecardCourtId(courtId)}
-                showWeeklyChecklist={!isWeeklyChecklistDismissed}
-                onDismissWeeklyChecklist={() => {
-                  setIsWeeklyChecklistDismissed(true);
-                  writeWeeklyGuideDismissed(true);
-                  showToast('Checklist hidden — tap ? anytime to bring it back');
-                }}
-                onOpenJttGuide={() => setIsJttGuideOpen(true)}
-                onStartTour={startCoachTour}
                 isDarkMode={isDarkMode}
                 theme={theme}
                 ui={ui}
@@ -3457,8 +3425,8 @@ export default function App() {
                 }}
                 onCopyRsvpLink={handleCopyRsvpLink}
                 onPreviewRsvp={() => setIsRsvpPreviewOpen(true)}
-                getPlayerRsvpUrl={(playerId?: string) =>
-                  activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId, playerId) : ''
+                getPlayerRsvpUrl={(playerIdOrIds?: string | string[]) =>
+                  activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId, playerIdOrIds) : ''
                 }
                 onOpenJttGuide={() => setIsJttGuideOpen(true)}
                 isDarkMode={isDarkMode}
@@ -3570,82 +3538,82 @@ export default function App() {
         ui={ui}
       />
 
-      {/* MODALS & DRAWERS */}
+      {/* MODALS & DRAWERS (LAZY-LOADED ON DEMAND) */}
+      <Suspense fallback={null}>
+        {isResetModalOpen && (
+          <ResetWeekModal
+            teams={appState.teams}
+            selectedResetTeamIds={selectedResetTeamIds}
+            setSelectedResetTeamIds={setSelectedResetTeamIds}
+            toggleResetTeamSelection={toggleResetTeamSelection}
+            sessionLoggedTeamIds={sessionLoggedTeamIds}
+            confirmFullReset={confirmFullReset}
+            onClose={() => setIsResetModalOpen(false)}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
 
-      {isResetModalOpen && (
-        <ResetWeekModal
-          teams={appState.teams}
-          selectedResetTeamIds={selectedResetTeamIds}
-          setSelectedResetTeamIds={setSelectedResetTeamIds}
-          toggleResetTeamSelection={toggleResetTeamSelection}
-          sessionLoggedTeamIds={sessionLoggedTeamIds}
-          confirmFullReset={confirmFullReset}
-          onClose={() => setIsResetModalOpen(false)}
-          isDarkMode={isDarkMode}
-          theme={theme}
-          ui={ui}
-        />
-      )}
+        {activeSlotPicker && activeSlotCourt && (
+          <SlotPickerModal
+            activeTeam={activeTeam}
+            activeSlotPicker={activeSlotPicker}
+            activeSlotCourt={activeSlotCourt}
+            playerStats={playerStats}
+            assignPlayerToSlot={assignPlayerToSlot}
+            onToggleCourtDefault={() => toggleCourtDefault(activeSlotCourt.id)}
+            onClose={() => setActiveSlotPicker(null)}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
 
-      {activeSlotPicker && activeSlotCourt && (
-        <SlotPickerModal
-          activeTeam={activeTeam}
-          activeSlotPicker={activeSlotPicker}
-          activeSlotCourt={activeSlotCourt}
-          playerStats={playerStats}
-          assignPlayerToSlot={assignPlayerToSlot}
-          onToggleCourtDefault={() => toggleCourtDefault(activeSlotCourt.id)}
-          onClose={() => setActiveSlotPicker(null)}
-          isDarkMode={isDarkMode}
-          theme={theme}
-          ui={ui}
-        />
-      )}
+        {activeCourtDrawer && (
+          <ScorecardCourtDrawer
+            activeTeam={activeTeam}
+            activeCourtDrawer={activeCourtDrawer}
+            updateCourtById={updateCourtById}
+            onToggleCourtDefault={
+              !isActiveLineupLocked ? () => toggleCourtDefault(activeCourtDrawer.id) : undefined
+            }
+            onClose={() => setActiveScorecardCourtId(null)}
+            ui={ui}
+          />
+        )}
 
-      {activeCourtDrawer && (
-        <ScorecardCourtDrawer
-          activeTeam={activeTeam}
-          activeCourtDrawer={activeCourtDrawer}
-          updateCourtById={updateCourtById}
-          onToggleCourtDefault={
-            !isActiveLineupLocked ? () => toggleCourtDefault(activeCourtDrawer.id) : undefined
-          }
-          onClose={() => setActiveScorecardCourtId(null)}
-          ui={ui}
-        />
-      )}
+        {isNotificationsOpen && (
+          <NotificationsModal
+            notifications={appNotifications}
+            rsvpActivity={rsvpActivity}
+            onOpenActivityItem={handleOpenActivityItem}
+            onClearRsvpActivity={() => setRsvpActivity([])}
+            notificationPrefs={notificationPrefs}
+            notificationSupport={notificationSupport}
+            onEnablePushNotifications={() => {
+              void handleEnablePushNotifications();
+            }}
+            onDisablePushNotifications={handleDisablePushNotifications}
+            onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
+            onSendTestNotification={() => {
+              void handleSendTestNotification();
+            }}
+            updateAvailable={updateAvailable}
+            isCheckingUpdate={isCheckingUpdate}
+            lastUpdateCheckAt={lastUpdateCheckAt}
+            onCheckForUpdates={() => {
+              void handleCheckForUpdates();
+            }}
+            onClose={() => setIsNotificationsOpen(false)}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
 
-      {isNotificationsOpen && (
-        <NotificationsModal
-          notifications={appNotifications}
-          rsvpActivity={rsvpActivity}
-          onOpenActivityItem={handleOpenActivityItem}
-          onClearRsvpActivity={() => setRsvpActivity([])}
-          notificationPrefs={notificationPrefs}
-          notificationSupport={notificationSupport}
-          onEnablePushNotifications={() => {
-            void handleEnablePushNotifications();
-          }}
-          onDisablePushNotifications={handleDisablePushNotifications}
-          onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
-          onSendTestNotification={() => {
-            void handleSendTestNotification();
-          }}
-          updateAvailable={updateAvailable}
-          isCheckingUpdate={isCheckingUpdate}
-          lastUpdateCheckAt={lastUpdateCheckAt}
-          onCheckForUpdates={() => {
-            void handleCheckForUpdates();
-          }}
-          onClose={() => setIsNotificationsOpen(false)}
-          isDarkMode={isDarkMode}
-          theme={theme}
-          ui={ui}
-        />
-      )}
-
-      {isSettingsOpen && (
-        <SettingsModal
+        {isSettingsOpen && (
+          <SettingsModal
             appState={appState}
             setAppState={setAppState}
             activeTeam={activeTeam}
@@ -3704,7 +3672,6 @@ export default function App() {
               void applyUpdate();
             }}
             onOpenJttGuide={() => setIsJttGuideOpen(true)}
-            onStartTour={startCoachTour}
             showToast={showToast}
             onClose={() => setIsSettingsOpen(false)}
             isDarkMode={isDarkMode}
@@ -3712,74 +3679,53 @@ export default function App() {
             theme={theme}
             ui={ui}
           />
-      )}
+        )}
 
-      {/* JTT COACH QUICK GUIDE & LIVE CHECKLIST MODAL */}
-      <JttGuideModal
-        isOpen={isJttGuideOpen}
-        onClose={() => setIsJttGuideOpen(false)}
-        activeTeam={activeTeam}
-        isTeamLogged={isTeamLogged}
-        onGoDetailsOrRsvp={(mode) => {
-          setCheckInSubTab(mode);
-          navigateStep(1);
-        }}
-        onGoLineup={() => navigateStep(2)}
-        onGoShareOrScore={(subTab) => {
-          setExportSubTab(subTab);
-          navigateStep(3);
-        }}
-        onGoLogOrReset={openResetConfirmModal}
-        onStartTour={startCoachTour}
-        isChecklistDismissed={isWeeklyChecklistDismissed}
-        onToggleChecklistVisibility={() => {
-          const next = !isWeeklyChecklistDismissed;
-          setIsWeeklyChecklistDismissed(next);
-          writeWeeklyGuideDismissed(next);
-          showToast(next ? 'Checklist bar hidden on Home' : 'Checklist bar shown on Home');
-        }}
-        isDarkMode={isDarkMode}
-        theme={theme}
-        ui={ui}
-      />
+        {isJttGuideOpen && (
+          <JttGuideModal
+            onClose={() => setIsJttGuideOpen(false)}
+            activeTeam={activeTeam}
+            isTeamLogged={isTeamLogged}
+            onGoDetailsOrRsvp={(mode) => {
+              setCheckInSubTab(mode);
+              navigateStep(1);
+            }}
+            onGoLineup={() => navigateStep(2)}
+            onGoShareOrScore={(subTab) => {
+              setExportSubTab(subTab);
+              navigateStep(3);
+            }}
+            onGoLogOrReset={openResetConfirmModal}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
 
-      {/* INTERACTIVE 6-STEP COACH SPOTLIGHT TOUR */}
-      <CoachTourOverlay
-        isOpen={isCoachTourOpen}
-        stepIndex={coachTourStep}
-        onStepChange={setCoachTourStep}
-        onFinish={handleFinishCoachTour}
-        onSkip={handleSkipCoachTour}
-        onNavigateToStep={handleTourNavigate}
-        isDarkMode={isDarkMode}
-        theme={theme}
-        ui={ui}
-      />
-
-      {/* IN-APP COACH PREVIEW OF PARENT RSVP PAGE */}
-      {isRsvpPreviewOpen && activeTeam.rsvpPollId && (
-        <ParentRsvpPage
-          pollId={activeTeam.rsvpPollId}
-          previewPoll={
-            activeRsvpPoll || {
-              id: activeTeam.rsvpPollId,
-              ownerId: effectiveWorkspaceOwnerId || '',
-              teamId: activeTeam.id,
-              teamName: activeTeam.name,
-              date: activeTeam.matchInfo.date,
-              opponent: activeTeam.matchInfo.opponent,
-              location: activeTeam.matchInfo.location,
-              homeAway: activeTeam.matchInfo.homeAway,
-              checkInTime: activeTeam.matchInfo.checkInTime,
-              doublesTime: activeTeam.matchInfo.doublesTime,
-              singlesTime: activeTeam.matchInfo.singlesTime,
-              ...buildRsvpPollPlayers(activeTeam),
-              isOpen: true
+        {isRsvpPreviewOpen && activeTeam.rsvpPollId && (
+          <ParentRsvpPage
+            pollId={activeTeam.rsvpPollId}
+            previewPoll={
+              activeRsvpPoll || {
+                id: activeTeam.rsvpPollId,
+                ownerId: effectiveWorkspaceOwnerId || '',
+                teamId: activeTeam.id,
+                teamName: activeTeam.name,
+                date: activeTeam.matchInfo.date,
+                opponent: activeTeam.matchInfo.opponent,
+                location: activeTeam.matchInfo.location,
+                homeAway: activeTeam.matchInfo.homeAway,
+                checkInTime: activeTeam.matchInfo.checkInTime,
+                doublesTime: activeTeam.matchInfo.doublesTime,
+                singlesTime: activeTeam.matchInfo.singlesTime,
+                ...buildRsvpPollPlayers(activeTeam),
+                isOpen: true
+              }
             }
-          }
-          onClosePreview={() => setIsRsvpPreviewOpen(false)}
-        />
-      )}
+            onClosePreview={() => setIsRsvpPreviewOpen(false)}
+          />
+        )}
+      </Suspense>
 
       {/* TOAST NOTIFICATION (WITH OPTIONAL UNDO) */}
       {toastMessage && (

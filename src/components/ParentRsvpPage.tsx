@@ -7,7 +7,7 @@ import {
   readParentRsvpReceipt,
   submitParentRsvpResponse
 } from '../utils/rsvpSync';
-import { Calendar, Check, ChevronRight, Clock, Lock, TennisBall, X } from './Icons';
+import { Calendar, Check, ChevronRight, Clock, Lock, MessageSquare, TennisBall, X } from './Icons';
 
 interface ParentRsvpPageProps {
   pollId: string;
@@ -16,10 +16,34 @@ interface ParentRsvpPageProps {
   onClosePreview?: () => void;
 }
 
+interface FamilyPlayerDraft {
+  status: PlayerStatus | null;
+  availabilityWindow: AvailabilityWindow;
+  note: string;
+  noteOpen: boolean;
+}
+
 const STATUS_LABELS: Record<PlayerStatus, string> = {
   in: 'Playing (IN)',
   out: "Can't Make It (OUT)",
   pending: 'Not Sure Yet'
+};
+
+export const parsePreselectedPlayerIds = (raw?: string): string[] => {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .forEach((id) => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    });
+  return out;
 };
 
 export function ParentRsvpPage({
@@ -32,13 +56,21 @@ export function ParentRsvpPage({
   const [poll, setPoll] = useState<RsvpPoll | null>(previewPoll || null);
   const [loading, setLoading] = useState(!previewPoll);
   const [loadError, setLoadError] = useState('');
+
+  // Single-player mode state
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>('');
   const [status, setStatus] = useState<PlayerStatus | null>(null);
   const [availabilityWindow, setAvailabilityWindow] = useState<AvailabilityWindow>('full');
   const [note, setNote] = useState('');
+  const [submittedReceipt, setSubmittedReceipt] = useState<RsvpResponse | null>(null);
+
+  // Multi-sibling family mode state
+  const [familyPlayerIds, setFamilyPlayerIds] = useState<string[]>([]);
+  const [familyDrafts, setFamilyDrafts] = useState<Record<string, FamilyPlayerDraft>>({});
+  const [familyReceipts, setFamilyReceipts] = useState<RsvpResponse[] | null>(null);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
-  const [submittedReceipt, setSubmittedReceipt] = useState<RsvpResponse | null>(null);
   const [receiptVersion, setReceiptVersion] = useState(0);
 
   useEffect(() => {
@@ -64,14 +96,14 @@ export function ParentRsvpPage({
         if (cancelled) return;
         if (!loaded) {
           setPoll(null);
-          setLoadError('This RSVP link is no longer active. Please ask your coach for a new link.');
+          setLoadError('This RSVP link is inactive. Ask your coach for a new one.');
         } else {
           setPoll(loaded);
         }
       })
       .catch(() => {
         if (cancelled) return;
-        setLoadError('Unable to load match RSVP right now. Please check your connection and try again.');
+        setLoadError('Couldn’t load RSVP right now. Check your connection and retry.');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -82,14 +114,37 @@ export function ParentRsvpPage({
     };
   }, [pollId, previewPoll]);
 
-  useEffect(() => {
-    if (!poll || !preselectedPlayerId) return;
-    if (poll.players.some((p) => p.id === preselectedPlayerId)) {
-      selectPlayer(preselectedPlayerId, poll.id);
-    }
-  }, [poll, preselectedPlayerId]);
+  const initFamilyMode = (ids: string[], activePollId: string) => {
+    const nextDrafts: Record<string, FamilyPlayerDraft> = {};
+    ids.forEach((pid) => {
+      const existing = isPreview ? null : readParentRsvpReceipt(activePollId, pid);
+      if (existing) {
+        nextDrafts[pid] = {
+          status: existing.status,
+          availabilityWindow: existing.availabilityWindow,
+          note: existing.note,
+          noteOpen: Boolean(existing.note)
+        };
+      } else {
+        nextDrafts[pid] = {
+          status: null,
+          availabilityWindow: 'full',
+          note: '',
+          noteOpen: false
+        };
+      }
+    });
+    setSelectedPlayerId('');
+    setSubmittedReceipt(null);
+    setFamilyPlayerIds(ids);
+    setFamilyDrafts(nextDrafts);
+    setFamilyReceipts(null);
+    setSubmitError('');
+  };
 
   const selectPlayer = (playerId: string, activePollId = poll?.id || pollId) => {
+    setFamilyPlayerIds([]);
+    setFamilyReceipts(null);
     setSelectedPlayerId(playerId);
     setSubmitError('');
     setSubmittedReceipt(null);
@@ -105,9 +160,60 @@ export function ParentRsvpPage({
     }
   };
 
-  const selectedPlayer = poll?.players.find((p) => p.id === selectedPlayerId) || null;
+  useEffect(() => {
+    if (!poll || !preselectedPlayerId) return;
+    const requestedIds = parsePreselectedPlayerIds(preselectedPlayerId);
+    const validIds = requestedIds.filter((id) => poll.players.some((p) => p.id === id));
+    if (validIds.length >= 2) {
+      initFamilyMode(validIds, poll.id);
+    } else if (validIds.length === 1) {
+      selectPlayer(validIds[0], poll.id);
+    }
+  }, [poll, preselectedPlayerId]);
 
-  const handleSubmit = async () => {
+  const selectedPlayer = poll?.players.find((p) => p.id === selectedPlayerId) || null;
+  const familyPlayers = poll
+    ? familyPlayerIds
+        .map((id) => poll.players.find((p) => p.id === id))
+        .filter((p): p is RsvpPoll['players'][number] => Boolean(p))
+    : [];
+  const isFamilyMode = familyPlayers.length >= 2;
+
+  const updateFamilyDraft = (playerId: string, patch: Partial<FamilyPlayerDraft>) => {
+    setFamilyDrafts((prev) => {
+      const current = prev[playerId] || {
+        status: null,
+        availabilityWindow: 'full',
+        note: '',
+        noteOpen: false
+      };
+      return {
+        ...prev,
+        [playerId]: { ...current, ...patch }
+      };
+    });
+  };
+
+  const setAllFamilyStatus = (nextStatus: PlayerStatus) => {
+    setFamilyDrafts((prev) => {
+      const next: Record<string, FamilyPlayerDraft> = { ...prev };
+      familyPlayers.forEach((p) => {
+        const current = next[p.id] || {
+          status: null,
+          availabilityWindow: 'full',
+          note: '',
+          noteOpen: false
+        };
+        next[p.id] = {
+          ...current,
+          status: nextStatus
+        };
+      });
+      return next;
+    });
+  };
+
+  const handleSubmitSingle = async () => {
     if (!poll || !selectedPlayer || !status || isSubmitting) return;
     setSubmitError('');
     setIsSubmitting(true);
@@ -136,7 +242,54 @@ export function ParentRsvpPage({
       setSubmittedReceipt(saved);
       setReceiptVersion((v) => v + 1);
     } catch {
-      setSubmitError('Could not save your response. The coach may have closed this RSVP link.');
+      setSubmitError('Couldn’t save—your coach may have closed this link.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSubmitFamily = async () => {
+    if (!poll || !isFamilyMode || isSubmitting) return;
+    const allChosen = familyPlayers.every((p) => Boolean(familyDrafts[p.id]?.status));
+    if (!allChosen) return;
+
+    setSubmitError('');
+    setIsSubmitting(true);
+
+    try {
+      const now = Date.now();
+      if (isPreview) {
+        const previewSaved: RsvpResponse[] = familyPlayers.map((p, idx) => {
+          const draft = familyDrafts[p.id];
+          const st = draft.status as PlayerStatus;
+          return {
+            playerId: p.id,
+            status: st,
+            availabilityWindow: st === 'in' ? draft.availabilityWindow : 'full',
+            note: draft.note.trim().slice(0, 120),
+            updatedAtMs: now + idx
+          };
+        });
+        setFamilyReceipts(previewSaved);
+        return;
+      }
+
+      const savedList = await Promise.all(
+        familyPlayers.map((p) => {
+          const draft = familyDrafts[p.id];
+          const st = draft.status as PlayerStatus;
+          return submitParentRsvpResponse(poll.id, {
+            playerId: p.id,
+            status: st,
+            availabilityWindow: st === 'in' ? draft.availabilityWindow : 'full',
+            note: draft.note.trim().slice(0, 120)
+          });
+        })
+      );
+      setFamilyReceipts(savedList);
+      setReceiptVersion((v) => v + 1);
+    } catch {
+      setSubmitError('Couldn’t save—your coach may have closed this link.');
     } finally {
       setIsSubmitting(false);
     }
@@ -149,6 +302,11 @@ export function ParentRsvpPage({
         { label: '2nd Hr', value: poll.singlesTime }
       ].filter((item) => item.value.trim())
     : [];
+
+  const familyChosenCount = familyPlayers.filter((p) => Boolean(familyDrafts[p.id]?.status)).length;
+  const allFamilyChosen = isFamilyMode && familyChosenCount === familyPlayers.length;
+  const allFamilyIn = isFamilyMode && familyPlayers.every((p) => familyDrafts[p.id]?.status === 'in');
+  const allFamilyOut = isFamilyMode && familyPlayers.every((p) => familyDrafts[p.id]?.status === 'out');
 
   return (
     <div
@@ -280,10 +438,104 @@ export function ParentRsvpPage({
                 </div>
                 <p className="text-base font-extrabold text-slate-900">RSVPs Closed</p>
                 <p className="text-sm font-medium text-slate-500 leading-relaxed">
-                  Your coach has locked availability for this match. Please text your coach directly if your plans changed.
+                  Availability is locked for this match. Text your coach if plans changed.
                 </p>
               </div>
+            ) : familyReceipts && isFamilyMode ? (
+              /* MULTI-SIBLING CONFIRMATION SCREEN */
+              <div className="py-3 space-y-5">
+                <div className="text-center space-y-2">
+                  <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
+                    <Check className="w-6 h-6" />
+                  </div>
+                  <h2 className="text-lg font-black tracking-tight text-slate-900">
+                    {isPreview ? 'Preview Responses Recorded' : 'Players Confirmed!'}
+                  </h2>
+                  <p className="text-sm font-medium text-slate-600">
+                    {isPreview
+                      ? 'In live mode, this updates your Check-In tab immediately.'
+                      : 'Your coach has been updated automatically.'}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-slate-50 border border-slate-200 divide-y divide-slate-200 overflow-hidden">
+                  {familyPlayers.map((player) => {
+                    const rec = familyReceipts.find((r) => r.playerId === player.id);
+                    if (!rec) return null;
+                    return (
+                      <div key={player.id} className="p-3.5 space-y-1.5 text-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-extrabold text-slate-900 truncate">{player.name}</span>
+                          <span
+                            className={`font-extrabold shrink-0 ${
+                              rec.status === 'in'
+                                ? 'text-emerald-700'
+                                : rec.status === 'out'
+                                  ? 'text-rose-600'
+                                  : 'text-amber-700'
+                            }`}
+                          >
+                            {STATUS_LABELS[rec.status]}
+                          </span>
+                        </div>
+                        {rec.status === 'in' && (
+                          <div className="text-xs font-semibold text-slate-500">
+                            {rec.availabilityWindow === 'full'
+                              ? 'Available Both Hours'
+                              : `${rec.availabilityWindow} Only`}
+                          </div>
+                        )}
+                        {rec.note && (
+                          <p className="text-xs font-medium text-slate-700 bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5 break-words">
+                            Note: {rec.note}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3.5 py-2.5 text-center">
+                  <p className="text-xs font-bold text-emerald-900">
+                    {isPreview
+                      ? 'Preview done — tap Close Preview to return to your team.'
+                      : "You're all set — you can close this tab or switch back to your messages."}
+                  </p>
+                </div>
+
+                {isPreview && onClosePreview && (
+                  <button
+                    type="button"
+                    onClick={onClosePreview}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl text-sm font-black tracking-tight shadow-sm transition active:scale-[0.99]"
+                    style={{ backgroundColor: THEME.dark900, color: THEME.accent400 }}
+                  >
+                    Close Preview
+                  </button>
+                )}
+
+                <div className="pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFamilyReceipts(null)}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
+                  >
+                    Change Responses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFamilyReceipts(null);
+                      setFamilyPlayerIds([]);
+                    }}
+                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
+                  >
+                    Confirm Another Player
+                  </button>
+                </div>
+              </div>
             ) : submittedReceipt && selectedPlayer ? (
+              /* SINGLE-PLAYER CONFIRMATION SCREEN */
               <div className="py-3 space-y-5">
                 <div className="text-center space-y-2">
                   <div className="w-12 h-12 mx-auto rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 inline-flex items-center justify-center">
@@ -343,7 +595,7 @@ export function ParentRsvpPage({
                 <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3.5 py-2.5 text-center">
                   <p className="text-xs font-bold text-emerald-900">
                     {isPreview
-                      ? 'Preview complete — tap Close Preview below to return to your team.'
+                      ? 'Preview done — tap Close Preview to return to your team.'
                       : "You're all set — you can close this tab or switch back to your messages."}
                   </p>
                 </div>
@@ -381,7 +633,257 @@ export function ParentRsvpPage({
                   </button>
                 </div>
               </div>
+            ) : isFamilyMode ? (
+              /* MULTI-SIBLING FAMILY FORM */
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                      Family Availability
+                    </div>
+                    <h2 className="text-lg font-black tracking-tight text-slate-900">
+                      Responding for {familyPlayers.length} Players
+                    </h2>
+                    <p className="text-xs font-medium text-slate-500 mt-0.5">
+                      Pick availability for each player below — one, {familyPlayers.length === 2 ? 'both' : 'all'}, or none.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFamilyPlayerIds([]);
+                      setSubmitError('');
+                    }}
+                    className="text-xs font-extrabold text-slate-500 hover:text-slate-900 underline underline-offset-2 shrink-0 pt-1"
+                  >
+                    Full roster
+                  </button>
+                </div>
+
+                {/* QUICK FAMILY SHORTCUTS */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAllFamilyStatus('in')}
+                    className={`min-h-[38px] px-3 py-2 rounded-xl border text-xs font-extrabold transition active:scale-[0.99] ${
+                      allFamilyIn
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {familyPlayers.length === 2 ? 'Both Playing (IN)' : 'All Playing (IN)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllFamilyStatus('out')}
+                    className={`min-h-[38px] px-3 py-2 rounded-xl border text-xs font-extrabold transition active:scale-[0.99] ${
+                      allFamilyOut
+                        ? 'border-rose-500 bg-rose-50 text-rose-900'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {familyPlayers.length === 2 ? 'Neither (OUT)' : 'None (OUT)'}
+                  </button>
+                </div>
+
+                {/* PER-SIBLING CARDS */}
+                <div className="space-y-3">
+                  {familyPlayers.map((player) => {
+                    const draft = familyDrafts[player.id] || {
+                      status: null,
+                      availabilityWindow: 'full' as AvailabilityWindow,
+                      note: '',
+                      noteOpen: false
+                    };
+                    const firstName = player.name.trim().split(/\s+/)[0] || player.name;
+
+                    return (
+                      <div
+                        key={player.id}
+                        className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-[15px] font-black tracking-tight text-slate-900 truncate">
+                            {player.name}
+                          </h3>
+                          <span
+                            className={`text-[11px] font-extrabold shrink-0 ${
+                              draft.status === 'in'
+                                ? 'text-emerald-700'
+                                : draft.status === 'out'
+                                  ? 'text-rose-600'
+                                  : draft.status === 'pending'
+                                    ? 'text-amber-700'
+                                    : 'text-slate-400'
+                            }`}
+                          >
+                            {draft.status === 'in'
+                              ? 'Playing'
+                              : draft.status === 'out'
+                                ? 'OUT'
+                                : draft.status === 'pending'
+                                  ? 'Not Sure'
+                                  : 'Select'}
+                          </span>
+                        </div>
+
+                        <div
+                          className="grid grid-cols-3 gap-1.5"
+                          role="radiogroup"
+                          aria-label={`Availability for ${player.name}`}
+                        >
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={draft.status === 'in'}
+                            onClick={() => updateFamilyDraft(player.id, { status: 'in' })}
+                            className={`min-h-[44px] px-2 py-2 rounded-xl border-2 text-xs font-black transition ${
+                              draft.status === 'in'
+                                ? 'border-emerald-500 bg-emerald-500 text-white shadow-xs'
+                                : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            IN
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={draft.status === 'out'}
+                            onClick={() => updateFamilyDraft(player.id, { status: 'out' })}
+                            className={`min-h-[44px] px-2 py-2 rounded-xl border-2 text-xs font-black transition ${
+                              draft.status === 'out'
+                                ? 'border-rose-500 bg-rose-500 text-white shadow-xs'
+                                : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            OUT
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={draft.status === 'pending'}
+                            onClick={() => updateFamilyDraft(player.id, { status: 'pending' })}
+                            className={`min-h-[44px] px-2 py-2 rounded-xl border-2 text-xs font-black transition ${
+                              draft.status === 'pending'
+                                ? 'border-amber-400 bg-amber-400 text-slate-900 shadow-xs'
+                                : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            Not Sure
+                          </button>
+                        </div>
+
+                        {draft.status === 'in' && (
+                          <div className="pt-1 space-y-1.5">
+                            <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                              <Clock className="w-3 h-3 text-slate-400" />
+                              <span>Hours available</span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {(
+                                [
+                                  { id: 'full', label: 'Both Hrs', sub: 'Full match' },
+                                  { id: '1st Hr', label: '1st Hr', sub: poll.doublesTime || 'Doubles' },
+                                  { id: '2nd Hr', label: '2nd Hr', sub: poll.singlesTime || 'Singles' }
+                                ] as const
+                              ).map((opt) => {
+                                const active = draft.availabilityWindow === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() =>
+                                      updateFamilyDraft(player.id, { availabilityWindow: opt.id })
+                                    }
+                                    className={`px-2 py-2 rounded-xl border text-center transition ${
+                                      active
+                                        ? 'border-slate-900 shadow-xs'
+                                        : 'border-slate-200 bg-white hover:border-slate-300 text-slate-700'
+                                    }`}
+                                    style={
+                                      active
+                                        ? { backgroundColor: THEME.dark900, color: THEME.accent400 }
+                                        : undefined
+                                    }
+                                  >
+                                    <div className="text-xs font-black leading-tight">{opt.label}</div>
+                                    <div
+                                      className={`text-[10px] font-semibold mt-0.5 truncate ${
+                                        active ? 'text-slate-300' : 'text-slate-400'
+                                      }`}
+                                    >
+                                      {opt.sub}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {draft.noteOpen ? (
+                          <label className="block space-y-1 pt-0.5">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                              <span>Note for Coach ({firstName})</span>
+                              <span className="tabular-nums text-slate-400">{draft.note.length}/120</span>
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={draft.note}
+                              onChange={(e) => updateFamilyDraft(player.id, { note: e.target.value })}
+                              placeholder="e.g., Arriving 10 min late or leaving after 1st hr"
+                              className="w-full h-[40px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900"
+                            />
+                          </label>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => updateFamilyDraft(player.id, { noteOpen: true })}
+                            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-900 transition"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>Add note for {firstName} (optional)</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {submitError && (
+                  <p role="alert" className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                    {submitError}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!allFamilyChosen || isSubmitting}
+                  onClick={() => void handleSubmitFamily()}
+                  className={`w-full min-h-[48px] rounded-2xl text-sm font-black tracking-tight transition ${
+                    !allFamilyChosen || isSubmitting
+                      ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                      : 'shadow-md active:scale-[0.99]'
+                  }`}
+                  style={
+                    allFamilyChosen && !isSubmitting
+                      ? { backgroundColor: THEME.dark900, color: THEME.accent400 }
+                      : undefined
+                  }
+                >
+                  {isSubmitting
+                    ? 'Saving…'
+                    : !allFamilyChosen
+                      ? `Select Status for Each Player (${familyChosenCount}/${familyPlayers.length})`
+                      : familyPlayers.length === 2
+                        ? 'Confirm Both Players'
+                        : `Confirm All ${familyPlayers.length} Players`}
+                </button>
+              </div>
             ) : !selectedPlayer ? (
+              /* ROSTER PICKER */
               <div className="space-y-3.5" data-receipt-version={receiptVersion}>
                 <div>
                   <h2 className="text-base font-black tracking-tight text-slate-900">
@@ -439,6 +941,7 @@ export function ParentRsvpPage({
                 )}
               </div>
             ) : (
+              /* SINGLE-PLAYER FORM */
               <div className="space-y-5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -615,7 +1118,7 @@ export function ParentRsvpPage({
                 <button
                   type="button"
                   disabled={!status || isSubmitting}
-                  onClick={() => void handleSubmit()}
+                  onClick={() => void handleSubmitSingle()}
                   className={`w-full min-h-[48px] rounded-2xl text-sm font-black tracking-tight transition ${
                     !status || isSubmitting
                       ? 'bg-slate-200 text-slate-400 cursor-not-allowed'

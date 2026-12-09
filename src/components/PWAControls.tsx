@@ -163,7 +163,7 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
                 : 'bg-amber-50 border-amber-200 text-amber-900'
             }`}
           >
-            Open the app directly in Chrome or Safari (outside the preview frame) to enable one-tap installation.
+            Open in Chrome or Safari (outside the preview) for one-tap install.
           </div>
         )}
 
@@ -312,7 +312,7 @@ export function OfflineIndicator({ isDarkMode, edgeToEdgeDesktop = false }: Offl
     >
       <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" aria-hidden="true" />
       <span className="leading-snug">
-        Offline Mode — Changes are saved on this device and will sync automatically when reconnected.
+        Offline — changes save locally and sync when you reconnect.
       </span>
     </div>
   );

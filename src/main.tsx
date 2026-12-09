@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ParentRsvpPage } from './components/ParentRsvpPage';
 import './index.css';
+
+const App = lazy(() => import('./App'));
+const ParentRsvpPage = lazy(() =>
+  import('./components/ParentRsvpPage').then((m) => ({ default: m.ParentRsvpPage }))
+);
 
 declare global {
   interface Window {
@@ -45,11 +48,13 @@ if (rootEl) {
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
       <ErrorBoundary>
-        {rsvpPollParam ? (
-          <ParentRsvpPage pollId={rsvpPollParam} preselectedPlayerId={rsvpPlayerParam} />
-        ) : (
-          <App />
-        )}
+        <Suspense fallback={null}>
+          {rsvpPollParam ? (
+            <ParentRsvpPage pollId={rsvpPollParam} preselectedPlayerId={rsvpPlayerParam} />
+          ) : (
+            <App />
+          )}
+        </Suspense>
       </ErrorBoundary>
     </React.StrictMode>
   );

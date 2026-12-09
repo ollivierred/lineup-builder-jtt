@@ -86,7 +86,7 @@ export function ResetWeekModal({
               Reset
             </h2>
             <p className={`text-xs sm:text-sm mt-0.5 leading-snug ${subtleText}`}>
-              Save results to History, reset availability &amp; courts, and prep your next match in one step.
+              Log results, reset courts &amp; roll call, and prep next week.
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" {...btnProps('secondary', 'icon')}>
@@ -245,8 +245,8 @@ export function ResetWeekModal({
         <div className={`rounded-2xl border p-3.5 text-xs space-y-1 ${borderLineClass} ${mutedSurface}`}>
           <div className="font-extrabold text-[13px]">Resets for the new week:</div>
           <p className={`leading-relaxed ${subtleText}`}>
-            Marks roster Pending, closes active Parent RSVP links, restores 2 Doubles + 2 Singles courts, and clears scorecard scores
-            {willLoadNext ? ' — then pre-fills your next scheduled match.' : ' and match details.'}
+            Sets roster Pending, closes RSVP links, resets 2D + 2S courts, and clears scores
+            {willLoadNext ? ' — then loads your next match.' : ' and match details.'}
           </p>
         </div>
 

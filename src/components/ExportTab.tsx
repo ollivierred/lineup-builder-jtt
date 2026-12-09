@@ -24,6 +24,7 @@ import {
   formatPhoneInput,
   getPlayerName,
   getPlayerPhones,
+  groupPlayersByHousehold,
   hasPlayerNameTag
 } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
@@ -903,9 +904,9 @@ export function ExportTab({
                 <Info className="w-5 h-5" />
               </div>
               <div className="space-y-1">
-                <h2 className="text-base font-extrabold">No Scorecard or Scores Recorded for Away Matches</h2>
+                <h2 className="text-base font-extrabold">Scorecard Only for Home Matches</h2>
                 <p className={`text-sm max-w-xs mx-auto leading-relaxed ${subtleText}`}>
-                  Scorecards and game scores are only tracked for Home matches. You can log this match from History or the Home dashboard, or share Coach Text below.
+                  Only Home captains record game scores. Log W/L/T in History or send Coach Text below.
                 </p>
               </div>
               <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
@@ -1567,32 +1568,62 @@ export function ExportTab({
 
       {/* SUB-TAB: MESSAGES */}
       {exportSubTab === 'messages' && (() => {
-        const playersWithPhones = activeTeam.players
-          .map((player) => ({ player, phones: getPlayerPhones(player) }))
-          .filter((item) => item.phones.length > 0);
+        const householdGroups = groupPlayersByHousehold(activeTeam.players);
+        const playersWithPhones = householdGroups;
         const missingPhoneCount = activeTeam.players.filter(
           (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
         ).length;
         const lineupUsesName = hasPlayerNameTag(lineupTemplate);
-        const markSent = (id: string) => {
+        const markSent = (entryKey: string) => {
+          const ids = entryKey.split(',').filter(Boolean);
           setSentLineupIds((prev) => {
-            if (prev.has(id)) return prev;
+            let changed = false;
             const next = new Set(prev);
-            next.add(id);
-            return next;
+            ids.forEach((id) => {
+              if (!next.has(id)) {
+                next.add(id);
+                changed = true;
+              }
+            });
+            return changed ? next : prev;
           });
         };
-        const lineupContactEntries = playersWithPhones.map(({ player, phones }) => ({
-          player,
-          phones,
-          message: lineupUsesName
-            ? buildPersonalizedCheckInMessage(lineupTemplate, activeTeam, player.name)
-            : lineupTextMessage,
-          wasSent: sentLineupIds.has(player.id),
-          disabled: player.status === 'out',
-          disabledReason: player.status === 'out' ? 'Player is marked OUT' : undefined,
-          statusNote: player.status === 'out' ? 'OUT' : undefined
-        }));
+        const lineupContactEntries = householdGroups.map((group) => {
+          const activeMembers = group.players.filter((p) => p.status !== 'out');
+          const allOut = activeMembers.length === 0;
+          const outInGroup = group.players.length - activeMembers.length;
+          const namePlayers = activeMembers.length > 0 ? activeMembers : group.players;
+          const statusNote = allOut
+            ? 'OUT'
+            : outInGroup > 0
+              ? `${outInGroup} OUT`
+              : group.players.length > 1
+                ? `${group.players.length} players`
+                : undefined;
+
+          return {
+            entryKey: group.id,
+            displayName: group.displayName,
+            player: group.players[0],
+            players: group.players,
+            phones: group.phones,
+            message: lineupUsesName
+              ? buildPersonalizedCheckInMessage(
+                  lineupTemplate,
+                  activeTeam,
+                  namePlayers.map((p) => p.name)
+                )
+              : lineupTextMessage,
+            wasSent: group.players.every((p) => sentLineupIds.has(p.id)),
+            disabled: allOut,
+            disabledReason: allOut
+              ? group.players.length > 1
+                ? 'All players in household are marked OUT'
+                : 'Player is marked OUT'
+              : undefined,
+            statusNote
+          };
+        });
 
         const opponentQuery = (m.opponent || '').trim().toLowerCase();
         const isCoachMatchForOpponent = (c: CoachContact) => {
@@ -1699,7 +1730,6 @@ export function ExportTab({
               </div>
 
               <div
-                data-tour="export-messages"
                 role="tablist"
                 aria-label="Matchday message type"
                 className={`shrink-0 grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
@@ -1850,7 +1880,7 @@ export function ExportTab({
                           entries={lineupContactEntries}
                           showPersonalizedCopy={lineupUsesName}
                           onMarkSent={markSent}
-                          onCopyPersonalized={(player, msg) => copyPlainText(msg, `${player.name} lineup`)}
+                          onCopyPersonalized={(label, msg) => copyPlainText(msg, `${label} lineup`)}
                           disabled={!(isDetailsLocked && isLineupLocked)}
                           disabledReason={
                             !isDetailsLocked && !isLineupLocked

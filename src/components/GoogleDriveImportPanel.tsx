@@ -177,7 +177,7 @@ export function GoogleDriveImportPanel({
       ) : !accessToken ? (
         <div className="space-y-2.5">
           <p className={`text-xs leading-relaxed ${subtleText}`}>
-            Import a roster directly from a Google Sheet or CSV file in your Google Drive (read-only access).
+            Import a roster from a Google Sheet or CSV in Drive (read-only).
           </p>
           {errorMsg && (
             <p className="text-xs font-semibold text-rose-500 leading-snug">{errorMsg}</p>

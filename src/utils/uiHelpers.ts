@@ -107,14 +107,14 @@ export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
   const segmentedTabProps = (active: boolean, extraClass = '') => {
     if (active) {
       return {
-        className: `min-h-[36px] rounded-lg transition shadow-sm font-extrabold ${
+        className: `min-h-[42px] sm:min-h-[36px] rounded-lg transition shadow-sm font-extrabold ${
           isDarkMode ? 'bg-[#132238]' : 'bg-white text-slate-900'
         } ${extraClass}`.trim(),
         style: isDarkMode ? { color: theme.accent400 } : undefined
       };
     }
     return {
-      className: `min-h-[36px] rounded-lg transition font-semibold ${
+      className: `min-h-[42px] sm:min-h-[36px] rounded-lg transition font-semibold ${
         isDarkMode ? 'text-slate-400 hover:text-slate-100' : 'text-slate-600 hover:text-slate-900'
       } ${extraClass}`.trim(),
       style: undefined
@@ -125,10 +125,10 @@ export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
     const base =
       'rounded-full border inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] disabled:opacity-50';
     const sizes: Record<BtnSize, string> = {
-      sm: 'min-h-[34px] px-3 py-1.5 text-xs font-extrabold',
-      md: 'min-h-[40px] px-4 py-2 text-sm font-extrabold',
+      sm: 'min-h-[40px] sm:min-h-[34px] px-3 py-1.5 text-xs font-extrabold',
+      md: 'min-h-[44px] sm:min-h-[40px] px-4 py-2 text-sm font-extrabold',
       lg: 'min-h-[46px] px-5 py-3 text-sm font-extrabold',
-      icon: 'w-9 h-9 p-0 text-sm font-extrabold shrink-0'
+      icon: 'w-11 h-11 sm:w-9 sm:h-9 p-0 text-sm font-extrabold shrink-0'
     };
     const sizeClass = sizes[size] || sizes.md;
     if (variant === 'primary') {

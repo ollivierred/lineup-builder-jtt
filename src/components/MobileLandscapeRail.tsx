@@ -47,7 +47,7 @@ export function MobileLandscapeRail({
               type="button"
               onClick={() => navigateStep(id)}
               aria-current={active ? 'page' : undefined}
-              className={`w-full py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition active:scale-95 ${
+              className={`w-full min-h-[44px] py-2 px-1 rounded-xl flex flex-col items-center justify-center gap-1 transition active:scale-95 ${
                 active
                   ? isDarkMode
                     ? 'bg-[#132238] text-white ring-1 ring-slate-700/70'

@@ -29,7 +29,6 @@ import {
   RotateCcw,
   Send
 } from './Icons';
-import { WeeklyCoachChecklist } from './JttGuide';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
 interface HomeTabProps {
@@ -56,10 +55,6 @@ interface HomeTabProps {
   setExportMessageMode: (mode: ExportMessageMode) => void;
   onOpenCourtSlotPicker: (courtId: string, slotIdx: number) => void;
   onOpenCourtScorecard: (courtId: string) => void;
-  showWeeklyChecklist: boolean;
-  onDismissWeeklyChecklist: () => void;
-  onOpenJttGuide: () => void;
-  onStartTour: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -216,10 +211,6 @@ export function HomeTab({
   setExportMessageMode,
   onOpenCourtSlotPicker,
   onOpenCourtScorecard,
-  showWeeklyChecklist,
-  onDismissWeeklyChecklist,
-  onOpenJttGuide,
-  onStartTour,
   isDarkMode,
   theme,
   ui
@@ -759,9 +750,8 @@ export function HomeTab({
             <h3 className="text-base font-extrabold tracking-tight">Your Teams</h3>
             <button
               type="button"
-              data-tour="home-reset"
               onClick={openResetConfirmModal}
-              className={`text-xs font-bold transition hover:opacity-80 inline-flex items-center gap-1 ${subtleText}`}
+              className={`min-h-[44px] px-2 -mr-2 text-xs font-bold transition hover:opacity-80 inline-flex items-center gap-1 ${subtleText}`}
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -995,7 +985,6 @@ export function HomeTab({
 
           {/* ACTIVE SQUAD READINESS & NEXT STEP CARD */}
           <div
-            data-tour="home-overview"
             className={`rounded-[24px] border shadow-xs p-4 sm:p-5 space-y-3.5 ${cardSurface}`}
           >
             <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
@@ -1040,31 +1029,6 @@ export function HomeTab({
             </div>
           </div>
         </section>
-
-        {/* COMPACT COLLAPSIBLE WEEKLY CHECKLIST BAR (ABOVE ORDER OF PLAY UNTIL DISMISSED) */}
-        {showWeeklyChecklist && (
-          <WeeklyCoachChecklist
-            activeTeam={activeTeam}
-            isTeamLogged={isTeamLogged}
-            onGoDetailsOrRsvp={(mode) => {
-              setCheckInSubTab(mode);
-              navigateStep(1);
-            }}
-            onGoLineup={() => goLineup()}
-            onGoShareOrScore={(subTab) => {
-              setExportSubTab(subTab);
-              navigateStep(3);
-            }}
-            onGoLogOrReset={openResetConfirmModal}
-            onOpenGuide={onOpenJttGuide}
-            onStartTour={onStartTour}
-            onDismiss={onDismissWeeklyChecklist}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            ui={ui}
-            variant="mobile"
-          />
-        )}
 
         {/* ORDER OF PLAY — ALWAYS VISIBLE ON PHONE (OPTION 1: COURTS) */}
         <MobileDashboardLineup
@@ -1190,31 +1154,6 @@ export function HomeTab({
             </div>
           </section>
 
-          {/* COMPACT COLLAPSIBLE WEEKLY CHECKLIST BAR (ABOVE WORKSPACE UNTIL DISMISSED) */}
-          {showWeeklyChecklist && (
-            <WeeklyCoachChecklist
-              activeTeam={activeTeam}
-              isTeamLogged={isTeamLogged}
-              onGoDetailsOrRsvp={(mode) => {
-                setCheckInSubTab(mode);
-                navigateStep(1);
-              }}
-              onGoLineup={() => goLineup()}
-              onGoShareOrScore={(subTab) => {
-                setExportSubTab(subTab);
-                navigateStep(3);
-              }}
-              onGoLogOrReset={openResetConfirmModal}
-              onOpenGuide={onOpenJttGuide}
-              onStartTour={onStartTour}
-              onDismiss={onDismissWeeklyChecklist}
-              isDarkMode={isDarkMode}
-              theme={theme}
-              ui={ui}
-              variant="desktop"
-            />
-          )}
-
           {/* 2-COLUMN DESKTOP WORKSPACE: ORDER OF PLAY + READINESS / SEASON */}
           <div className="grid grid-cols-12 gap-6 items-start flex-1">
             {/* LEFT 7 COLS: ORDER OF PLAY (SINGLE UNIFIED SECTION CARD) */}
@@ -1223,7 +1162,6 @@ export function HomeTab({
             {/* RIGHT 5 COLS: SQUAD READINESS & SEASON */}
             <aside className="col-span-5 space-y-4">
               <div
-                data-tour="home-overview"
                 className={`rounded-2xl border p-5 space-y-4 shadow-2xs ${cardSurface}`}
               >
                 <h3 className="text-sm font-extrabold tracking-tight">Squad Readiness</h3>
@@ -1255,7 +1193,6 @@ export function HomeTab({
 
                   <button
                     type="button"
-                    data-tour="home-reset"
                     onClick={openResetConfirmModal}
                     aria-label="Reset and prepare next match"
                     {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}

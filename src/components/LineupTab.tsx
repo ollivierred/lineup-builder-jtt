@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
 import { formatPlayerHistorySummary } from '../utils/teamHelpers';
 import { ArrowLeftRight, History, Lock, MessageSquare, MoreHorizontal, Sparkles, Unlock } from './Icons';
-import { JttHelpTip } from './JttGuide';
+import { JttHelpTip } from './JttHelpTip';
 import { PlayerHistoryModal } from './Modals';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
@@ -466,7 +466,7 @@ export function LineupTab({
       >
         {/* Mobile & tablet portrait left CTA (< lg) + Desktop left Match Context */}
         <div className="flex items-center gap-3 min-w-0">
-          <div data-tour="lineup-autofill" className="lg:hidden">
+          <div className="lg:hidden">
             {isLineupLocked ? (
               <div
                 className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider px-1 ${subtleText}`}
@@ -505,7 +505,7 @@ export function LineupTab({
         {/* Right Actions: Lock / Unlock + Overflow Menu (Desktop also includes Auto-Fill) */}
         <div className="flex items-center gap-2 shrink-0">
           {!isLineupLocked && (
-            <div data-tour="lineup-autofill" className="hidden lg:block">
+            <div className="hidden lg:block">
               <button
                 type="button"
                 onClick={smartAutoFillLineup}
@@ -632,7 +632,7 @@ export function LineupTab({
                   {group.wave === '1st Hr' && (
                     <JttHelpTip
                       title="1st Hr, 2nd Hr & Split Hour"
-                      body="JTT plays Doubles in Hour 1 and Singles in Hour 2 (one court per player per hour). With only 3 players IN, Auto-Fill moves 1 Doubles and 1 Singles to split hours so everyone plays twice. Short a court? Tap ••• on a court to Mark Defaulted."
+                      body="Doubles play Hour 1 and Singles play Hour 2 (one court per player per hour). With 3 IN, Auto-Fill splits hours; tap ••• on a court to default."
                       align="left"
                       isDarkMode={isDarkMode}
                       theme={theme}

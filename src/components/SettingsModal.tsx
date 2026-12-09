@@ -33,7 +33,6 @@ import {
   RefreshCw,
   RotateCcw,
   Share,
-  Sparkles,
   Sun,
   Trash,
   Upload,
@@ -98,7 +97,6 @@ interface SettingsModalProps {
   onCheckForUpdates: () => void;
   onApplyUpdate: () => void;
   onOpenJttGuide: () => void;
-  onStartTour: () => void;
   showToast: (msg: string) => void;
   onClose: () => void;
   isDarkMode: boolean;
@@ -180,7 +178,6 @@ export function SettingsModal({
   onCheckForUpdates,
   onApplyUpdate,
   onOpenJttGuide,
-  onStartTour,
   showToast,
   onClose,
   isDarkMode,
@@ -671,23 +668,6 @@ export function SettingsModal({
                       {isCheckingUpdate ? 'Checking' : 'Check'}
                     </span>
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onStartTour();
-                  }}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                >
-                  <Sparkles className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold truncate">Interactive Coach Tour</div>
-                    <div className={`text-xs truncate ${rowMetaTone}`}>
-                      6-step guided walkthrough with live tooltips
-                    </div>
-                  </div>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
                 <button
                   type="button"
@@ -1493,7 +1473,7 @@ export function SettingsModal({
                       </div>
                       <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
                         <p className={`text-xs leading-snug ${rowMetaTone}`}>
-                          Add a co-coach&apos;s Google email so they can view and edit your teams, then tap Share to send them the app link.
+                          Add a co-coach&apos;s Google email for edit access, then tap Share to send the link.
                         </p>
                         <div className="flex items-center gap-2">
                           <input
@@ -1552,9 +1532,8 @@ export function SettingsModal({
                     </div>
                   ) : (
                     <div className={`rounded-2xl p-4 text-xs leading-relaxed ${groupCardBg} ${rowMetaTone}`}>
-                      Viewing shared teams from{' '}
-                      <strong className="font-bold">{activeSharedOwnerName || 'your co-coach'}</strong>. Any players,
-                      lineups, scores, or matches you add sync live across all devices.
+                      Shared teams from{' '}
+                      <strong className="font-bold">{activeSharedOwnerName || 'your co-coach'}</strong>. Changes sync live across devices.
                     </div>
                   )}
                 </>
@@ -1563,7 +1542,7 @@ export function SettingsModal({
                   <div>
                     <div className="text-sm font-extrabold">Cloud Sync</div>
                     <p className={`text-xs leading-relaxed mt-1 ${rowMetaTone}`}>
-                      Sign in with Google to automatically sync teams, lineups, scores, history, and co-coach workspaces across all your devices.
+                      Sign in with Google to sync teams, lineups, scores, and co-coaches across devices.
                     </p>
                   </div>
                   <button
@@ -1589,7 +1568,7 @@ export function SettingsModal({
                 </div>
                 <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
                   <p className={`text-xs leading-relaxed ${rowMetaTone}`}>
-                    Download a full backup of all teams, rosters, templates, and match history, or load a saved backup file onto this device.
+                    Save a backup of your teams, rosters, templates, and history—or restore one here.
                   </p>
                   <div className="grid grid-cols-2 gap-2.5">
                     <button type="button" onClick={downloadBackupJson} {...btnProps('secondary', 'md', 'w-full')}>

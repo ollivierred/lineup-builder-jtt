@@ -831,31 +831,186 @@ export const sanitizeSmsNumber = (phone: string): string => {
   return digits.slice(0, 15);
 };
 
+const joinNaturalList = (items: string[]): string => {
+  const clean = items.map((s) => s.trim()).filter(Boolean);
+  if (clean.length === 0) return '';
+  if (clean.length === 1) return clean[0];
+  if (clean.length === 2) return `${clean[0]} & ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')} & ${clean[clean.length - 1]}`;
+};
+
+export interface SiblingNameParts {
+  displayName: string;
+  firstNamesText: string;
+  lastNameText: string;
+}
+
+export const formatSiblingNames = (rawNames: string[]): SiblingNameParts => {
+  const names = rawNames.map((n) => String(n || '').trim()).filter(Boolean);
+  if (names.length === 0) {
+    return { displayName: '', firstNamesText: '', lastNameText: '' };
+  }
+  if (names.length === 1) {
+    const parts = names[0].split(/\s+/).filter(Boolean);
+    const first = parts[0] || names[0];
+    const last = parts.length > 1 ? parts[parts.length - 1] : '';
+    return {
+      displayName: names[0],
+      firstNamesText: first,
+      lastNameText: last || first
+    };
+  }
+
+  const parsed = names.map((full) => {
+    const parts = full.split(/\s+/).filter(Boolean);
+    const first = parts[0] || full;
+    const last = parts.length > 1 ? parts[parts.length - 1] : '';
+    return { full, first, last };
+  });
+
+  const firstNamesText = joinNaturalList(parsed.map((p) => p.first));
+  const nonEmptyLasts = parsed.map((p) => p.last).filter(Boolean);
+  const allHaveLast = nonEmptyLasts.length === parsed.length;
+  const sharedLast =
+    allHaveLast &&
+    nonEmptyLasts.every((l) => l.toLowerCase() === nonEmptyLasts[0].toLowerCase())
+      ? nonEmptyLasts[0]
+      : '';
+
+  if (sharedLast) {
+    return {
+      displayName: `${firstNamesText} ${sharedLast}`,
+      firstNamesText,
+      lastNameText: sharedLast
+    };
+  }
+
+  const uniqueLasts: string[] = [];
+  const seenLasts = new Set<string>();
+  nonEmptyLasts.forEach((l) => {
+    const key = l.toLowerCase();
+    if (!seenLasts.has(key)) {
+      seenLasts.add(key);
+      uniqueLasts.push(l);
+    }
+  });
+
+  return {
+    displayName: joinNaturalList(parsed.map((p) => p.full)),
+    firstNamesText,
+    lastNameText: uniqueLasts.length > 0 ? joinNaturalList(uniqueLasts) : firstNamesText
+  };
+};
+
+export interface HouseholdContactGroup {
+  id: string;
+  players: Player[];
+  phones: string[];
+  displayName: string;
+  firstNamesText: string;
+  lastNameText: string;
+}
+
+/**
+ * Groups players who share any normalized parent phone number into a single
+ * household contact row while preserving roster order.
+ */
+export const groupPlayersByHousehold = (players: Player[]): HouseholdContactGroup[] => {
+  const entries = players
+    .map((player) => ({ player, phones: getPlayerPhones(player) }))
+    .filter((item) => item.phones.length > 0);
+
+  if (entries.length === 0) return [];
+
+  const parent = entries.map((_, idx) => idx);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    if (ra < rb) parent[rb] = ra;
+    else parent[ra] = rb;
+  };
+
+  const phoneOwner = new Map<string, number>();
+  entries.forEach((entry, idx) => {
+    entry.phones.forEach((phone) => {
+      const key = phoneDedupeKey(phone) || phone.toLowerCase();
+      if (!key) return;
+      const existing = phoneOwner.get(key);
+      if (existing === undefined) {
+        phoneOwner.set(key, idx);
+      } else {
+        union(existing, idx);
+      }
+    });
+  });
+
+  const groupsByRoot = new Map<number, typeof entries>();
+  entries.forEach((entry, idx) => {
+    const root = find(idx);
+    const list = groupsByRoot.get(root);
+    if (list) list.push(entry);
+    else groupsByRoot.set(root, [entry]);
+  });
+
+  const result: HouseholdContactGroup[] = [];
+  for (const members of groupsByRoot.values()) {
+    const groupPlayers = members.map((m) => m.player);
+    const seenPhones = new Set<string>();
+    const combinedPhones: string[] = [];
+    members.forEach((m) => {
+      m.phones.forEach((phone) => {
+        const key = phoneDedupeKey(phone) || phone.toLowerCase();
+        if (!key || seenPhones.has(key)) return;
+        seenPhones.add(key);
+        combinedPhones.push(phone);
+      });
+    });
+
+    const nameParts = formatSiblingNames(groupPlayers.map((p) => p.name));
+    result.push({
+      id: groupPlayers.map((p) => p.id).join(','),
+      players: groupPlayers,
+      phones: combinedPhones,
+      displayName: nameParts.displayName || groupPlayers[0].name,
+      firstNamesText: nameParts.firstNamesText || groupPlayers[0].name,
+      lastNameText: nameParts.lastNameText || groupPlayers[0].name
+    });
+  }
+
+  return result;
+};
+
 export const buildPersonalizedCheckInMessage = (
   tpl: string,
   team: Team,
-  playerName?: string,
+  playerName?: string | string[],
   rsvpUrl?: string
 ): string => {
   const base = attachRsvpLinkToMessage(applyTemplateTags(tpl, team, rsvpUrl), tpl, rsvpUrl);
-  const cleanName = String(playerName || '').trim();
-  if (!cleanName) return base;
-  const parts = cleanName.split(/\s+/).filter(Boolean);
-  const firstName = parts[0] || cleanName;
-  const lastName = parts.length > 1 ? parts[parts.length - 1] : '';
+  const nameList = Array.isArray(playerName) ? playerName : playerName ? [playerName] : [];
+  const { displayName, firstNamesText, lastNameText } = formatSiblingNames(nameList);
+  if (!displayName) return base;
 
   return base
     .replace(
       /\[<\s*First\s*Name\s*\/?>\]|<\s*First\s*Name\s*\/?>|\[First\s*Name\]|\[First\]|\{FirstName\}|\{First\}/gi,
-      firstName
+      firstNamesText
     )
     .replace(
       /\[<\s*Last\s*Name\s*\/?>\]|<\s*Last\s*Name\s*\/?>|\[Last\s*Name\]|\[Last\]|\{LastName\}|\{Last\}/gi,
-      lastName || firstName
+      lastNameText || firstNamesText
     )
     .replace(
       /\[<\s*Full\s*Name\s*\/?>\]|<\s*Full\s*Name\s*\/?>|\[Full\s*Name\]|\[Player\s*Name\]|\[Player\]|\[Name\]|<\s*Player\s*\/?>|<\s*Name\s*\/?>|\{FullName\}|\{PlayerName\}|\{Player\}|\{Name\}/gi,
-      cleanName
+      displayName
     );
 };
 

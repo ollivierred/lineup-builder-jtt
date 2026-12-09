@@ -10,9 +10,12 @@ import {
   computeScorecardTotals,
   computeSeasonRecord,
   formatPhoneInput,
+  formatSiblingNames,
   getAvailabilityCounts,
-  getTeamCoverageMetrics
+  getTeamCoverageMetrics,
+  groupPlayersByHousehold
 } from '../src/utils/teamHelpers';
+import { parsePreselectedPlayerIds } from '../src/components/ParentRsvpPage';
 import { normalizeState } from '../src/utils/storage';
 import { sanitizeStateForCloud } from '../src/utils/cloudSync';
 import {
@@ -481,5 +484,62 @@ describe('teamHelpers', () => {
     const sanitized = sanitizeStateForCloud(normalized);
     expect(sanitized.teams[0].schedule?.length).toBe(3);
     expect(sanitized.teams[0].schedule?.[1].opponent).toBe('Blue Valley');
+  });
+
+  it('groups siblings sharing a parent phone into one household with multi-player RSVP links and natural names', () => {
+    const p1: Player = {
+      ...makePlayer('p1', 'Alex Rivera', 'pending'),
+      parentPhones: ['(555) 123-4567', '(555) 987-6543']
+    };
+    const p2: Player = {
+      ...makePlayer('p2', 'Jordan Lee', 'pending'),
+      parentPhones: ['(555) 222-3333']
+    };
+    const p3: Player = {
+      ...makePlayer('p3', 'Sam Rivera', 'pending'),
+      parentPhones: ['5551234567']
+    };
+    const p4: Player = {
+      ...makePlayer('p4', 'No Phone Player', 'pending'),
+      parentPhones: []
+    };
+
+    const households = groupPlayersByHousehold([p1, p2, p3, p4]);
+    expect(households).toHaveLength(2);
+    expect(households[0].id).toBe('p1,p3');
+    expect(households[0].players.map((p) => p.id)).toEqual(['p1', 'p3']);
+    expect(households[0].displayName).toBe('Alex & Sam Rivera');
+    expect(households[0].firstNamesText).toBe('Alex & Sam');
+    expect(households[0].phones).toEqual(['(555) 123-4567', '(555) 987-6543']);
+
+    expect(households[1].id).toBe('p2');
+    expect(households[1].displayName).toBe('Jordan Lee');
+
+    expect(formatSiblingNames(['Alex Rivera', 'Sam Rivera', 'Mia Rivera'])).toEqual({
+      displayName: 'Alex, Sam & Mia Rivera',
+      firstNamesText: 'Alex, Sam & Mia',
+      lastNameText: 'Rivera'
+    });
+    expect(formatSiblingNames(['Alex Rivera', 'Sam Chen'])).toEqual({
+      displayName: 'Alex Rivera & Sam Chen',
+      firstNamesText: 'Alex & Sam',
+      lastNameText: 'Rivera & Chen'
+    });
+
+    const token = generateRsvpPollToken();
+    const familyUrl = buildRsvpUrl(token, ['p1', 'p3'], 'https://clubhouse.example/');
+    expect(familyUrl).toBe(`https://clubhouse.example/rsvp/?r=${token}&p=p1,p3`);
+    expect(parsePreselectedPlayerIds('p1,p3')).toEqual(['p1', 'p3']);
+    expect(parsePreselectedPlayerIds('p1, p3, p1')).toEqual(['p1', 'p3']);
+
+    const team = makeTeam({ players: [p1, p2, p3] });
+    const msg = buildPersonalizedCheckInMessage(
+      'Hi! Can [<First Name/>] make Sunday vs [Opponent]?\n\nQuick Confirm: [RSVP Link]',
+      team,
+      ['Alex Rivera', 'Sam Rivera'],
+      familyUrl
+    );
+    expect(msg).toContain('Can Alex & Sam make Sunday vs Oakridge Tennis?');
+    expect(msg).toContain(`Quick Confirm: ${familyUrl}`);
   });
 });

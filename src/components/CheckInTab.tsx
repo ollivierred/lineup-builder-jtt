@@ -20,10 +20,11 @@ import {
   buildPersonalizedCheckInMessage,
   formatTimeInput,
   getPlayerPhones,
+  groupPlayersByHousehold,
   hasPlayerNameTag
 } from '../utils/teamHelpers';
 import { ArrowRight, Calendar, Copy, Eye, FileSpreadsheet, LinkIcon, Lock, MessageSquare, MoreHorizontal, Phone, Plus, RefreshCw, Trash, Unlock, X } from './Icons';
-import { JttHelpTip } from './JttGuide';
+import { JttHelpTip } from './JttHelpTip';
 import { MatchDatePicker } from './MatchDatePicker';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from './MessageTools';
 
@@ -166,7 +167,7 @@ function AvailabilitySlideToggle({
         aria-label={`Mark ${targetName} IN`}
         aria-pressed={value === 'in'}
         onClick={() => onChange('in')}
-        className={`relative z-10 min-h-[34px] py-1 rounded-full text-xs font-extrabold transition-colors duration-150 ${
+        className={`relative z-10 min-h-[40px] sm:min-h-[34px] py-1 rounded-full text-xs font-extrabold transition-colors duration-150 ${
           value === 'in' ? 'text-white' : subtleText
         }`}
       >
@@ -177,7 +178,7 @@ function AvailabilitySlideToggle({
         aria-label={`Mark ${targetName} pending`}
         aria-pressed={value === 'pending'}
         onClick={() => onChange('pending')}
-        className={`relative z-10 min-h-[34px] py-1 rounded-full text-xs font-extrabold transition-colors duration-150 ${
+        className={`relative z-10 min-h-[40px] sm:min-h-[34px] py-1 rounded-full text-xs font-extrabold transition-colors duration-150 ${
           value === 'pending' ? 'text-slate-900' : subtleText
         }`}
       >
@@ -188,7 +189,7 @@ function AvailabilitySlideToggle({
         aria-label={`Mark ${targetName} OUT`}
         aria-pressed={value === 'out'}
         onClick={() => onChange('out')}
-        className={`relative z-10 min-h-[34px] py-1 rounded-full text-xs font-extrabold transition-colors duration-150 ${
+        className={`relative z-10 min-h-[40px] sm:min-h-[34px] py-1 rounded-full text-xs font-extrabold transition-colors duration-150 ${
           value === 'out' ? 'text-white' : subtleText
         }`}
       >
@@ -229,7 +230,7 @@ interface CheckInTabProps {
   onToggleRsvpOpen: () => void;
   onCopyRsvpLink: () => void;
   onPreviewRsvp: () => void;
-  getPlayerRsvpUrl: (playerId?: string) => string;
+  getPlayerRsvpUrl: (playerIdOrIds?: string | string[]) => string;
   onAddScheduledMatches: (matches: ScheduledMatch[]) => void;
   onUpdateScheduledMatch: (matchId: string, patch: Partial<ScheduledMatch>) => void;
   onRemoveScheduledMatch: (matchId: string) => void;
@@ -426,13 +427,19 @@ export function CheckInTab({
     setIsPasteOpen(false);
   };
 
-  const markPlayerTexted = (playerId: string) => {
-    const key = `${checkInTextMode}:${playerId}`;
+  const markHouseholdTexted = (entryKey: string) => {
+    const ids = entryKey.split(',').filter(Boolean);
     setTextedKeys((prev) => {
-      if (prev.has(key)) return prev;
+      let changed = false;
       const next = new Set(prev);
-      next.add(key);
-      return next;
+      ids.forEach((pid) => {
+        const key = `${checkInTextMode}:${pid}`;
+        if (!next.has(key)) {
+          next.add(key);
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
     });
   };
 
@@ -461,7 +468,7 @@ export function CheckInTab({
             role="tab"
             aria-selected={checkInSubTab === id}
             onClick={() => setCheckInSubTab(id)}
-            className="min-h-[38px] phone-landscape:min-h-[32px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition truncate font-bold"
+            className="min-h-[44px] phone-landscape:min-h-[34px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition truncate font-bold"
             style={
               checkInSubTab === id
                 ? isDarkMode
@@ -607,7 +614,6 @@ export function CheckInTab({
             return (
               <section
                 ref={detailsSectionRef}
-                data-tour="checkin-details"
                 className={`lg:col-span-7 xl:col-span-8 w-full rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 xl:p-10 space-y-5 phone-landscape:space-y-3 ${cardSurface} lg:bg-transparent`}
               >
                 {/* UNIFIED HEADER OR MODE SWITCHER */}
@@ -630,7 +636,7 @@ export function CheckInTab({
                       onClick={onToggleDetailsLock}
                       aria-pressed={isDetailsLocked}
                       aria-label={isDetailsLocked ? 'Unlock match details' : 'Lock match details'}
-                      className={`min-h-[38px] px-3.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition active:scale-[0.98] ${
+                      className={`min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition active:scale-[0.98] ${
                         isDetailsLocked
                           ? 'border-transparent shadow-sm'
                           : isDarkMode
@@ -695,8 +701,8 @@ export function CheckInTab({
                     </div>
                     <p className={`text-xs font-semibold leading-snug ${subtleText}`}>
                       {activeFormKind === 'new'
-                        ? 'Times pre-filled from this week · saves to your upcoming queue'
-                        : 'Changes save automatically · tap Load when ready to make this active'}
+                        ? 'Times pre-filled from this week · saves to upcoming queue'
+                        : 'Saves automatically · tap Load to make this week’s match'}
                     </p>
                   </div>
                 )}
@@ -778,7 +784,7 @@ export function CheckInTab({
                           <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>Home / Away</span>
                           <JttHelpTip
                             title="Home vs. Away in JTT"
-                            body="Home teams record and submit the official game scorecard. Choosing Away hides score entry while still letting you send lineups and log your W/L/T record."
+                            body="Home captains submit the official scorecard. Away hides score entry while still logging W/L/T and lineups."
                             align="right"
                             isDarkMode={isDarkMode}
                             theme={theme}
@@ -1369,29 +1375,53 @@ export function CheckInTab({
           checkInTextMode === 'followup'
             ? activeTeam.players.filter((p) => p.status === 'pending')
             : activeTeam.players;
-        const targetPlayersWithPhones = targetPlayers
-          .map((player) => ({ player, phones: getPlayerPhones(player) }))
-          .filter((item) => item.phones.length > 0);
+        const householdGroups = groupPlayersByHousehold(targetPlayers);
+        const targetPlayersWithPhones = householdGroups;
         const missingPhoneCount = targetPlayers.filter(
           (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
         ).length;
         const hasActiveRsvp = Boolean(activeTeam.rsvpPollId);
         const isRsvpOpen = hasActiveRsvp && activeRsvpPoll?.isOpen !== false;
         const templateUsesPlayerName = hasPlayerNameTag(activeCheckInTemplate) || isRsvpOpen;
-        const contactEntries = targetPlayersWithPhones.map(({ player, phones }) => ({
-          player,
-          phones,
-          message: buildPersonalizedCheckInMessage(
-            activeCheckInTemplate,
-            activeTeam,
-            player.name,
-            isRsvpOpen ? getPlayerRsvpUrl(player.id) : undefined
-          ),
-          wasSent: textedKeys.has(`${checkInTextMode}:${player.id}`),
-          disabled: player.status === 'out',
-          disabledReason: player.status === 'out' ? 'Player is marked OUT' : undefined,
-          statusNote: player.status === 'out' ? 'OUT' : undefined
-        }));
+        const contactEntries = householdGroups.map((group) => {
+          const activeMembers = group.players.filter((p) => p.status !== 'out');
+          const allOut = activeMembers.length === 0;
+          const outInGroup = group.players.length - activeMembers.length;
+          const namePlayers = activeMembers.length > 0 ? activeMembers : group.players;
+          const rsvpIds =
+            group.players.length > 1
+              ? group.players.map((p) => p.id)
+              : group.players[0].id;
+          const statusNote = allOut
+            ? 'OUT'
+            : outInGroup > 0
+              ? `${outInGroup} OUT`
+              : group.players.length > 1
+                ? `${group.players.length} players`
+                : undefined;
+
+          return {
+            entryKey: group.id,
+            displayName: group.displayName,
+            player: group.players[0],
+            players: group.players,
+            phones: group.phones,
+            message: buildPersonalizedCheckInMessage(
+              activeCheckInTemplate,
+              activeTeam,
+              namePlayers.map((p) => p.name),
+              isRsvpOpen ? getPlayerRsvpUrl(rsvpIds) : undefined
+            ),
+            wasSent: group.players.every((p) => textedKeys.has(`${checkInTextMode}:${p.id}`)),
+            disabled: allOut,
+            disabledReason: allOut
+              ? group.players.length > 1
+                ? 'All players in household are marked OUT'
+                : 'Player is marked OUT'
+              : undefined,
+            statusNote
+          };
+        });
 
         return (
           <div
@@ -1463,7 +1493,6 @@ export function CheckInTab({
 
               {/* ONE-TAP PARENT RSVP LINK BAR */}
               <div
-                data-tour="checkin-rsvp"
                 className={`rounded-xl border p-3.5 space-y-3 shrink-0 ${mutedSurface}`}
               >
                 <div className="flex items-start justify-between gap-2.5">
@@ -1476,12 +1505,12 @@ export function CheckInTab({
                     </div>
                     <p className={`text-xs font-medium mt-0.5 leading-snug tabular-nums ${subtleText}`}>
                       {!isCloudSignedIn
-                        ? 'Sign in with Google to let parents tap IN/OUT without an account.'
+                        ? 'Sign in with Google to share a no-login RSVP link.'
                         : hasActiveRsvp
                           ? isRsvpOpen
-                            ? `${rsvpResponseCount} of ${activeTeam.players.length} responded · Auto-attached to texts`
-                            : `${rsvpResponseCount} of ${activeTeam.players.length} responded · Link disabled`
-                          : 'Parents tap IN, OUT, or 1st/2nd Hr from their text — no login needed.'}
+                            ? `${rsvpResponseCount}/${activeTeam.players.length} responded · Auto-attached to texts`
+                            : `${rsvpResponseCount}/${activeTeam.players.length} responded · Link paused`
+                          : 'Parents tap IN, OUT, or hours — no login needed.'}
                     </p>
                   </div>
 
@@ -1732,8 +1761,8 @@ export function CheckInTab({
                         key={`${activeTeam.id}-${checkInTextMode}`}
                         entries={contactEntries}
                         showPersonalizedCopy={templateUsesPlayerName}
-                        onMarkSent={markPlayerTexted}
-                        onCopyPersonalized={(player, msg) => copyPlainText(msg, `${player.name} message`)}
+                        onMarkSent={markHouseholdTexted}
+                        onCopyPersonalized={(label, msg) => copyPlainText(msg, `${label} message`)}
                         disabled={!isDetailsLocked}
                         disabledReason="Lock Match Details to enable texting"
                         tabletTwoCol={true}
