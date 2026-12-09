@@ -119,6 +119,7 @@ export interface PlayerContactEntry {
   disabled?: boolean;
   disabledReason?: string;
   statusNote?: string;
+  statusTone?: 'default' | 'in' | 'out';
 }
 
 interface PlayerTextRowsProps {
@@ -178,7 +179,8 @@ export function PlayerTextRows({
           wasSent,
           disabled: entryDisabled,
           disabledReason: entryDisabledReason,
-          statusNote
+          statusNote,
+          statusTone
         } = entry;
         const rowKey = entry.entryKey || p.id;
         const rowName = entry.displayName || p.name;
@@ -186,8 +188,14 @@ export function PlayerTextRows({
         const isExpanded = isMulti && expandedRowKey === rowKey;
         const isRowDisabled = disabled || Boolean(entryDisabled);
         const rowDisabledReason = entryDisabled
-          ? entryDisabledReason || 'Player is marked OUT'
+          ? entryDisabledReason || 'Player has already responded'
           : disabledReason;
+        const statusNoteToneClass =
+          statusTone === 'in'
+            ? isDarkMode
+              ? 'text-emerald-400'
+              : 'text-emerald-700'
+            : subtleText;
         const groupSmsHref = buildSmsHref(phones, message);
         const extraCount = phones.length - 1;
         const groupLabel = phones.length === 2 ? 'Text Both' : `Text All (${phones.length})`;
@@ -204,12 +212,12 @@ export function PlayerTextRows({
                   type="button"
                   onClick={toggleExpand}
                   aria-expanded={isExpanded}
-                  className={`min-w-0 flex-1 text-left group ${entryDisabled ? 'opacity-55' : ''}`}
+                  className={`min-w-0 flex-1 text-left group ${entryDisabled ? 'opacity-60' : ''}`}
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-sm font-extrabold truncate group-hover:underline">{rowName}</span>
                     {statusNote && (
-                      <span className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${subtleText}`}>
+                      <span className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${statusNoteToneClass}`}>
                         {statusNote}
                       </span>
                     )}
@@ -219,11 +227,11 @@ export function PlayerTextRows({
                   </div>
                 </button>
               ) : (
-                <div className={`min-w-0 flex-1 ${entryDisabled ? 'opacity-55' : ''}`}>
+                <div className={`min-w-0 flex-1 ${entryDisabled ? 'opacity-60' : ''}`}>
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-sm font-extrabold truncate">{rowName}</span>
                     {statusNote && (
-                      <span className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${subtleText}`}>
+                      <span className={`text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${statusNoteToneClass}`}>
                         {statusNote}
                       </span>
                     )}

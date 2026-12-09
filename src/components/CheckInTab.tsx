@@ -1378,26 +1378,55 @@ export function CheckInTab({
         const householdGroups = groupPlayersByHousehold(targetPlayers);
         const targetPlayersWithPhones = householdGroups;
         const missingPhoneCount = targetPlayers.filter(
-          (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
+          (p) => p.status === 'pending' && getPlayerPhones(p).length === 0
         ).length;
         const hasActiveRsvp = Boolean(activeTeam.rsvpPollId);
         const isRsvpOpen = hasActiveRsvp && activeRsvpPoll?.isOpen !== false;
         const templateUsesPlayerName = hasPlayerNameTag(activeCheckInTemplate) || isRsvpOpen;
         const contactEntries = householdGroups.map((group) => {
-          const activeMembers = group.players.filter((p) => p.status !== 'out');
-          const allOut = activeMembers.length === 0;
-          const outInGroup = group.players.length - activeMembers.length;
-          const namePlayers = activeMembers.length > 0 ? activeMembers : group.players;
+          const pendingMembers = group.players.filter((p) => p.status === 'pending');
+          const inInGroup = group.players.filter((p) => p.status === 'in').length;
+          const outInGroup = group.players.filter((p) => p.status === 'out').length;
+          const allResponded = pendingMembers.length === 0;
+          const allOut = outInGroup === group.players.length;
+          const allIn = inInGroup === group.players.length;
+          const namePlayers = pendingMembers.length > 0 ? pendingMembers : group.players;
           const rsvpIds =
             group.players.length > 1
               ? group.players.map((p) => p.id)
               : group.players[0].id;
-          const statusNote = allOut
-            ? 'OUT'
-            : outInGroup > 0
-              ? `${outInGroup} OUT`
-              : group.players.length > 1
-                ? `${group.players.length} players`
+
+          let statusNote: string | undefined;
+          let statusTone: 'default' | 'in' | 'out' = 'default';
+          if (allIn) {
+            statusNote = 'IN';
+            statusTone = 'in';
+          } else if (allOut) {
+            statusNote = 'OUT';
+            statusTone = 'out';
+          } else if (inInGroup > 0 && outInGroup > 0) {
+            statusNote = `${inInGroup} IN · ${outInGroup} OUT`;
+            statusTone = 'in';
+          } else if (inInGroup > 0) {
+            statusNote = `${inInGroup} IN`;
+            statusTone = 'in';
+          } else if (outInGroup > 0) {
+            statusNote = `${outInGroup} OUT`;
+            statusTone = 'out';
+          } else if (group.players.length > 1) {
+            statusNote = `${group.players.length} players`;
+          }
+
+          const disabledReason = allIn
+            ? group.players.length > 1
+              ? 'All players in household are already marked IN'
+              : 'Player is already marked IN'
+            : allOut
+              ? group.players.length > 1
+                ? 'All players in household are marked OUT'
+                : 'Player is marked OUT'
+              : allResponded
+                ? 'All players in household have responded'
                 : undefined;
 
           return {
@@ -1413,13 +1442,10 @@ export function CheckInTab({
               isRsvpOpen ? getPlayerRsvpUrl(rsvpIds) : undefined
             ),
             wasSent: group.players.every((p) => textedKeys.has(`${checkInTextMode}:${p.id}`)),
-            disabled: allOut,
-            disabledReason: allOut
-              ? group.players.length > 1
-                ? 'All players in household are marked OUT'
-                : 'Player is marked OUT'
-              : undefined,
-            statusNote
+            disabled: allResponded,
+            disabledReason,
+            statusNote,
+            statusTone
           };
         });
 
