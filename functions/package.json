@@ -1,0 +1,14 @@
+{
+  "name": "jtt-lineup-push-functions",
+  "description": "Firebase Cloud Functions for locked-phone Web Push notifications (parent RSVPs, lineup drops, and urgent match reminders).",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.2.0"
+  }
+}

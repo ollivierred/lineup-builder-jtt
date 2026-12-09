@@ -28,6 +28,8 @@ interface NotificationsModalProps {
   onClearRsvpActivity: () => void;
   notificationPrefs: NotificationPrefs;
   notificationSupport: NotificationSupportInfo;
+  isSignedIn?: boolean;
+  isBackgroundPushReady?: boolean;
   onEnablePushNotifications: () => void;
   onDisablePushNotifications: () => void;
   onUpdateNotificationPrefs: (patch: Partial<NotificationPrefs>) => void;
@@ -57,6 +59,8 @@ export function NotificationsModal({
   onClearRsvpActivity,
   notificationPrefs,
   notificationSupport,
+  isSignedIn = false,
+  isBackgroundPushReady = false,
   onEnablePushNotifications,
   onDisablePushNotifications,
   onUpdateNotificationPrefs,
@@ -327,7 +331,11 @@ export function NotificationsModal({
                 </div>
                 <p className={`text-[11px] leading-snug mt-0.5 ${subtleText}`}>
                   {isPushActive
-                    ? 'Active for RSVPs, lineup drops & urgent match alerts while open.'
+                    ? isBackgroundPushReady
+                      ? 'Locked-phone & live alerts active for RSVPs, lineup drops & urgent tasks.'
+                      : !isSignedIn
+                        ? 'Live alerts active while open. Sign in with Google for locked-phone alerts.'
+                        : 'Active for RSVPs, lineup drops & urgent match alerts.'
                     : isPushBlocked
                       ? 'Blocked in browser settings for this site.'
                       : notificationSupport.isIOSBrowserTab

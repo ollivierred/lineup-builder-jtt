@@ -121,10 +121,60 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+// Receive background Firebase Cloud Messaging (FCM) Web Push payloads when the app is closed or phone is locked.
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json() || {};
+    } catch {
+      try {
+        payload = { data: { body: event.data.text() } };
+      } catch {
+        payload = {};
+      }
+    }
+  }
+
+  const notif = payload.notification || {};
+  const data = payload.data || {};
+  const title = data.title || notif.title || 'JTT Lineup Update';
+  const body = data.body || notif.body || 'Tap to view the latest match update.';
+  const tag = data.tag || notif.tag || 'jtt-push-alert';
+  const parsedStep =
+    typeof data.step === 'number'
+      ? data.step
+      : typeof data.step === 'string' && data.step !== '' && !Number.isNaN(Number(data.step))
+        ? Number(data.step)
+        : undefined;
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      tag,
+      renotify: true,
+      icon: './icons/icon-192.png',
+      badge: './icons/icon-192.png',
+      data: {
+        teamId: data.teamId || '',
+        step: parsedStep,
+        checkInSubTab: data.checkInSubTab || undefined,
+        url: data.url || './'
+      }
+    })
+  );
+});
+
 // Tapping an OS notification brings the PWA/tab to the front and jumps to the right team/tab.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = (event.notification && event.notification.data) || {};
+  const parsedStep =
+    typeof data.step === 'number'
+      ? data.step
+      : typeof data.step === 'string' && data.step !== '' && !Number.isNaN(Number(data.step))
+        ? Number(data.step)
+        : undefined;
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -135,7 +185,7 @@ self.addEventListener('notificationclick', (event) => {
               (focused || client).postMessage({
                 type: 'JTT_NOTIFICATION_CLICK',
                 teamId: data.teamId || '',
-                step: typeof data.step === 'number' ? data.step : undefined,
+                step: parsedStep,
                 checkInSubTab: data.checkInSubTab || undefined
               });
             } catch {
@@ -153,3 +203,4 @@ self.addEventListener('notificationclick', (event) => {
     })
   );
 });
+

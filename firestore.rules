@@ -235,6 +235,26 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPushToken(data, userId, tokenId) {
+      return data is map
+        && data.keys().hasAll(['id', 'ownerId', 'ownerEmail', 'workspaceOwnerId', 'token', 'rsvpUpdates', 'lineupDrops', 'urgentReminders', 'platform', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'ownerEmail', 'workspaceOwnerId', 'token', 'rsvpUpdates', 'lineupDrops', 'urgentReminders', 'platform', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == tokenId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && isValidEmail(data.ownerEmail)
+        && data.ownerEmail == authEmail()
+        && isValidId(data.workspaceOwnerId)
+        && data.token is string && data.token.size() >= 20 && data.token.size() <= 512
+        && data.rsvpUpdates is bool
+        && data.lineupDrops is bool
+        && data.urgentReminders is bool
+        && data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isWorkspaceCoach(ownerId) {
       return isVerified()
         && isValidId(ownerId)
@@ -367,6 +387,42 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid
           && parentExists()
           && parentDoc().ownerId == request.auth.uid;
+      }
+
+      // --- Subcollection: /users/{userId}/pushTokens/{tokenId} (Strictly Private Device Tokens) ---
+      match /pushTokens/{tokenId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && (resource == null || existing().ownerId == request.auth.uid);
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && isValidPushToken(incoming(), userId, tokenId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && isValidPushToken(incoming(), userId, tokenId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().ownerEmail == existing().ownerEmail
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceOwnerId', 'token', 'rsvpUpdates', 'lineupDrops', 'urgentReminders', 'platform', 'updatedAt']);
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tokenId)
+          && existing().ownerId == request.auth.uid;
       }
 
       // --- Subcollection: /users/{userId}/matchplayConfig/{configId} ---

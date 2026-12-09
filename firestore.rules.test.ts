@@ -171,5 +171,72 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
       updatedAtMs: 1700000000000
     },
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 17,
+    name: 'Co-Coach Reading Owner Private Push Tokens',
+    actor: { uid: 'coach2Uid', email: 'coach2@gmail.com', emailVerified: true },
+    operation: 'list',
+    path: '/users/owner1/pushTokens',
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 18,
+    name: 'Stranger Injecting Push Token Into Another User Subcollection',
+    actor: { uid: 'strangerUid', email: 'stranger@gmail.com', emailVerified: true },
+    operation: 'create',
+    path: '/users/owner1/pushTokens/tok_attacker',
+    payload: {
+      id: 'tok_attacker',
+      ownerId: 'owner1',
+      ownerEmail: 'stranger@gmail.com',
+      workspaceOwnerId: 'owner1',
+      token: 'fcm_token_placeholder_1234567890',
+      rsvpUpdates: true,
+      lineupDrops: true,
+      urgentReminders: true,
+      platform: 'web'
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 19,
+    name: 'Push Token ownerEmail Spoofing',
+    actor: { uid: 'strangerUid', email: 'stranger@gmail.com', emailVerified: true },
+    operation: 'create',
+    path: '/users/strangerUid/pushTokens/tok_spoof',
+    payload: {
+      id: 'tok_spoof',
+      ownerId: 'strangerUid',
+      ownerEmail: 'owner@gmail.com',
+      workspaceOwnerId: 'owner1',
+      token: 'fcm_token_placeholder_1234567890',
+      rsvpUpdates: true,
+      lineupDrops: true,
+      urgentReminders: true,
+      platform: 'web'
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 20,
+    name: 'Push Token Oversized Token & Shadow Field',
+    actor: { uid: 'owner1', email: 'owner@gmail.com', emailVerified: true },
+    operation: 'create',
+    path: '/users/owner1/pushTokens/tok_overflow',
+    payload: {
+      id: 'tok_overflow',
+      ownerId: 'owner1',
+      ownerEmail: 'owner@gmail.com',
+      workspaceOwnerId: 'owner1',
+      token: 't'.repeat(600),
+      rsvpUpdates: true,
+      lineupDrops: true,
+      urgentReminders: true,
+      platform: 'web',
+      role: 'admin'
+    },
+    expected: 'PERMISSION_DENIED'
   }
 ];
+

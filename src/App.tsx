@@ -161,6 +161,17 @@ const loadCloudSync = () => {
   return cloudSyncPromise;
 };
 
+let pushMessagingPromise: Promise<typeof import('./utils/pushMessaging')> | null = null;
+const loadPushMessaging = () => {
+  if (!pushMessagingPromise) {
+    pushMessagingPromise = import('./utils/pushMessaging').catch((err) => {
+      pushMessagingPromise = null;
+      throw err;
+    });
+  }
+  return pushMessagingPromise;
+};
+
 interface HeaderSwipeState {
   x: number;
   y: number;
@@ -321,6 +332,7 @@ export default function App() {
   const [notificationSupport, setNotificationSupport] = useState<NotificationSupportInfo>(() =>
     getNotificationSupportInfo()
   );
+  const [isBackgroundPushReady, setIsBackgroundPushReady] = useState(false);
   const [rsvpActivity, setRsvpActivity] = useState<RsvpActivityItem[]>(() => readRsvpActivity());
   const notificationPrefsRef = useRef<NotificationPrefs>(notificationPrefs);
   notificationPrefsRef.current = notificationPrefs;
@@ -1213,6 +1225,11 @@ export default function App() {
     if (isCloudBusy) return;
     setIsCloudBusy(true);
     try {
+      if (cloudUser?.uid) {
+        const { unregisterFcmDeviceToken } = await loadPushMessaging();
+        await unregisterFcmDeviceToken(cloudUser.uid).catch(() => undefined);
+      }
+      setIsBackgroundPushReady(false);
       const { signOutUser } = await loadFirebase();
       await signOutUser();
       setActiveWorkspaceOwnerId(null);
@@ -2989,14 +3006,79 @@ export default function App() {
     });
   };
 
+  // Keep this device's FCM Web Push token & alert toggles synced in Firestore for locked-phone alerts
+  useEffect(() => {
+    if (
+      !cloudUser ||
+      !cloudUser.emailVerified ||
+      !cloudUser.email ||
+      !effectiveWorkspaceOwnerId ||
+      !notificationPrefs.enabled ||
+      notificationSupport.permission !== 'granted'
+    ) {
+      setIsBackgroundPushReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const { registerFcmDeviceToken } = await loadPushMessaging();
+        const res = await registerFcmDeviceToken({
+          userId: cloudUser.uid,
+          userEmail: cloudUser.email!,
+          workspaceOwnerId: effectiveWorkspaceOwnerId,
+          prefs: notificationPrefs
+        });
+        if (!cancelled) {
+          setIsBackgroundPushReady(res.ok);
+        }
+      } catch {
+        if (!cancelled) setIsBackgroundPushReady(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cloudUser?.uid,
+    cloudUser?.email,
+    cloudUser?.emailVerified,
+    effectiveWorkspaceOwnerId,
+    notificationPrefs.enabled,
+    notificationPrefs.rsvpUpdates,
+    notificationPrefs.lineupDrops,
+    notificationPrefs.urgentReminders,
+    notificationSupport.permission
+  ]);
+
   const handleEnablePushNotifications = async () => {
     const perm = await requestBrowserNotificationPermission();
     setNotificationSupport(getNotificationSupportInfo());
     if (perm === 'granted') {
-      setNotificationPrefs((prev) => ({ ...prev, enabled: true }));
-      showToast('Device alerts enabled');
+      const nextPrefs: NotificationPrefs = { ...notificationPrefsRef.current, enabled: true };
+      setNotificationPrefs(nextPrefs);
+      if (cloudUser?.emailVerified && cloudUser.email && effectiveWorkspaceOwnerId) {
+        try {
+          const { registerFcmDeviceToken } = await loadPushMessaging();
+          const res = await registerFcmDeviceToken({
+            userId: cloudUser.uid,
+            userEmail: cloudUser.email,
+            workspaceOwnerId: effectiveWorkspaceOwnerId,
+            prefs: nextPrefs
+          });
+          setIsBackgroundPushReady(res.ok);
+          showToast(res.ok ? 'Locked-phone & live alerts enabled' : 'Device alerts enabled');
+        } catch {
+          showToast('Device alerts enabled');
+        }
+      } else {
+        showToast('Device alerts enabled');
+      }
     } else if (perm === 'denied') {
       setNotificationPrefs((prev) => ({ ...prev, enabled: false }));
+      setIsBackgroundPushReady(false);
       showToast('Blocked in browser settings — allow notifications to enable');
     } else {
       showToast('Notification permission not granted');
@@ -3005,6 +3087,10 @@ export default function App() {
 
   const handleDisablePushNotifications = () => {
     setNotificationPrefs((prev) => ({ ...prev, enabled: false }));
+    setIsBackgroundPushReady(false);
+    void loadPushMessaging()
+      .then(({ unregisterFcmDeviceToken }) => unregisterFcmDeviceToken(cloudUser?.uid))
+      .catch(() => undefined);
     showToast('Device alerts turned off');
   };
 
@@ -3591,6 +3677,8 @@ export default function App() {
             onClearRsvpActivity={() => setRsvpActivity([])}
             notificationPrefs={notificationPrefs}
             notificationSupport={notificationSupport}
+            isSignedIn={Boolean(cloudUser?.emailVerified)}
+            isBackgroundPushReady={isBackgroundPushReady}
             onEnablePushNotifications={() => {
               void handleEnablePushNotifications();
             }}

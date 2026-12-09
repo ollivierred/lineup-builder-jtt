@@ -15,6 +15,9 @@
    - `/rsvpPolls/{pollId}` stores ONLY non-PII match info and `{ id, name }` player labels—never parent phones or coach emails. Coach write authorization resolves via Master Gate lookup against `/users/{ownerId}`.
    - `/rsvpPolls/{pollId}/responses/{playerId}` denies all unauthenticated reads (`get`/`list` restricted strictly to verified workspace owner or listed co-coach via parent poll + workspace Master Gate) so parent notes are never visible to other families.
    - Unauthenticated `create`/`update` on `/rsvpPolls/{pollId}/responses/{playerId}` requires `isOpen == true`, `playerId in poll.playerIds`, strict schema/bounds (`status in ['in','out','pending']`, `availabilityWindow in ['full','1st Hr','2nd Hr']`, `note <= 120` chars), and server timestamp `updatedAt == request.time`.
+9. **Private Coach Push Tokens (`/users/{userId}/pushTokens/{tokenId}`)**:
+   - Strictly private to the verified owner (`request.auth.uid == userId && email_verified == true`) for `get`, `list`, `create`, `update`, and `delete`. Neither strangers nor co-coaches may read or mutate another user's FCM device tokens.
+   - `ownerId == userId`, `id == tokenId`, and `ownerEmail == authEmail()` are immutable after creation; `token` length is bounded (`20..512` chars); `createdAt`/`updatedAt` strictly match `request.time`; zero shadow fields allowed.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (All Must Return `PERMISSION_DENIED`)
 1. **Unverified Email Spoofing**: User with `email: "coach2@gmail.com"` and `email_verified: false` attempts to read `/users/owner1`.
@@ -33,3 +36,8 @@
 14. **Parent Reading Other Families' RSVP Notes**: Unauthenticated caller attempts `get` or `list` on `/rsvpPolls/{pollId}/responses`.
 15. **RSVP Write to Non-Roster Player or Closed Poll**: Unauthenticated caller attempts `create` on `/rsvpPolls/{pollId}/responses/fake_player` or when `isOpen == false`.
 16. **RSVP Note Overflow / Shadow Field**: Unauthenticated caller submits a 200-char note or undeclared field on `/rsvpPolls/{pollId}/responses/{playerId}`.
+17. **Cross-User Push Token Exfiltration**: Invited co-coach attempts `list` or `get` on `/users/owner1/pushTokens`.
+18. **Cross-User Push Token Injection**: Stranger attempts `create` on `/users/owner1/pushTokens/tok_attacker`.
+19. **Push Token Email Spoofing**: Authenticated user attempts `create` on `/users/strangerUid/pushTokens/tok_1` with `ownerEmail: "owner@gmail.com"` instead of their own verified email.
+20. **Push Token Oversized / Shadow Field Payload**: Owner attempts `create` on `/users/owner1/pushTokens/tok_1` with a 600-char token or undeclared key `role: "admin"`.
+

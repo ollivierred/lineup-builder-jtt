@@ -546,6 +546,88 @@
         "updatedAtMs",
         "updatedAt"
       ]
+    },
+    "PushTokenDocument": {
+      "title": "Coach Push Notification Token",
+      "description": "Private FCM Web Push device registration token and alert preferences owned strictly by a single verified coach.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Deterministic token document ID matching the Firestore document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the coach who owns this device registration."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Lowercase verified Google email of the coach owning this device registration."
+        },
+        "workspaceOwnerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the active coaching workspace whose alerts should be routed to this device."
+        },
+        "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 512,
+          "description": "Firebase Cloud Messaging Web Push registration token."
+        },
+        "rsvpUpdates": {
+          "type": "boolean",
+          "description": "Whether to send push notifications on parent RSVP updates and notes."
+        },
+        "lineupDrops": {
+          "type": "boolean",
+          "description": "Whether to send urgent push notifications when an assigned player drops out."
+        },
+        "urgentReminders": {
+          "type": "boolean",
+          "description": "Whether to send daily urgent match-day reminders within 48 hours of play."
+        },
+        "platform": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Short device platform label (e.g., android-pwa, ios-pwa, web)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this device push registration was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this device push registration was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ownerEmail",
+        "workspaceOwnerId",
+        "token",
+        "rsvpUpdates",
+        "lineupDrops",
+        "urgentReminders",
+        "platform",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -560,6 +642,12 @@
         "$ref": "#/entities/TeamDocument"
       },
       "description": "Teams subcollection readable and editable by the owner and invited co-coaches; only the owner may delete teams or change editorEmails."
+    },
+    "/users/{userId}/pushTokens/{tokenId}": {
+      "schema": {
+        "$ref": "#/entities/PushTokenDocument"
+      },
+      "description": "Private FCM Web Push device registrations accessible strictly by the verified user who owns the device."
     },
     "/users/{userId}/matchplayConfig/{configId}": {
       "schema": {
@@ -593,3 +681,4 @@
     }
   }
 }
+
