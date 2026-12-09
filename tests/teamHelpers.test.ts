@@ -316,14 +316,21 @@ describe('teamHelpers', () => {
       'Hi! Can your player make Sunday?',
       url
     );
-    expect(appended).toBe(`Hi! Can your player make Sunday?\n\nQuick Confirm: ${url}`);
+    expect(appended).toBe(`Hi! Can your player make Sunday?\n\nTap to confirm (no login):\n${url}`);
 
     const omittedWhenNoLink = applyTemplateTags(
-      'Is [<First Name/>] available?\n\nQuick Confirm: [RSVP Link]',
+      'Is [<First Name/>] available? Please confirm using the link below by Thursday.\n\nTap to confirm (no login):\n[RSVP Link]',
       team,
       ''
     );
-    expect(omittedWhenNoLink).toBe('Is [<First Name/>] available?');
+    expect(omittedWhenNoLink).toBe('Is [<First Name/>] available? Please confirm by Thursday.');
+
+    const followUpWhenNoLink = applyTemplateTags(
+      'Still need to confirm—please use the link below as soon as you can.\n\nTap to confirm (no login):\n[RSVP Link]',
+      team,
+      ''
+    );
+    expect(followUpWhenNoLink).toBe('Still need to confirm—please reply IN or OUT as soon as you can.');
 
     const personalized = buildPersonalizedCheckInMessage(
       'Hi [First Name]! Checking availability vs [Opponent]',
@@ -332,7 +339,7 @@ describe('teamHelpers', () => {
       personalUrl
     );
     expect(personalized).toContain('Hi Jordan!');
-    expect(personalized).toContain(`Quick Confirm: ${personalUrl}`);
+    expect(personalized).toContain(`Tap to confirm (no login):\n${personalUrl}`);
   });
 
   it('preserves rsvpPollId and player RSVP metadata across normalization and cloud sanitization, and builds zero-PII poll rosters', () => {
@@ -534,12 +541,20 @@ describe('teamHelpers', () => {
 
     const team = makeTeam({ players: [p1, p2, p3] });
     const msg = buildPersonalizedCheckInMessage(
-      'Hi! Can [<First Name/>] make Sunday vs [Opponent]?\n\nQuick Confirm: [RSVP Link]',
+      'Is [<First Name/>] available vs [Opponent]?\n\nTap to confirm (no login):\n[RSVP Link]',
       team,
       ['Alex Rivera', 'Sam Rivera'],
       familyUrl
     );
-    expect(msg).toContain('Can Alex & Sam make Sunday vs Oakridge Tennis?');
-    expect(msg).toContain(`Quick Confirm: ${familyUrl}`);
+    expect(msg).toContain('Are Alex & Sam available vs Oakridge Tennis?');
+    expect(msg).toContain(`Tap to confirm (no login):\n${familyUrl}`);
+
+    const singleMsg = buildPersonalizedCheckInMessage(
+      'Is [<First Name/>] available vs [Opponent]?',
+      team,
+      'Alex Rivera',
+      familyUrl
+    );
+    expect(singleMsg).toContain('Is Alex available vs Oakridge Tennis?');
   });
 });

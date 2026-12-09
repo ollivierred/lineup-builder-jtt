@@ -736,12 +736,17 @@ export const applyTemplateTags = (tpl: string, team: Team, rsvpUrl?: string): st
     text = text.replace(/\n{0,2}Matchplay \/ Subs:?\s*\n(?:\[Subs\]|\{Subs\})(?=\n|$)/i, '');
   }
 
-  // If no RSVP link is active, cleanly omit standalone "Quick Confirm: [RSVP Link]" / "RSVP: [RSVP Link]" lines
+  // If no RSVP link is active, cleanly omit standalone link cue lines and adapt link-dependent phrasing
   if (!cleanRsvpUrl) {
-    text = text.replace(
-      /(?:^|\n{1,2})(?:(?:Quick\s+)?(?:Confirm|RSVP(?:\s+Link)?)\s*:?\s*)?(?:\[RSVP(?:\s+Link)?\]|\{RsvpLink\})[ \t]*(?=\n|$)/gi,
-      ''
-    );
+    text = text
+      .replace(
+        /(?:^|\n{1,2})(?:(?:Tap\s+to\s+confirm(?:\s*\([^)\n]*\))?|(?:Quick\s+)?(?:Confirm|RSVP(?:\s+Link)?))\s*:?[ \t]*(?:\n[ \t]*)?)?(?:\[RSVP(?:\s+Link)?\]|\{RsvpLink\})[ \t]*(?=\n|$)/gi,
+        ''
+      )
+      .replace(/[ \t]+using the link below\b/gi, '')
+      .replace(/\bplease use the link below\b/gi, (match) =>
+        match[0] === 'P' ? 'Please reply IN or OUT' : 'please reply IN or OUT'
+      );
   }
 
   return text
@@ -765,7 +770,7 @@ export const attachRsvpLinkToMessage = (message: string, tpl: string, rsvpUrl?: 
   const cleanUrl = (rsvpUrl || '').trim();
   if (!cleanUrl) return message;
   if (hasRsvpLinkTag(tpl) || message.includes(cleanUrl)) return message;
-  return `${message}\n\nQuick Confirm: ${cleanUrl}`;
+  return `${message}\n\nTap to confirm (no login):\n${cleanUrl}`;
 };
 
 export const buildCoachTextMessage = (team: Team): string => {
@@ -999,7 +1004,16 @@ export const buildPersonalizedCheckInMessage = (
   const { displayName, firstNamesText, lastNameText } = formatSiblingNames(nameList);
   if (!displayName) return base;
 
-  return base
+  const isPlural = nameList.filter((n) => String(n || '').trim()).length > 1;
+  let result = base;
+  if (isPlural) {
+    result = result.replace(
+      /\b(is)([ \t]+)(?=(?:\[<\s*(?:First|Last|Full)\s*Name\s*\/?>\]|<\s*(?:First\s*Name|Last\s*Name|Full\s*Name|Player|Name)\s*\/?>|\[(?:First\s*Name|First|Last\s*Name|Last|Full\s*Name|Player\s*Name|Player|Name)\]|\{(?:FirstName|First|LastName|Last|FullName|PlayerName|Player|Name)\}))/gi,
+      (_match, verb: string, space: string) => `${verb[0] === 'I' ? 'Are' : 'are'}${space}`
+    );
+  }
+
+  return result
     .replace(
       /\[<\s*First\s*Name\s*\/?>\]|<\s*First\s*Name\s*\/?>|\[First\s*Name\]|\[First\]|\{FirstName\}|\{First\}/gi,
       firstNamesText

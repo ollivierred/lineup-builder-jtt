@@ -51,6 +51,18 @@ export const LEGACY_DEFAULT_AVAILABILITY_TEMPLATES: readonly string[] = [
     'Doubles: [Doubles] / Singles: [Singles]',
     '',
     'Is [<First Name/>] available? Please reply IN or OUT by Thursday so I can finalize the lineup. Thanks!'
+  ].join('\n'),
+  [
+    'JTT Availability for [Date]',
+    '',
+    'Opponent: [Opponent]',
+    'Location: [Location] ([Home/Away])',
+    'Check-in: [Check-In]',
+    'Doubles: [Doubles] / Singles: [Singles]',
+    '',
+    'Is [<First Name/>] available? Please confirm by Thursday so I can finalize the lineup. Thanks!',
+    '',
+    'Quick Confirm: [RSVP Link]'
   ].join('\n')
 ];
 
@@ -69,6 +81,11 @@ export const LEGACY_DEFAULT_FOLLOWUP_TEMPLATES: readonly string[] = [
     'JTT Availability Reminder for [Date]',
     '',
     'Still need to confirm if [<First Name/>] can play vs [Opponent]. Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!'
+  ].join('\n'),
+  [
+    'JTT Availability Reminder for [Date]',
+    '',
+    'Still need to confirm if [<First Name/>] can play. Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!'
   ].join('\n')
 ];
 
@@ -105,15 +122,19 @@ export const DEFAULT_AVAILABILITY_TEMPLATE = [
   'Check-in: [Check-In]',
   'Doubles: [Doubles] / Singles: [Singles]',
   '',
-  'Is [<First Name/>] available? Please confirm by Thursday so I can finalize the lineup. Thanks!',
+  'Is [<First Name/>] available? Please confirm using the link below by Thursday so I can finalize the lineup. Thanks!',
   '',
-  'Quick Confirm: [RSVP Link]'
+  'Tap to confirm (no login):',
+  '[RSVP Link]'
 ].join('\n');
 
 export const DEFAULT_FOLLOWUP_TEMPLATE = [
   'JTT Availability Reminder for [Date]',
   '',
-  'Still need to confirm if [<First Name/>] can play. Please reply IN or OUT as soon as you can so I can finalize the lineup. Thanks!'
+  'Still need to confirm if [<First Name/>] can play—please use the link below as soon as you can so I can finalize the lineup. Thanks!',
+  '',
+  'Tap to confirm (no login):',
+  '[RSVP Link]'
 ].join('\n');
 
 export const DEFAULT_LINEUP_TEMPLATE = [
