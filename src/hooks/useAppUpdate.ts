@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { registerSW } from 'virtual:pwa-register';
 
 export type UpdateCheckOutcome = 'update_found' | 'up_to_date' | 'offline' | 'unsupported';
 
-const AUTO_CHECK_COOLDOWN_MS = 10_000;
-const PERIODIC_CHECK_INTERVAL_MS = 5 * 60_000;
+const AUTO_CHECK_COOLDOWN_MS = 5_000;
+const PERIODIC_CHECK_INTERVAL_MS = 2 * 60_000;
 const LAST_RELOADED_BUILD_KEY = 'jtt_last_reloaded_build_id';
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__ : '';
 
@@ -71,13 +70,62 @@ const waitForInstallingWorker = (worker: ServiceWorker, timeoutMs = 8000): Promi
     worker.addEventListener('statechange', onStateChange);
   });
 
+const waitForControllerChange = (timeoutMs = 1800): Promise<boolean> =>
+  new Promise<boolean>((resolve) => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      resolve(false);
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+      resolve(false);
+    }, timeoutMs);
+    const onChange = () => {
+      window.clearTimeout(timeout);
+      navigator.serviceWorker.removeEventListener('controllerchange', onChange);
+      resolve(true);
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onChange);
+  });
+
+/**
+ * Clears ONLY Service Worker HTTP asset caches (never localStorage, IndexedDB, or Firebase Auth)
+ * so an older CacheFirst service worker can never trap a reload on stale HTML.
+ */
+const purgeStaleSwCaches = async (registration: ServiceWorkerRegistration | null): Promise<void> => {
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter(
+            (key) =>
+              key.startsWith('workbox-precache') ||
+              key.startsWith('jtt-html-pages-') ||
+              key.startsWith('jtt-runtime-assets-')
+          )
+          .map((key) => caches.delete(key))
+      );
+    }
+  } catch {
+    // Ignore CacheStorage errors in restricted environments
+  }
+
+  try {
+    if (registration) {
+      await registration.unregister();
+    }
+  } catch {
+    // Ignore unregister errors
+  }
+};
+
 export function useAppUpdate() {
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
 
-  const updateSWRef = useRef<((reloadPage?: boolean) => Promise<void>) | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const lastAutoCheckRef = useRef<number>(0);
   const pendingBuildIdRef = useRef<string>('');
@@ -95,17 +143,10 @@ export function useAppUpdate() {
   }, []);
 
   const activateWaitingOrReload = useCallback(
-    async (buildId?: string) => {
+    async (buildId?: string, forceFreshShell = false) => {
       if (typeof window === 'undefined' || reloadingRef.current) return;
       const targetBuild = buildId || pendingBuildIdRef.current || '';
-      if (targetBuild) {
-        markReloadedBuild(targetBuild);
-      }
       setIsUpdating(true);
-
-      const fallbackTimer = window.setTimeout(() => {
-        triggerSafeReload(targetBuild);
-      }, 1200);
 
       try {
         let reg = registrationRef.current;
@@ -113,17 +154,37 @@ export function useAppUpdate() {
           reg = (await navigator.serviceWorker.getRegistration()) || null;
           if (reg) registrationRef.current = reg;
         }
+
+        // First ask the browser for the latest sw.js (bypasses HTTP cache via updateViaCache: 'none')
+        if (reg) {
+          await reg.update().catch(() => undefined);
+          if (reg.installing) {
+            await waitForInstallingWorker(reg.installing, 5000);
+          }
+        }
+
+        // If a new SW is waiting, activate it and wait briefly for controllerchange
         if (reg?.waiting) {
+          const controllerSwappedPromise = waitForControllerChange(1800);
           reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          const swapped = await controllerSwappedPromise;
+          if (swapped) {
+            triggerSafeReload(targetBuild);
+            return;
+          }
         }
-        if (updateSWRef.current) {
-          await updateSWRef.current(true);
-        } else {
-          window.clearTimeout(fallbackTimer);
-          triggerSafeReload(targetBuild);
+
+        // If a newer remote build is confirmed (or user manually tapped Update) and the old SW
+        // did NOT swap yet, purge stale SW HTML/precache caches and unregister the old SW so
+        // the reload is guaranteed to load the brand-new index.html directly from the network.
+        const remoteDiffers =
+          Boolean(targetBuild) && Boolean(CURRENT_BUILD_ID) && targetBuild !== CURRENT_BUILD_ID;
+        if (forceFreshShell || remoteDiffers) {
+          await purgeStaleSwCaches(reg);
         }
+
+        triggerSafeReload(targetBuild);
       } catch {
-        window.clearTimeout(fallbackTimer);
         triggerSafeReload(targetBuild);
       }
     },
@@ -146,7 +207,7 @@ export function useAppUpdate() {
       const alreadyReloadedThisBuild =
         Boolean(remoteBuildId) && readLastReloadedBuild() === remoteBuildId;
       if (autoReloadWhenIdle && !alreadyReloadedThisBuild && !isUserTyping()) {
-        void activateWaitingOrReload(remoteBuildId);
+        void activateWaitingOrReload(remoteBuildId, false);
       }
     };
 
@@ -168,6 +229,7 @@ export function useAppUpdate() {
     };
 
     const watchRegistration = (registration: ServiceWorkerRegistration) => {
+      if (registrationRef.current === registration) return;
       registrationRef.current = registration;
       if (registration.waiting) {
         handleNewVersionDetected(undefined, true);
@@ -186,21 +248,30 @@ export function useAppUpdate() {
     if (hasSW) {
       navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
 
-      const updateSW = registerSW({
-        immediate: true,
-        onNeedRefresh() {
-          handleNewVersionDetected(undefined, true);
-        },
-        onRegisteredSW(_swUrl, registration) {
-          if (!registration || disposed) return;
-          watchRegistration(registration);
-          void registration.update().catch(() => {
-            // Ignore transient network errors on initial check
-          });
+      // Register SW with updateViaCache: 'none' so GitHub Pages / CDN max-age headers
+      // never delay service worker update checks on installed iOS/Android PWAs.
+      const registerServiceWorker = async () => {
+        try {
+          if (import.meta.env.PROD) {
+            const reg = await navigator.serviceWorker.register('./sw.js', {
+              scope: './',
+              updateViaCache: 'none'
+            });
+            if (disposed) return;
+            watchRegistration(reg);
+            void reg.update().catch(() => undefined);
+          } else {
+            const existing = await navigator.serviceWorker.getRegistration();
+            if (existing && !disposed) {
+              watchRegistration(existing);
+            }
+          }
+        } catch {
+          // Ignore transient registration errors (e.g. restricted iframe or offline first boot)
         }
-      });
+      };
 
-      updateSWRef.current = updateSW;
+      void registerServiceWorker();
     }
 
     const runSilentCheck = async (force = false) => {
@@ -235,13 +306,13 @@ export function useAppUpdate() {
 
       if (remoteBuildId && CURRENT_BUILD_ID && remoteBuildId !== CURRENT_BUILD_ID) {
         if (reg?.installing) {
-          await waitForInstallingWorker(reg.installing, 6000);
+          await waitForInstallingWorker(reg.installing, 5000);
         }
         handleNewVersionDetected(remoteBuildId, true);
       }
     };
 
-    // Check immediately on mount (catches updates when resuming or opening from home screen)
+    // Check immediately on mount (catches updates when opening or resuming from home screen)
     void runSilentCheck(true);
 
     const handleVisibility = () => {
@@ -318,7 +389,7 @@ export function useAppUpdate() {
       ]);
 
       if (reg?.installing) {
-        await waitForInstallingWorker(reg.installing, 10_000);
+        await waitForInstallingWorker(reg.installing, 8000);
       }
 
       setLastCheckedAt(Date.now());
@@ -345,7 +416,7 @@ export function useAppUpdate() {
   }, []);
 
   const applyUpdate = useCallback(async () => {
-    await activateWaitingOrReload();
+    await activateWaitingOrReload(pendingBuildIdRef.current || undefined, true);
   }, [activateWaitingOrReload]);
 
   return {

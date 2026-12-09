@@ -14,6 +14,22 @@ declare global {
   }
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    const key = 'jtt_preload_reload_ts';
+    try {
+      const last = Number(window.sessionStorage.getItem(key) || '0');
+      if (Date.now() - last > 15_000) {
+        event.preventDefault();
+        window.sessionStorage.setItem(key, String(Date.now()));
+        window.location.reload();
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  });
+}
+
 function dismissSplashScreen() {
   const splash = document.getElementById('app-splash');
   if (!splash) return;

@@ -1,4 +1,126 @@
-// Service worker notification click handler imported into Workbox SW.
+// Service worker custom handlers imported into Workbox SW.
+// 1. Network-First (ETag revalidated via cache: 'no-cache') for HTML navigations
+//    with fast offline fallback so installed PWAs receive new deploys immediately
+//    while still booting instantaneously offline at the courts.
+// 2. Notification click handler to focus the app and open the relevant team/tab.
+
+const HTML_CACHE_NAME = 'jtt-html-pages-v1';
+const NAV_NETWORK_TIMEOUT_MS = 2500;
+
+function getNormalizedShellPath(url) {
+  return /\/rsvp(\/|$)/.test(url.pathname) ? './rsvp/' : './';
+}
+
+function fetchFreshHtml(url) {
+  return new Promise((resolve, reject) => {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+      reject(new Error('Navigation network timeout'));
+    }, NAV_NETWORK_TIMEOUT_MS);
+
+    fetch(
+      new Request(url, {
+        cache: 'no-cache',
+        credentials: 'same-origin'
+      }),
+      controller ? { signal: controller.signal } : undefined
+    )
+      .then((response) => {
+        clearTimeout(timer);
+        resolve(response);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(HTML_CACHE_NAME)
+      .then((cache) =>
+        fetch(new Request('./', { cache: 'no-cache', credentials: 'same-origin' }))
+          .then((res) => {
+            if (res && res.ok) {
+              return cache.put('./', res.clone());
+            }
+            return undefined;
+          })
+          .catch(() => undefined)
+      )
+      .catch(() => undefined)
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('jtt-html-pages-') && k !== HTML_CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
+      )
+      .catch(() => undefined)
+  );
+});
+
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data) return;
+  if (data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  } else if (data.type === 'CLEAR_HTML_CACHE') {
+    event.waitUntil(caches.delete(HTML_CACHE_NAME).catch(() => undefined));
+  }
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.mode !== 'navigate' || req.method !== 'GET') return;
+
+  let reqUrl;
+  try {
+    reqUrl = new URL(req.url);
+  } catch {
+    return;
+  }
+  if (reqUrl.origin !== self.location.origin) return;
+
+  const shellKey = getNormalizedShellPath(reqUrl);
+
+  event.respondWith(
+    (async () => {
+      try {
+        const networkRes = await fetchFreshHtml(req.url);
+        const contentType = networkRes.headers.get('content-type') || '';
+        if (networkRes.ok && contentType.includes('text/html')) {
+          const copy = networkRes.clone();
+          event.waitUntil(
+            caches
+              .open(HTML_CACHE_NAME)
+              .then((cache) => cache.put(shellKey, copy))
+              .catch(() => undefined)
+          );
+        }
+        return networkRes;
+      } catch {
+        const cache = await caches.open(HTML_CACHE_NAME);
+        const cached = (await cache.match(shellKey)) || (await cache.match('./'));
+        if (cached) return cached;
+        const anyCached = await caches.match(shellKey);
+        if (anyCached) return anyCached;
+        return fetch(req);
+      }
+    })()
+  );
+});
+
 // Tapping an OS notification brings the PWA/tab to the front and jumps to the right team/tab.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
