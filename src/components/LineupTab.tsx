@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
 import { formatPlayerHistorySummary } from '../utils/teamHelpers';
-import { ArrowLeftRight, History, Lock, MoreHorizontal, Sparkles, Unlock } from './Icons';
+import { ArrowLeftRight, History, Lock, MessageSquare, MoreHorizontal, Sparkles, Unlock } from './Icons';
 import { JttHelpTip } from './JttGuide';
 import { PlayerHistoryModal } from './Modals';
 import { TennisCourtSvg } from './TennisCourtSvg';
@@ -908,10 +908,31 @@ export function LineupTab({
                                             {player.gender}
                                           </span>
                                         )}
+                                        {player.availabilityWindow && player.availabilityWindow !== 'full' && (
+                                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
+                                            {player.availabilityWindow} only
+                                          </span>
+                                        )}
                                       </div>
                                       <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
                                         {formatPlayerHistorySummary(pStat)}
                                       </span>
+                                      {player.rsvpNote && (
+                                        <span
+                                          className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
+                                            isDarkMode
+                                              ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                                              : 'bg-amber-50 border-amber-200 text-amber-950'
+                                          }`}
+                                        >
+                                          <MessageSquare
+                                            className={`w-3 h-3 shrink-0 mt-0.5 ${
+                                              isDarkMode ? 'text-amber-300' : 'text-amber-600'
+                                            }`}
+                                          />
+                                          <span className="break-words">&ldquo;{player.rsvpNote}&rdquo;</span>
+                                        </span>
+                                      )}
                                     </>
                                   ) : isLineupLocked ? (
                                     <span className={`text-sm font-semibold ${subtleText}`}>Open</span>
@@ -1087,8 +1108,19 @@ export function LineupTab({
                           {formatPlayerHistorySummary(sStat)}
                         </span>
                         {sub.rsvpNote && (
-                          <span className={`block text-[11px] font-medium italic mt-0.5 truncate ${subtleText}`}>
-                            &ldquo;{sub.rsvpNote}&rdquo;
+                          <span
+                            className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
+                              isDarkMode
+                                ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                                : 'bg-amber-50 border-amber-200 text-amber-950'
+                            }`}
+                          >
+                            <MessageSquare
+                              className={`w-3 h-3 shrink-0 mt-0.5 ${
+                                isDarkMode ? 'text-amber-300' : 'text-amber-600'
+                              }`}
+                            />
+                            <span className="break-words">&ldquo;{sub.rsvpNote}&rdquo;</span>
                           </span>
                         )}
                       </div>

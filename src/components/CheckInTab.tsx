@@ -22,7 +22,7 @@ import {
   getPlayerPhones,
   hasPlayerNameTag
 } from '../utils/teamHelpers';
-import { ArrowRight, Calendar, Copy, Eye, FileSpreadsheet, LinkIcon, Lock, MoreHorizontal, Phone, Plus, RefreshCw, Trash, Unlock } from './Icons';
+import { ArrowRight, Calendar, Copy, Eye, FileSpreadsheet, LinkIcon, Lock, MessageSquare, MoreHorizontal, Phone, Plus, RefreshCw, Trash, Unlock, X } from './Icons';
 import { JttHelpTip } from './JttGuide';
 import { MatchDatePicker } from './MatchDatePicker';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from './MessageTools';
@@ -216,6 +216,7 @@ interface CheckInTabProps {
   onToggleDetailsLock: () => void;
   setPlayerStatus: (playerId: string, status: PlayerStatus) => void;
   onClearPlayerWindow: (playerId: string) => void;
+  onClearPlayerNote: (playerId: string) => void;
   markAllStatus: (status: PlayerStatus) => void;
   copyPlainText: (text: string, label?: string) => void;
   setSettingsTemplateTab: (tab: TemplateKey) => void;
@@ -272,6 +273,7 @@ export function CheckInTab({
   onToggleDetailsLock,
   setPlayerStatus,
   onClearPlayerWindow,
+  onClearPlayerNote,
   markAllStatus,
   copyPlainText,
   setSettingsTemplateTab,
@@ -1782,6 +1784,15 @@ export function CheckInTab({
                   <span className="sm:hidden">?</span>
                   <span className="hidden sm:inline">Pending</span>
                   {' '}· {outCount} OUT
+                  {(() => {
+                    const noteCount = activeTeam.players.filter((p) => Boolean(p.rsvpNote)).length;
+                    if (noteCount === 0) return null;
+                    return (
+                      <span className={isDarkMode ? ' text-amber-300 font-bold' : ' text-amber-700 font-bold'}>
+                        {' '}· {noteCount} {noteCount === 1 ? 'note' : 'notes'}
+                      </span>
+                    );
+                  })()}
                 </p>
               </div>
 
@@ -1817,45 +1828,73 @@ export function CheckInTab({
                 activeTeam.players.map((p) => (
                   <div
                     key={p.id}
-                    className={`py-3 md:py-3.5 phone-landscape:py-2 md:border-b phone-landscape:border-b lg:border-b-0 xl:border-b flex items-center justify-between gap-3 ${borderLineClass}`}
+                    className={`py-3 md:py-3.5 phone-landscape:py-2 md:border-b phone-landscape:border-b lg:border-b-0 xl:border-b space-y-2 ${borderLineClass}`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline gap-1.5 flex-wrap">
-                        <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
-                        {p.gender && (
-                          <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
-                            {p.gender}
-                          </span>
-                        )}
-                        {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
-                          <button
-                            type="button"
-                            onClick={() => onClearPlayerWindow(p.id)}
-                            title="Tap to clear hour restriction (mark available both hours)"
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
-                              isDarkMode
-                                ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                                : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
-                            }`}
-                          >
-                            {p.availabilityWindow} only ×
-                          </button>
-                        )}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline gap-1.5 flex-wrap">
+                          <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+                          {p.gender && (
+                            <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
+                              {p.gender}
+                            </span>
+                          )}
+                          {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
+                            <button
+                              type="button"
+                              onClick={() => onClearPlayerWindow(p.id)}
+                              title="Tap to clear hour restriction (mark available both hours)"
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
+                                isDarkMode
+                                  ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                                  : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
+                              }`}
+                            >
+                              {p.availabilityWindow} only ×
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      {p.rsvpNote && (
-                        <p className={`text-xs font-medium italic mt-0.5 leading-snug break-words ${subtleText}`}>
-                          &ldquo;{p.rsvpNote}&rdquo;
-                        </p>
-                      )}
+                      <AvailabilitySlideToggle
+                        value={p.status}
+                        onChange={(nextStatus) => setPlayerStatus(p.id, nextStatus)}
+                        ariaLabel={`Availability for ${p.name}`}
+                        targetName={p.name}
+                        segmentedTrack={segmentedTrack}
+                        subtleText={subtleText}
+                      />
                     </div>
-                    <AvailabilitySlideToggle
-                      value={p.status}
-                      onChange={(nextStatus) => setPlayerStatus(p.id, nextStatus)}
-                      ariaLabel={`Availability for ${p.name}`}
-                      targetName={p.name}
-                      segmentedTrack={segmentedTrack}
-                      subtleText={subtleText}
-                    />
+                    {p.rsvpNote && (
+                      <div
+                        className={`flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs leading-snug ${
+                          isDarkMode
+                            ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                            : 'bg-amber-50 border-amber-200 text-amber-950'
+                        }`}
+                      >
+                        <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                          <MessageSquare
+                            className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                              isDarkMode ? 'text-amber-300' : 'text-amber-600'
+                            }`}
+                          />
+                          <span className="font-semibold break-words">&ldquo;{p.rsvpNote}&rdquo;</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onClearPlayerNote(p.id)}
+                          aria-label={`Dismiss note for ${p.name}`}
+                          title="Dismiss note"
+                          className={`w-6 h-6 -mr-1 -my-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition ${
+                            isDarkMode
+                              ? 'text-amber-300/80 hover:text-amber-100 hover:bg-amber-400/20'
+                              : 'text-amber-700/70 hover:text-amber-950 hover:bg-amber-200/70'
+                          }`}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))
               )}

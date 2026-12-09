@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AppTheme, Court, PlayerStats, SlotRef, Team, UiStyles } from '../types';
 import { computeScorecardTotals, getPlayerMatchLog, getPlayerName } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { Check, ChevronDown, X } from './Icons';
+import { Check, ChevronDown, MessageSquare, X } from './Icons';
 
 export interface WrapUpWeekOptions {
   logBeforeReset: boolean;
@@ -275,6 +275,7 @@ interface SlotPickerModalProps {
   assignPlayerToSlot: (courtId: string, slotIdx: number, playerId: string) => void;
   onToggleCourtDefault?: () => void;
   onClose: () => void;
+  isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
 }
@@ -287,6 +288,7 @@ export function SlotPickerModal({
   assignPlayerToSlot,
   onToggleCourtDefault,
   onClose,
+  isDarkMode,
   theme,
   ui
 }: SlotPickerModalProps) {
@@ -383,8 +385,19 @@ export function SlotPickerModal({
                       Played {st.totalPlayed} · Out {st.timesOut}
                     </div>
                     {p.rsvpNote && (
-                      <div className={`text-[11px] font-medium italic mt-0.5 truncate ${subtleText}`}>
-                        &ldquo;{p.rsvpNote}&rdquo;
+                      <div
+                        className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
+                          isDarkMode
+                            ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                            : 'bg-amber-50 border-amber-200 text-amber-950'
+                        }`}
+                      >
+                        <MessageSquare
+                          className={`w-3 h-3 shrink-0 mt-0.5 ${
+                            isDarkMode ? 'text-amber-300' : 'text-amber-600'
+                          }`}
+                        />
+                        <span className="break-words">&ldquo;{p.rsvpNote}&rdquo;</span>
                       </div>
                     )}
                   </div>

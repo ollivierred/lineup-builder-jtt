@@ -1,0 +1,472 @@
+import type { AvailabilityWindow, CheckInSubTab, PlayerStatus, StepId } from '../types';
+
+export const NOTIFICATION_PREFS_KEY = 'jtt_notification_prefs_v1';
+export const RSVP_ACTIVITY_KEY = 'jtt_rsvp_activity_v1';
+export const URGENT_REMINDER_LOG_KEY = 'jtt_urgent_reminder_log_v1';
+
+const MAX_ACTIVITY_ITEMS = 25;
+
+export interface NotificationPrefs {
+  enabled: boolean;
+  rsvpUpdates: boolean;
+  lineupDrops: boolean;
+  urgentReminders: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  enabled: false,
+  rsvpUpdates: true,
+  lineupDrops: true,
+  urgentReminders: true
+};
+
+export type RsvpActivityKind = 'rsvp' | 'change' | 'drop' | 'note' | 'ready';
+
+export interface RsvpActivityItem {
+  id: string;
+  teamId: string;
+  teamName: string;
+  playerId?: string;
+  playerName?: string;
+  title: string;
+  message: string;
+  kind: RsvpActivityKind;
+  timestamp: number;
+  unread: boolean;
+  targetStep: StepId;
+  checkInSubTab?: CheckInSubTab;
+}
+
+export type BrowserNotificationPermission = 'granted' | 'denied' | 'default' | 'unsupported';
+
+export interface NotificationSupportInfo {
+  supported: boolean;
+  permission: BrowserNotificationPermission;
+  isIOSBrowserTab: boolean;
+}
+
+export const getNotificationSupportInfo = (): NotificationSupportInfo => {
+  if (typeof window === 'undefined') {
+    return { supported: false, permission: 'unsupported', isIOSBrowserTab: false };
+  }
+  const ua = (window.navigator?.userAgent || '').toLowerCase();
+  const isIOS =
+    /iphone|ipad|ipod/.test(ua) ||
+    (window.navigator?.platform === 'MacIntel' && window.navigator?.maxTouchPoints > 1);
+  const isStandalone =
+    (typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches) ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+
+  const isIOSBrowserTab = isIOS && !isStandalone;
+  if (!('Notification' in window)) {
+    return { supported: false, permission: 'unsupported', isIOSBrowserTab };
+  }
+  return {
+    supported: true,
+    permission: window.Notification.permission as BrowserNotificationPermission,
+    isIOSBrowserTab
+  };
+};
+
+export const readNotificationPrefs = (): NotificationPrefs => {
+  if (typeof window === 'undefined') return { ...DEFAULT_NOTIFICATION_PREFS };
+  try {
+    const raw = window.localStorage.getItem(NOTIFICATION_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_NOTIFICATION_PREFS };
+    const parsed = JSON.parse(raw) as Partial<NotificationPrefs> | null;
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_NOTIFICATION_PREFS };
+    return {
+      enabled: Boolean(parsed.enabled),
+      rsvpUpdates: parsed.rsvpUpdates !== false,
+      lineupDrops: parsed.lineupDrops !== false,
+      urgentReminders: parsed.urgentReminders !== false
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFICATION_PREFS };
+  }
+};
+
+export const writeNotificationPrefs = (prefs: NotificationPrefs): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+export const readRsvpActivity = (): RsvpActivityItem[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RSVP_ACTIVITY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RsvpActivityItem =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof item.id === 'string' &&
+          typeof item.title === 'string' &&
+          typeof item.message === 'string' &&
+          typeof item.timestamp === 'number'
+      )
+      .slice(0, MAX_ACTIVITY_ITEMS);
+  } catch {
+    return [];
+  }
+};
+
+export const writeRsvpActivity = (items: RsvpActivityItem[]): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RSVP_ACTIVITY_KEY, JSON.stringify(items.slice(0, MAX_ACTIVITY_ITEMS)));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+export const requestBrowserNotificationPermission = async (): Promise<BrowserNotificationPermission> => {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  try {
+    const result = await window.Notification.requestPermission();
+    return result as BrowserNotificationPermission;
+  } catch {
+    return (window.Notification.permission as BrowserNotificationPermission) || 'denied';
+  }
+};
+
+export interface LocalPushPayload {
+  title: string;
+  body: string;
+  tag?: string;
+  teamId?: string;
+  step?: StepId;
+  checkInSubTab?: CheckInSubTab;
+}
+
+export const sendLocalPushNotification = async (payload: LocalPushPayload): Promise<boolean> => {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (window.Notification.permission !== 'granted') return false;
+
+  const options: NotificationOptions = {
+    body: payload.body,
+    icon: './pwa-192x192.png',
+    badge: './pwa-192x192.png',
+    tag: payload.tag || `jtt-${Date.now()}`,
+    data: {
+      teamId: payload.teamId || '',
+      step: payload.step,
+      checkInSubTab: payload.checkInSubTab,
+      url: './'
+    }
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg =
+        (await navigator.serviceWorker.getRegistration()) ||
+        (navigator.serviceWorker.controller ? await navigator.serviceWorker.ready : undefined);
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(payload.title, options);
+        return true;
+      }
+    }
+  } catch {
+    // Fall back to Window Notification constructor below
+  }
+
+  try {
+    const n = new window.Notification(payload.title, options);
+    n.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore focus errors
+      }
+      n.close();
+    };
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const hasSentUrgentReminderToday = (key: string, now = new Date()): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const todayStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const raw = window.localStorage.getItem(URGENT_REMINDER_LOG_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Record<string, string> | null;
+    return parsed?.[key] === todayStamp;
+  } catch {
+    return false;
+  }
+};
+
+export const markUrgentReminderSentToday = (key: string, now = new Date()): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const todayStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const raw = window.localStorage.getItem(URGENT_REMINDER_LOG_KEY);
+    const parsed: Record<string, string> =
+      raw && typeof JSON.parse(raw) === 'object' ? (JSON.parse(raw) as Record<string, string>) : {};
+    // Prune entries from previous days so storage stays tiny
+    const next: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === todayStamp) next[k] = v;
+    }
+    next[key] = todayStamp;
+    window.localStorage.setItem(URGENT_REMINDER_LOG_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const MONTH_INDEX: Record<string, number> = {
+  jan: 0,
+  january: 0,
+  feb: 1,
+  february: 1,
+  mar: 2,
+  march: 2,
+  apr: 3,
+  april: 3,
+  may: 4,
+  jun: 5,
+  june: 5,
+  jul: 6,
+  july: 6,
+  aug: 7,
+  august: 7,
+  sep: 8,
+  sept: 8,
+  september: 8,
+  oct: 9,
+  october: 9,
+  nov: 10,
+  november: 10,
+  dec: 11,
+  december: 11
+};
+
+/**
+ * Parses common JTT match date formats (e.g. "Sun, Dec 13", "Dec 13, 2026", "12/13/2026", "2026-12-13")
+ * into a local midnight Date. When no year is specified, picks the nearest plausible year
+ * relative to `referenceNow` (handles Dec -> Jan rollover cleanly).
+ */
+export const parseMatchDateLocal = (raw: string, referenceNow = new Date()): Date | null => {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return null;
+
+  // ISO YYYY-MM-DD
+  const isoMatch = cleaned.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]) - 1;
+    const day = Number(isoMatch[3]);
+    const d = new Date(year, month, day);
+    return d.getFullYear() === year && d.getMonth() === month && d.getDate() === day ? d : null;
+  }
+
+  // Numeric MM/DD or MM/DD/YYYY
+  const slashMatch = cleaned.match(/(?:^|\s)(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?:\s|$)/);
+  if (slashMatch) {
+    const month = Number(slashMatch[1]) - 1;
+    const day = Number(slashMatch[2]);
+    let year = referenceNow.getFullYear();
+    if (slashMatch[3]) {
+      const y = Number(slashMatch[3]);
+      year = y < 100 ? 2000 + y : y;
+    } else {
+      year = resolveNearestYear(month, day, referenceNow);
+    }
+    const d = new Date(year, month, day);
+    return d.getFullYear() === year && d.getMonth() === month && d.getDate() === day ? d : null;
+  }
+
+  // Named month: e.g. "Sun, Dec 13" or "Dec 13, 2026" or "December 13"
+  const namedMatch = cleaned.match(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/i
+  );
+  if (namedMatch) {
+    const month = MONTH_INDEX[namedMatch[1].toLowerCase()];
+    const day = Number(namedMatch[2]);
+    if (month === undefined || !Number.isFinite(day)) return null;
+    const year = namedMatch[3]
+      ? Number(namedMatch[3])
+      : resolveNearestYear(month, day, referenceNow);
+    const d = new Date(year, month, day);
+    return d.getFullYear() === year && d.getMonth() === month && d.getDate() === day ? d : null;
+  }
+
+  return null;
+};
+
+const resolveNearestYear = (month: number, day: number, referenceNow: Date): number => {
+  const baseYear = referenceNow.getFullYear();
+  const refMidnight = new Date(baseYear, referenceNow.getMonth(), referenceNow.getDate()).getTime();
+  const candidates = [baseYear - 1, baseYear, baseYear + 1];
+  let bestYear = baseYear;
+  let bestDiff = Infinity;
+  for (const y of candidates) {
+    const t = new Date(y, month, day).getTime();
+    const diff = Math.abs(t - refMidnight);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestYear = y;
+    }
+  }
+  return bestYear;
+};
+
+/**
+ * Returns whole calendar days from `referenceNow` to `rawDate`:
+ * 0 = today, 1 = tomorrow, 2 = in 2 days, -1 = yesterday, null = unparseable.
+ */
+export const getDaysUntilMatch = (rawDate: string, referenceNow = new Date()): number | null => {
+  const parsed = parseMatchDateLocal(rawDate, referenceNow);
+  if (!parsed) return null;
+  const todayMidnight = new Date(
+    referenceNow.getFullYear(),
+    referenceNow.getMonth(),
+    referenceNow.getDate()
+  );
+  const diffMs = parsed.getTime() - todayMidnight.getTime();
+  return Math.round(diffMs / (24 * 60 * 60 * 1000));
+};
+
+export const formatRsvpStatusLabel = (
+  status: PlayerStatus,
+  availabilityWindow?: AvailabilityWindow
+): string => {
+  if (status === 'in') {
+    if (availabilityWindow === '1st Hr' || availabilityWindow === '2nd Hr') {
+      return `IN (${availabilityWindow} only)`;
+    }
+    return 'IN';
+  }
+  if (status === 'out') return 'OUT';
+  return 'Not Sure';
+};
+
+export interface ClassifyRsvpChangeInput {
+  teamId: string;
+  teamName: string;
+  playerId: string;
+  playerName: string;
+  prevStatus: PlayerStatus;
+  prevWindow?: AvailabilityWindow;
+  prevNote?: string;
+  nextStatus: PlayerStatus;
+  nextWindow?: AvailabilityWindow;
+  nextNote?: string;
+  pulledFromCourts: string[];
+  timestamp: number;
+}
+
+export const buildRsvpActivityItem = (input: ClassifyRsvpChangeInput): RsvpActivityItem => {
+  const {
+    teamId,
+    teamName,
+    playerId,
+    playerName,
+    prevStatus,
+    prevWindow,
+    prevNote,
+    nextStatus,
+    nextWindow,
+    nextNote,
+    pulledFromCourts,
+    timestamp
+  } = input;
+
+  const nextLabel = formatRsvpStatusLabel(nextStatus, nextWindow);
+  const prevLabel = formatRsvpStatusLabel(prevStatus, prevWindow);
+  const noteSuffix = nextNote ? ` · Note: "${nextNote}"` : '';
+
+  if (pulledFromCourts.length > 0) {
+    const courtsList = pulledFromCourts.join(', ');
+    return {
+      id: `rsvp_${teamId}_${playerId}_${timestamp}`,
+      teamId,
+      teamName,
+      playerId,
+      playerName,
+      title: `Lineup spot opened — ${playerName}`,
+      message: `${playerName} updated RSVP to ${nextLabel} and was removed from ${courtsList} (${teamName}).${noteSuffix}`,
+      kind: 'drop',
+      timestamp,
+      unread: true,
+      targetStep: 2
+    };
+  }
+
+  const statusChanged = prevStatus !== nextStatus || (prevWindow || 'full') !== (nextWindow || 'full');
+  const hadPriorAnswer = prevStatus !== 'pending';
+  const noteChanged = (prevNote || '') !== (nextNote || '') && Boolean(nextNote);
+
+  if (!statusChanged && noteChanged) {
+    return {
+      id: `rsvp_${teamId}_${playerId}_${timestamp}`,
+      teamId,
+      teamName,
+      playerId,
+      playerName,
+      title: `New note from ${playerName}`,
+      message: `"${nextNote}" (${teamName})`,
+      kind: 'note',
+      timestamp,
+      unread: true,
+      targetStep: 1,
+      checkInSubTab: 'players'
+    };
+  }
+
+  if (hadPriorAnswer && statusChanged) {
+    return {
+      id: `rsvp_${teamId}_${playerId}_${timestamp}`,
+      teamId,
+      teamName,
+      playerId,
+      playerName,
+      title: `${playerName} changed RSVP to ${nextLabel}`,
+      message: `Changed from ${prevLabel} to ${nextLabel} for ${teamName}.${noteSuffix}`,
+      kind: 'change',
+      timestamp,
+      unread: true,
+      targetStep: 1,
+      checkInSubTab: 'players'
+    };
+  }
+
+  return {
+    id: `rsvp_${teamId}_${playerId}_${timestamp}`,
+    teamId,
+    teamName,
+    playerId,
+    playerName,
+    title: `${playerName} confirmed ${nextLabel}`,
+    message: `Submitted availability for ${teamName}.${noteSuffix}`,
+    kind: 'rsvp',
+    timestamp,
+    unread: true,
+    targetStep: 1,
+    checkInSubTab: 'players'
+  };
+};
+
+export const formatRelativeTime = (ts: number, now = Date.now()): string => {
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays === 1) return 'Yesterday';
+  return `${diffDays}d ago`;
+};

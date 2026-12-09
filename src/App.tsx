@@ -58,6 +58,22 @@ import type {
 } from './types';
 import type { CoachInviteRecord } from './utils/cloudSync';
 import {
+  buildRsvpActivityItem,
+  getDaysUntilMatch,
+  getNotificationSupportInfo,
+  hasSentUrgentReminderToday,
+  markUrgentReminderSentToday,
+  readNotificationPrefs,
+  readRsvpActivity,
+  requestBrowserNotificationPermission,
+  sendLocalPushNotification,
+  writeNotificationPrefs,
+  writeRsvpActivity,
+  type NotificationPrefs,
+  type NotificationSupportInfo,
+  type RsvpActivityItem
+} from './utils/notifications';
+import {
   applyPhonesToPlayer,
   findMatchingContact,
   parseRosterCsv
@@ -289,8 +305,37 @@ export default function App() {
   } = useAppUpdate();
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [seenNotificationIds, setSeenNotificationIds] = useState<Set<string>>(() => new Set());
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() =>
+    readNotificationPrefs()
+  );
+  const [notificationSupport, setNotificationSupport] = useState<NotificationSupportInfo>(() =>
+    getNotificationSupportInfo()
+  );
+  const [rsvpActivity, setRsvpActivity] = useState<RsvpActivityItem[]>(() => readRsvpActivity());
+  const notificationPrefsRef = useRef<NotificationPrefs>(notificationPrefs);
+  notificationPrefsRef.current = notificationPrefs;
+  const rsvpActivityRef = useRef<RsvpActivityItem[]>(rsvpActivity);
+  rsvpActivityRef.current = rsvpActivity;
   const wasOfflineRef = useRef(false);
   const wasUpdateAvailableRef = useRef(false);
+
+  useEffect(() => {
+    writeNotificationPrefs(notificationPrefs);
+  }, [notificationPrefs]);
+
+  useEffect(() => {
+    writeRsvpActivity(rsvpActivity);
+  }, [rsvpActivity]);
+
+  useEffect(() => {
+    const syncSupport = () => setNotificationSupport(getNotificationSupportInfo());
+    window.addEventListener('focus', syncSupport);
+    document.addEventListener('visibilitychange', syncSupport);
+    return () => {
+      window.removeEventListener('focus', syncSupport);
+      document.removeEventListener('visibilitychange', syncSupport);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOnline) {
@@ -780,6 +825,74 @@ export default function App() {
         if (responses.length === 0) return;
         const respByPlayer = new Map(responses.map((r) => [r.playerId, r]));
 
+        // Compute activity events cleanly outside the React state updater (avoids StrictMode duplicates)
+        const currentTeam = appStateRef.current.teams.find(
+          (t) => t.id === activeTeamIdForRsvp && t.rsvpPollId === activeTeamRsvpPollId
+        );
+        const newEvents: RsvpActivityItem[] = [];
+        if (currentTeam) {
+          const prevPendingCount = currentTeam.players.filter((p) => p.status === 'pending').length;
+          let nextPendingCount = prevPendingCount;
+
+          for (const p of currentTeam.players) {
+            const resp = respByPlayer.get(p.id);
+            if (!resp) continue;
+            const prevTs = p.rsvpUpdatedAtMs || 0;
+            if (resp.updatedAtMs <= prevTs) continue;
+
+            const nextWindow =
+              resp.status === 'in' &&
+              (resp.availabilityWindow === '1st Hr' || resp.availabilityWindow === '2nd Hr')
+                ? resp.availabilityWindow
+                : undefined;
+            const nextNote = resp.note ? resp.note : undefined;
+
+            if (p.status === 'pending' && resp.status !== 'pending') nextPendingCount -= 1;
+            if (p.status !== 'pending' && resp.status === 'pending') nextPendingCount += 1;
+
+            const pulledFromCourts: string[] = [];
+            for (const c of currentTeam.courts) {
+              if (c.isDefaulted) continue;
+              if (!c.slots.includes(p.id)) continue;
+              if (resp.status !== 'in' || (nextWindow && c.timeSlot !== nextWindow)) {
+                pulledFromCourts.push(c.label);
+              }
+            }
+
+            newEvents.push(
+              buildRsvpActivityItem({
+                teamId: currentTeam.id,
+                teamName: currentTeam.name,
+                playerId: p.id,
+                playerName: p.name,
+                prevStatus: p.status,
+                prevWindow: p.availabilityWindow,
+                prevNote: p.rsvpNote,
+                nextStatus: resp.status,
+                nextWindow,
+                nextNote,
+                pulledFromCourts,
+                timestamp: resp.updatedAtMs || Date.now()
+              })
+            );
+          }
+
+          if (newEvents.length > 0 && prevPendingCount > 0 && nextPendingCount === 0) {
+            const latestTs = Math.max(...newEvents.map((e) => e.timestamp));
+            newEvents.push({
+              id: `rsvp_ready_${currentTeam.id}_${latestTs}`,
+              teamId: currentTeam.id,
+              teamName: currentTeam.name,
+              title: `All RSVPs in — ${currentTeam.name}`,
+              message: `Everyone on ${currentTeam.name} has responded. Ready to finalize your lineup.`,
+              kind: 'ready',
+              timestamp: latestTs + 1,
+              unread: true,
+              targetStep: 2
+            });
+          }
+        }
+
         setAppState((prev) => {
           let changed = false;
           const nextTeams = prev.teams.map((t) => {
@@ -838,6 +951,75 @@ export default function App() {
 
           return changed ? { ...prev, teams: nextTeams } : prev;
         });
+
+        if (newEvents.length > 0) {
+          const existingIds = new Set(rsvpActivityRef.current.map((item) => item.id));
+          const freshEvents = newEvents.filter((item) => !existingIds.has(item.id));
+          if (freshEvents.length > 0) {
+            setRsvpActivity((prev) => [...freshEvents.slice().reverse(), ...prev].slice(0, 25));
+
+            const dropEvent = freshEvents.find((e) => e.kind === 'drop');
+            const primaryEvent = dropEvent || freshEvents[freshEvents.length - 1];
+
+            // Show in-app toast immediately for live awareness
+            if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+            setToastMessage(
+              freshEvents.length > 1 && !dropEvent
+                ? `${freshEvents.length} new RSVP updates for ${primaryEvent.teamName}`
+                : primaryEvent.title
+            );
+            setToastAction({
+              label: primaryEvent.targetStep === 2 ? 'Lineup' : 'View',
+              onClick: () => {
+                setToastMessage('');
+                setToastAction(null);
+                setAppState((prev) =>
+                  prev.teams.some((t) => t.id === primaryEvent.teamId)
+                    ? { ...prev, activeTeamId: primaryEvent.teamId }
+                    : prev
+                );
+                if (primaryEvent.checkInSubTab) setCheckInSubTab(primaryEvent.checkInSubTab);
+                setCurrentStep(primaryEvent.targetStep);
+              }
+            });
+            toastTimerRef.current = setTimeout(() => {
+              setToastMessage('');
+              setToastAction(null);
+            }, 4500);
+
+            // Send native OS/browser notification if enabled
+            const prefs = notificationPrefsRef.current;
+            if (prefs.enabled) {
+              const eligible = freshEvents.filter((e) =>
+                e.kind === 'drop' ? prefs.lineupDrops : prefs.rsvpUpdates
+              );
+              if (eligible.length === 1) {
+                const ev = eligible[0];
+                void sendLocalPushNotification({
+                  title: ev.title,
+                  body: ev.message,
+                  tag: `rsvp-${ev.teamId}-${ev.playerId || 'team'}`,
+                  teamId: ev.teamId,
+                  step: ev.targetStep,
+                  checkInSubTab: ev.checkInSubTab
+                });
+              } else if (eligible.length > 1) {
+                const lead = eligible.find((e) => e.kind === 'drop') || eligible[0];
+                void sendLocalPushNotification({
+                  title: lead.kind === 'drop' ? lead.title : `${eligible.length} new RSVP updates`,
+                  body:
+                    lead.kind === 'drop'
+                      ? lead.message
+                      : `${eligible.length} parents updated availability for ${lead.teamName}.`,
+                  tag: `rsvp-batch-${lead.teamId}`,
+                  teamId: lead.teamId,
+                  step: lead.targetStep,
+                  checkInSubTab: lead.checkInSubTab
+                });
+              }
+            }
+          }
+        }
       },
       onError: (err) => {
         reportCloudError(err);
@@ -940,7 +1122,20 @@ export default function App() {
       }
 
       forceImmediatePushRef.current = true;
-      updateActiveTeam((t) => ({ ...t, rsvpPollId: poll.id }));
+      const rotatedNowMs = Date.now();
+      updateActiveTeam((t) => ({
+        ...t,
+        rsvpPollId: poll.id,
+        ...(previousPollId
+          ? {
+              players: t.players.map((p) => {
+                if (!p.rsvpNote) return p;
+                const { rsvpNote: _n, ...base } = p;
+                return { ...base, rsvpUpdatedAtMs: rotatedNowMs };
+              })
+            }
+          : {})
+      }));
       setActiveRsvpPoll(poll);
       setActiveRsvpResponses([]);
       const url = buildRsvpUrl(poll.id);
@@ -1583,12 +1778,13 @@ export default function App() {
       ...t,
       players: t.players.map((p) => {
         if (p.id !== playerId) return p;
-        const { availabilityWindow: _w, ...base } = p;
+        const { availabilityWindow: _w, rsvpNote: _n, ...base } = p;
         return {
           ...base,
           status,
           available: status === 'in',
           ...(status === 'in' && p.availabilityWindow ? { availabilityWindow: p.availabilityWindow } : {}),
+          ...(status !== 'pending' && p.rsvpNote ? { rsvpNote: p.rsvpNote } : {}),
           rsvpUpdatedAtMs: nowMs
         };
       }),
@@ -1612,18 +1808,33 @@ export default function App() {
     showToast('Cleared hour restriction — available both hours');
   };
 
+  const clearPlayerRsvpNote = (playerId: string) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const nowMs = Date.now();
+    updateActiveTeam((t) => ({
+      ...t,
+      players: t.players.map((p) => {
+        if (p.id !== playerId) return p;
+        const { rsvpNote: _n, ...base } = p;
+        return { ...base, rsvpUpdatedAtMs: nowMs };
+      })
+    }));
+    showToast('Cleared parent note');
+  };
+
   const markAllStatus = (status: PlayerStatus) => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const nowMs = Date.now();
     updateActiveTeam((t) => ({
       ...t,
       players: t.players.map((p) => {
-        const { availabilityWindow: _w, ...base } = p;
+        const { availabilityWindow: _w, rsvpNote: _n, ...base } = p;
         return {
           ...base,
           status,
           available: status === 'in',
           ...(status === 'in' && p.availabilityWindow ? { availabilityWindow: p.availabilityWindow } : {}),
+          ...(status !== 'pending' && p.rsvpNote ? { rsvpNote: p.rsvpNote } : {}),
           rsvpUpdatedAtMs: nowMs
         };
       }),
@@ -2422,8 +2633,6 @@ export default function App() {
     (sum, t) => sum + (t.deletedHistory?.length || 0),
     0
   );
-  const totalOpenSpots = openSpotTeamStats.reduce((sum, s) => sum + s.openSlots, 0);
-  const totalPendingPlayers = pendingCheckInTeamStats.reduce((sum, s) => sum + s.pendingCount, 0);
   const totalMissingPhones = missingPhoneTeamStats.reduce((sum, s) => sum + s.missingPhoneCount, 0);
   const hasLocalOnlyBackupNeed =
     isAuthReady &&
@@ -2528,17 +2737,132 @@ export default function App() {
     });
   }
 
+  const urgentPendingTeams = pendingCheckInTeamStats
+    .map((s) => ({ ...s, daysUntil: getDaysUntilMatch(s.team.matchInfo.date) }))
+    .filter((s) => s.daysUntil !== null && s.daysUntil >= 0 && s.daysUntil <= 2);
+  const urgentPendingTeamIds = new Set(urgentPendingTeams.map((s) => s.team.id));
+  const quietPendingTeams = pendingCheckInTeamStats.filter((s) => !urgentPendingTeamIds.has(s.team.id));
+
+  const urgentOpenSpotTeams = openSpotTeamStats
+    .map((s) => ({ ...s, daysUntil: getDaysUntilMatch(s.team.matchInfo.date) }))
+    .filter((s) => s.daysUntil !== null && s.daysUntil >= 0 && s.daysUntil <= 2);
+  const urgentOpenSpotTeamIds = new Set(urgentOpenSpotTeams.map((s) => s.team.id));
+  const quietOpenSpotTeams = openSpotTeamStats.filter((s) => !urgentOpenSpotTeamIds.has(s.team.id));
+
+  const unloggedTeamIds = new Set(unloggedTeamStats.map((s) => s.team.id));
+  const pastDueTeams = appState.teams
+    .map((t) => {
+      const daysUntil = getDaysUntilMatch(t.matchInfo.date);
+      const nonDefaulted = t.courts.filter((c) => !c.isDefaulted);
+      const filled = nonDefaulted.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
+      return { team: t, daysUntil, filled };
+    })
+    .filter(
+      (s) =>
+        s.daysUntil !== null &&
+        s.daysUntil < 0 &&
+        s.daysUntil >= -14 &&
+        s.filled > 0 &&
+        !sessionLoggedTeamIds.has(s.team.id) &&
+        !unloggedTeamIds.has(s.team.id)
+    );
+
+  const formatUrgencyBadge = (daysUntil: number | null): string => {
+    if (daysUntil === 0) return 'Today';
+    if (daysUntil === 1) return 'Tomorrow';
+    return 'Soon';
+  };
+
+  if (urgentOpenSpotTeams.length > 0) {
+    const first = urgentOpenSpotTeams[0];
+    const urgentSlots = urgentOpenSpotTeams.reduce((sum, s) => sum + s.openSlots, 0);
+    const badge = formatUrgencyBadge(first.daysUntil);
+    const whenText =
+      first.daysUntil === 0 ? 'today' : first.daysUntil === 1 ? 'tomorrow' : `on ${first.team.matchInfo.date}`;
+    appNotifications.push({
+      id: 'urgent-open-lineup',
+      group: 'priority',
+      title:
+        urgentSlots === 1 ? 'Urgent: 1 Open Lineup Spot' : `Urgent: ${urgentSlots} Open Lineup Spots`,
+      message:
+        urgentOpenSpotTeams.length === 1
+          ? `${first.team.name} plays ${whenText} with ${first.openSlots} open court ${first.openSlots === 1 ? 'spot' : 'spots'}.`
+          : `${formatTeamNames(urgentOpenSpotTeams.map((s) => s.team.name))} have upcoming matches with open court spots.`,
+      tone: 'amber',
+      badge,
+      actionLabel: 'Fill Lineup',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(first.team.id);
+        navigateStep(2);
+      }
+    });
+  }
+
+  if (urgentPendingTeams.length > 0) {
+    const first = urgentPendingTeams[0];
+    const urgentPending = urgentPendingTeams.reduce((sum, s) => sum + s.pendingCount, 0);
+    const badge = formatUrgencyBadge(first.daysUntil);
+    const whenText =
+      first.daysUntil === 0 ? 'today' : first.daysUntil === 1 ? 'tomorrow' : `on ${first.team.matchInfo.date}`;
+    appNotifications.push({
+      id: 'urgent-pending-rsvps',
+      group: 'priority',
+      title:
+        urgentPending === 1 ? 'Urgent: 1 Unconfirmed Player' : `Urgent: ${urgentPending} Unconfirmed Players`,
+      message:
+        urgentPendingTeams.length === 1
+          ? `${first.team.name} plays ${whenText} and still has ${first.pendingCount} pending ${first.pendingCount === 1 ? 'RSVP' : 'RSVPs'}.`
+          : `${formatTeamNames(urgentPendingTeams.map((s) => s.team.name))} have upcoming matches with unanswered RSVPs.`,
+      tone: 'amber',
+      badge,
+      actionLabel: 'Follow Up',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(first.team.id);
+        setCheckInSubTab('messages');
+        setCheckInTextMode('followup');
+        navigateStep(1);
+      }
+    });
+  }
+
+  if (pastDueTeams.length > 0) {
+    const first = pastDueTeams[0];
+    appNotifications.push({
+      id: 'past-due-match',
+      group: 'priority',
+      title:
+        pastDueTeams.length === 1
+          ? 'Matchday Passed — Ready to Reset'
+          : `${pastDueTeams.length} Past Matches to Log`,
+      message:
+        pastDueTeams.length === 1
+          ? `${first.team.name} (${first.team.matchInfo.date}) has passed. Log results and reset for next week.`
+          : `${formatTeamNames(pastDueTeams.map((s) => s.team.name))} have past matches waiting to be logged and reset.`,
+      tone: 'amber',
+      badge: 'Overdue',
+      actionLabel: 'Review & Reset',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(first.team.id);
+        navigateStep(0);
+      }
+    });
+  }
+
   // 2. Quiet Operational Reminders (No dot indicator)
-  if (openSpotTeamStats.length > 0) {
-    const firstOpen = openSpotTeamStats[0];
-    const teamList = formatTeamNames(openSpotTeamStats.map((s) => s.team.name));
+  if (quietOpenSpotTeams.length > 0) {
+    const firstOpen = quietOpenSpotTeams[0];
+    const quietOpenSlots = quietOpenSpotTeams.reduce((sum, s) => sum + s.openSlots, 0);
+    const teamList = formatTeamNames(quietOpenSpotTeams.map((s) => s.team.name));
     appNotifications.push({
       id: 'open-lineup-spots',
       group: 'reminder',
       title:
-        totalOpenSpots === 1 ? '1 Open Lineup Spot' : `${totalOpenSpots} Open Lineup Spots`,
+        quietOpenSlots === 1 ? '1 Open Lineup Spot' : `${quietOpenSlots} Open Lineup Spots`,
       message:
-        openSpotTeamStats.length === 1
+        quietOpenSpotTeams.length === 1
           ? `${firstOpen.team.name} still has ${firstOpen.openSlots} open court ${firstOpen.openSlots === 1 ? 'spot' : 'spots'} to assign.`
           : `Across ${teamList} — fill remaining court spots before matchday.`,
       tone: 'neutral',
@@ -2550,16 +2874,17 @@ export default function App() {
       }
     });
   }
-  if (pendingCheckInTeamStats.length > 0) {
-    const firstPending = pendingCheckInTeamStats[0];
-    const teamList = formatTeamNames(pendingCheckInTeamStats.map((s) => s.team.name));
+  if (quietPendingTeams.length > 0) {
+    const firstPending = quietPendingTeams[0];
+    const quietPendingCount = quietPendingTeams.reduce((sum, s) => sum + s.pendingCount, 0);
+    const teamList = formatTeamNames(quietPendingTeams.map((s) => s.team.name));
     appNotifications.push({
       id: 'pending-checkins',
       group: 'reminder',
       title:
-        totalPendingPlayers === 1
+        quietPendingCount === 1
           ? '1 Pending Check-In'
-          : `${totalPendingPlayers} Pending Check-Ins`,
+          : `${quietPendingCount} Pending Check-Ins`,
       message: `Players still marked ? in ${teamList}. Send a quick 1-on-1 follow-up text.`,
       tone: 'neutral',
       actionLabel: 'Follow Up',
@@ -2622,24 +2947,166 @@ export default function App() {
     });
   }
 
+  const unreadRsvpActivityCount = rsvpActivity.filter((item) => item.unread).length;
+
   const hasUnreadNotificationDot =
     updateAvailable ||
+    unreadRsvpActivityCount > 0 ||
     (!isOnline && !seenNotificationIds.has('offline-mode')) ||
     (incomingInvites.length > 0 && !seenNotificationIds.has('co-coach-invites')) ||
     (unloggedTeamStats.length > 0 && !seenNotificationIds.has('unlogged-matches')) ||
-    (shortfallTeamStats.length > 0 && !seenNotificationIds.has('roster-shortfall'));
+    (shortfallTeamStats.length > 0 && !seenNotificationIds.has('roster-shortfall')) ||
+    (urgentOpenSpotTeams.length > 0 && !seenNotificationIds.has('urgent-open-lineup')) ||
+    (urgentPendingTeams.length > 0 && !seenNotificationIds.has('urgent-pending-rsvps')) ||
+    (pastDueTeams.length > 0 && !seenNotificationIds.has('past-due-match'));
 
   const openNotificationsModal = () => {
     setIsNotificationsOpen(true);
+    setNotificationSupport(getNotificationSupportInfo());
+    setRsvpActivity((prev) =>
+      prev.some((item) => item.unread) ? prev.map((item) => ({ ...item, unread: false })) : prev
+    );
     setSeenNotificationIds((prev) => {
       const next = new Set(prev);
       if (!isOnline) next.add('offline-mode');
       if (incomingInvites.length > 0) next.add('co-coach-invites');
       if (unloggedTeamStats.length > 0) next.add('unlogged-matches');
       if (shortfallTeamStats.length > 0) next.add('roster-shortfall');
+      if (urgentOpenSpotTeams.length > 0) next.add('urgent-open-lineup');
+      if (urgentPendingTeams.length > 0) next.add('urgent-pending-rsvps');
+      if (pastDueTeams.length > 0) next.add('past-due-match');
       return next;
     });
   };
+
+  const handleEnablePushNotifications = async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setNotificationSupport(getNotificationSupportInfo());
+    if (perm === 'granted') {
+      setNotificationPrefs((prev) => ({ ...prev, enabled: true }));
+      showToast('Device alerts enabled');
+    } else if (perm === 'denied') {
+      setNotificationPrefs((prev) => ({ ...prev, enabled: false }));
+      showToast('Blocked in browser settings — allow notifications to enable');
+    } else {
+      showToast('Notification permission not granted');
+    }
+  };
+
+  const handleDisablePushNotifications = () => {
+    setNotificationPrefs((prev) => ({ ...prev, enabled: false }));
+    showToast('Device alerts turned off');
+  };
+
+  const handleUpdateNotificationPrefs = (patch: Partial<NotificationPrefs>) => {
+    setNotificationPrefs((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleSendTestNotification = async () => {
+    const sent = await sendLocalPushNotification({
+      title: `JTT Lineup Alerts Active (${activeTeam.name})`,
+      body: "You'll get notified here when parents RSVP, change availability, or leave a note.",
+      tag: 'jtt-test-alert',
+      teamId: activeTeam.id,
+      step: 1,
+      checkInSubTab: 'players'
+    });
+    showToast(sent ? 'Test alert sent' : 'Could not send alert — check browser permissions');
+  };
+
+  const handleOpenActivityItem = (item: RsvpActivityItem) => {
+    setIsNotificationsOpen(false);
+    if (appState.teams.some((t) => t.id === item.teamId)) {
+      selectTeam(item.teamId);
+    }
+    if (item.checkInSubTab) {
+      setCheckInSubTab(item.checkInSubTab);
+    }
+    navigateStep(item.targetStep);
+  };
+
+  // Handle taps on native OS notifications (via public/sw-notifications.js)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data as
+        | { type?: string; teamId?: string; step?: StepId; checkInSubTab?: CheckInSubTab }
+        | undefined;
+      if (!data || data.type !== 'JTT_NOTIFICATION_CLICK') return;
+      if (data.teamId && appStateRef.current.teams.some((t) => t.id === data.teamId)) {
+        setAppState((prev) =>
+          prev.activeTeamId === data.teamId ? prev : { ...prev, activeTeamId: data.teamId! }
+        );
+      }
+      if (data.checkInSubTab) {
+        setCheckInSubTab(data.checkInSubTab);
+      }
+      if (typeof data.step === 'number') {
+        setCurrentStep(data.step);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, []);
+
+  // Once-per-day urgent match-day push reminder when an upcoming match has critical open tasks
+  const urgentReminderSummary = (() => {
+    if (urgentOpenSpotTeams.length > 0) {
+      const first = urgentOpenSpotTeams[0];
+      const when = first.daysUntil === 0 ? 'today' : first.daysUntil === 1 ? 'tomorrow' : `on ${first.team.matchInfo.date}`;
+      return {
+        key: `urgent-open-${first.team.id}-${first.team.matchInfo.date}`,
+        title: `Lineup needed — ${first.team.name}`,
+        body: `Match ${when} still has ${first.openSlots} open court ${first.openSlots === 1 ? 'spot' : 'spots'}.`,
+        teamId: first.team.id,
+        step: 2 as StepId
+      };
+    }
+    if (urgentPendingTeams.length > 0) {
+      const first = urgentPendingTeams[0];
+      const when = first.daysUntil === 0 ? 'today' : first.daysUntil === 1 ? 'tomorrow' : `on ${first.team.matchInfo.date}`;
+      return {
+        key: `urgent-rsvp-${first.team.id}-${first.team.matchInfo.date}`,
+        title: `Pending RSVPs — ${first.team.name}`,
+        body: `Match ${when} still has ${first.pendingCount} unconfirmed ${first.pendingCount === 1 ? 'player' : 'players'}.`,
+        teamId: first.team.id,
+        step: 1 as StepId,
+        checkInSubTab: 'messages' as CheckInSubTab
+      };
+    }
+    if (pastDueTeams.length > 0) {
+      const first = pastDueTeams[0];
+      return {
+        key: `past-due-${first.team.id}-${first.team.matchInfo.date}`,
+        title: `Log & reset ${first.team.name}`,
+        body: `${first.team.matchInfo.date} match has passed — log results to History and reset for next week.`,
+        teamId: first.team.id,
+        step: 0 as StepId
+      };
+    }
+    return null;
+  })();
+
+  const urgentReminderKey = urgentReminderSummary?.key || '';
+  useEffect(() => {
+    if (!urgentReminderSummary || !urgentReminderKey) return;
+    if (!notificationPrefs.enabled || !notificationPrefs.urgentReminders) return;
+    if (notificationSupport.permission !== 'granted') return;
+    if (hasSentUrgentReminderToday(urgentReminderKey)) return;
+
+    markUrgentReminderSentToday(urgentReminderKey);
+    void sendLocalPushNotification({
+      title: urgentReminderSummary.title,
+      body: urgentReminderSummary.body,
+      tag: urgentReminderKey,
+      teamId: urgentReminderSummary.teamId,
+      step: urgentReminderSummary.step,
+      checkInSubTab: urgentReminderSummary.checkInSubTab
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urgentReminderKey, notificationPrefs.enabled, notificationPrefs.urgentReminders, notificationSupport.permission]);
 
   const startCoachTour = () => {
     setIsSettingsOpen(false);
@@ -2973,6 +3440,7 @@ export default function App() {
                 onLoadScheduledMatch={loadScheduledMatch}
                 setPlayerStatus={setPlayerStatus}
                 onClearPlayerWindow={clearPlayerAvailabilityWindow}
+                onClearPlayerNote={clearPlayerRsvpNote}
                 markAllStatus={markAllStatus}
                 copyPlainText={copyPlainText}
                 setSettingsTemplateTab={setSettingsTemplateTab}
@@ -3128,6 +3596,7 @@ export default function App() {
           assignPlayerToSlot={assignPlayerToSlot}
           onToggleCourtDefault={() => toggleCourtDefault(activeSlotCourt.id)}
           onClose={() => setActiveSlotPicker(null)}
+          isDarkMode={isDarkMode}
           theme={theme}
           ui={ui}
         />
@@ -3149,6 +3618,19 @@ export default function App() {
       {isNotificationsOpen && (
         <NotificationsModal
           notifications={appNotifications}
+          rsvpActivity={rsvpActivity}
+          onOpenActivityItem={handleOpenActivityItem}
+          onClearRsvpActivity={() => setRsvpActivity([])}
+          notificationPrefs={notificationPrefs}
+          notificationSupport={notificationSupport}
+          onEnablePushNotifications={() => {
+            void handleEnablePushNotifications();
+          }}
+          onDisablePushNotifications={handleDisablePushNotifications}
+          onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
+          onSendTestNotification={() => {
+            void handleSendTestNotification();
+          }}
           updateAvailable={updateAvailable}
           isCheckingUpdate={isCheckingUpdate}
           lastUpdateCheckAt={lastUpdateCheckAt}

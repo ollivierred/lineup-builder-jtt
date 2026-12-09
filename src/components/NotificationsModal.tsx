@@ -1,6 +1,13 @@
+import { useState } from 'react';
 import type { AppTheme, UiStyles } from '../types';
+import {
+  formatRelativeTime,
+  type NotificationPrefs,
+  type NotificationSupportInfo,
+  type RsvpActivityItem
+} from '../utils/notifications';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { Bell, RefreshCw, X } from './Icons';
+import { Bell, Check, MessageSquare, RefreshCw, X } from './Icons';
 
 export interface AppNotification {
   id: string;
@@ -16,6 +23,15 @@ export interface AppNotification {
 
 interface NotificationsModalProps {
   notifications: AppNotification[];
+  rsvpActivity: RsvpActivityItem[];
+  onOpenActivityItem: (item: RsvpActivityItem) => void;
+  onClearRsvpActivity: () => void;
+  notificationPrefs: NotificationPrefs;
+  notificationSupport: NotificationSupportInfo;
+  onEnablePushNotifications: () => void;
+  onDisablePushNotifications: () => void;
+  onUpdateNotificationPrefs: (patch: Partial<NotificationPrefs>) => void;
+  onSendTestNotification: () => void;
   updateAvailable: boolean;
   isCheckingUpdate: boolean;
   lastUpdateCheckAt: number | null;
@@ -36,6 +52,15 @@ function formatCheckTime(ts: number): string {
 
 export function NotificationsModal({
   notifications,
+  rsvpActivity,
+  onOpenActivityItem,
+  onClearRsvpActivity,
+  notificationPrefs,
+  notificationSupport,
+  onEnablePushNotifications,
+  onDisablePushNotifications,
+  onUpdateNotificationPrefs,
+  onSendTestNotification,
   updateAvailable,
   isCheckingUpdate,
   lastUpdateCheckAt,
@@ -47,9 +72,18 @@ export function NotificationsModal({
 }: NotificationsModalProps) {
   const { cardSurface, subtleText, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
+  const [showAlertPrefs, setShowAlertPrefs] = useState(false);
 
   const priorityItems = notifications.filter((n) => n.group === 'priority');
   const reminderItems = notifications.filter((n) => n.group === 'reminder');
+  const totalBadgeCount = notifications.length + rsvpActivity.length;
+
+  const isPushActive =
+    notificationPrefs.enabled &&
+    notificationSupport.supported &&
+    notificationSupport.permission === 'granted';
+  const isPushBlocked =
+    notificationSupport.supported && notificationSupport.permission === 'denied';
 
   const renderNotificationCard = (item: AppNotification) => {
     const cardToneClass =
@@ -132,6 +166,84 @@ export function NotificationsModal({
     );
   };
 
+  const renderActivityCard = (item: RsvpActivityItem) => {
+    const isDrop = item.kind === 'drop';
+    const isNote = item.kind === 'note';
+    const isReady = item.kind === 'ready';
+
+    const cardToneClass = isDrop
+      ? isDarkMode
+        ? 'bg-rose-500/12 border-rose-500/35'
+        : 'bg-rose-50 border-rose-200'
+      : isNote
+        ? isDarkMode
+          ? 'bg-amber-500/10 border-amber-500/30'
+          : 'bg-amber-50 border-amber-200'
+        : isReady
+          ? isDarkMode
+            ? 'bg-emerald-500/10 border-emerald-500/30'
+            : 'bg-emerald-50 border-emerald-200'
+          : isDarkMode
+            ? 'bg-slate-900/70 border-slate-800'
+            : 'bg-slate-50/90 border-slate-200/80';
+
+    const dotColor = isDrop
+      ? '#f43f5e'
+      : isNote
+        ? '#f59e0b'
+        : isReady
+          ? '#10b981'
+          : isDarkMode
+            ? theme.accent400
+            : theme.dark900;
+
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => onOpenActivityItem(item)}
+        className={`w-full text-left rounded-2xl border p-3.5 transition active:scale-[0.99] hover:opacity-95 ${cardToneClass}`}
+      >
+        <div className="flex items-start gap-2.5">
+          {isNote ? (
+            <MessageSquare
+              className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                isDarkMode ? 'text-amber-300' : 'text-amber-600'
+              }`}
+            />
+          ) : (
+            <span
+              className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0"
+              style={{ backgroundColor: dotColor }}
+            />
+          )}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold leading-snug truncate">{item.title}</h3>
+              <span className={`text-[11px] font-semibold shrink-0 tabular-nums ${subtleText}`}>
+                {formatRelativeTime(item.timestamp)}
+              </span>
+            </div>
+            <p className={`text-xs mt-1 leading-relaxed break-words ${subtleText}`}>{item.message}</p>
+            <span
+              className={`inline-block mt-1.5 text-[11px] font-extrabold ${
+                isDrop
+                  ? isDarkMode
+                    ? 'text-rose-300'
+                    : 'text-rose-700'
+                  : isDarkMode
+                    ? 'text-slate-300'
+                    : 'text-slate-700'
+              }`}
+            >
+              {item.targetStep === 2 ? 'Open Lineup →' : 'View Roll Call →'}
+            </span>
+          </div>
+        </div>
+      </button>
+    );
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center phone-landscape:items-center justify-center sm:p-4 phone-landscape:p-2"
@@ -166,7 +278,7 @@ export function NotificationsModal({
             >
               Notifications
             </h2>
-            {notifications.length > 0 && (
+            {totalBadgeCount > 0 && (
               <span
                 className="text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0"
                 style={{
@@ -174,7 +286,7 @@ export function NotificationsModal({
                   color: isDarkMode ? theme.accent400 : theme.dark900
                 }}
               >
-                {notifications.length}
+                {totalBadgeCount}
               </span>
             )}
           </div>
@@ -190,8 +302,155 @@ export function NotificationsModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {notifications.length === 0 ? (
-            <div className="py-8 text-center flex flex-col items-center">
+          {/* Device Notification Controls */}
+          <div
+            className={`rounded-2xl border p-3.5 space-y-2.5 ${
+              isDarkMode ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200/90'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-extrabold">Device Alerts</span>
+                  {isPushActive && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
+                        isDarkMode
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      <Check className="w-2.5 h-2.5" />
+                      On
+                    </span>
+                  )}
+                </div>
+                <p className={`text-[11px] leading-snug mt-0.5 ${subtleText}`}>
+                  {isPushActive
+                    ? 'Alerts fire on RSVP updates, lineup drops & urgent match deadlines while open.'
+                    : isPushBlocked
+                      ? 'Notifications are blocked in your browser settings for this site.'
+                      : notificationSupport.isIOSBrowserTab
+                        ? 'Add this app to your iPhone Home Screen first to enable iOS notifications.'
+                        : !notificationSupport.supported
+                          ? 'Browser notifications are not supported on this device.'
+                          : 'Get instant alerts on parent RSVPs, lineup drops & urgent match tasks.'}
+                </p>
+              </div>
+              {isPushActive ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAlertPrefs((v) => !v)}
+                  {...btnProps('secondary', 'sm', 'shrink-0')}
+                >
+                  {showAlertPrefs ? 'Hide' : 'Manage'}
+                </button>
+              ) : notificationSupport.supported && !isPushBlocked && !notificationSupport.isIOSBrowserTab ? (
+                <button
+                  type="button"
+                  onClick={onEnablePushNotifications}
+                  {...btnProps('primary', 'sm', 'shrink-0')}
+                >
+                  Enable
+                </button>
+              ) : null}
+            </div>
+
+            {isPushActive && showAlertPrefs && (
+              <div
+                className={`pt-2.5 border-t space-y-2 ${
+                  isDarkMode ? 'border-slate-800' : 'border-slate-200/80'
+                }`}
+              >
+                {(
+                  [
+                    {
+                      key: 'rsvpUpdates' as const,
+                      label: 'Parent RSVPs & Changes',
+                      desc: 'New confirmations, status flips, and parent notes'
+                    },
+                    {
+                      key: 'lineupDrops' as const,
+                      label: 'Lineup-Breaking Drops',
+                      desc: 'Assigned player switches to OUT or 1-hour only'
+                    },
+                    {
+                      key: 'urgentReminders' as const,
+                      label: 'Urgent Match Reminders',
+                      desc: 'Daily ping when a match is within 48 hrs with open tasks'
+                    }
+                  ] as const
+                ).map((item) => {
+                  const checked = notificationPrefs[item.key];
+                  return (
+                    <label
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 cursor-pointer py-0.5"
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold leading-tight">{item.label}</span>
+                        <span className={`block text-[11px] leading-snug ${subtleText}`}>{item.desc}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => onUpdateNotificationPrefs({ [item.key]: e.target.checked })}
+                        className="w-4 h-4 rounded accent-[#0B192C] dark:accent-[#C4E62D] shrink-0 cursor-pointer"
+                      />
+                    </label>
+                  );
+                })}
+                <div className="pt-1.5 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={onSendTestNotification}
+                    {...btnProps('secondary', 'sm')}
+                  >
+                    Send Test
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAlertPrefs(false);
+                      onDisablePushNotifications();
+                    }}
+                    className={`text-xs font-bold px-2 py-1 rounded-lg transition ${
+                      isDarkMode
+                        ? 'text-slate-400 hover:text-rose-300 hover:bg-rose-500/10'
+                        : 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'
+                    }`}
+                  >
+                    Turn Off
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {rsvpActivity.length > 0 && (
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between px-0.5">
+                <span className={`text-[11px] font-bold uppercase tracking-wider ${subtleText}`}>
+                  Recent RSVP Activity
+                </span>
+                <button
+                  type="button"
+                  onClick={onClearRsvpActivity}
+                  className={`text-[11px] font-bold transition ${
+                    isDarkMode
+                      ? 'text-slate-400 hover:text-slate-200'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="space-y-2">{rsvpActivity.map(renderActivityCard)}</div>
+            </section>
+          )}
+
+          {notifications.length === 0 && rsvpActivity.length === 0 ? (
+            <div className="py-6 text-center flex flex-col items-center">
               <div
                 className={`w-12 h-12 rounded-full flex items-center justify-center mb-3 ${
                   isDarkMode ? 'bg-slate-800/80 text-slate-400' : 'bg-slate-100 text-slate-400'
@@ -200,8 +459,8 @@ export function NotificationsModal({
                 <Bell className="w-5 h-5" />
               </div>
               <p className="text-sm font-semibold">You&apos;re all caught up</p>
-              <p className={`text-xs mt-1 max-w-[250px] ${subtleText}`}>
-                App updates, match-day readiness alerts, and team reminders will appear here.
+              <p className={`text-xs mt-1 max-w-[260px] ${subtleText}`}>
+                Parent RSVPs, lineup changes, urgent match reminders, and app updates will appear here.
               </p>
             </div>
           ) : (
