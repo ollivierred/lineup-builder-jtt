@@ -87,6 +87,8 @@ export interface MatchHistoryPlayerEntry {
   playerId: string;
   format: string;
   court?: string;
+  ourScore?: string;
+  oppScore?: string;
 }
 
 export interface MatchHistoryEntry {
@@ -154,6 +156,7 @@ export interface PlayerStats {
   doubles: number;
   mixed: number;
   timesOut: number;
+  gamesWon: number;
 }
 
 export interface SeasonRecord {

@@ -337,13 +337,25 @@ function EditMatchModal({
   };
 
   const handleSave = () => {
+    const existingByKey = new Map<string, MatchHistoryPlayerEntry>();
+    (match.entries || []).forEach((e) => {
+      const k = `${e.playerId}::${e.format || 'Doubles'}`;
+      if (!existingByKey.has(k)) existingByKey.set(k, e);
+    });
     const updatedEntries: MatchHistoryPlayerEntry[] = [...preservedExternalEntries];
     players.forEach((p) => {
       const formats = playerFormats[p.id];
       if (!formats) return;
       (['Doubles', 'Singles', 'Mixed'] as const).forEach((fmt) => {
         if (formats.has(fmt)) {
-          updatedEntries.push({ playerId: p.id, format: fmt });
+          const prev = existingByKey.get(`${p.id}::${fmt}`);
+          updatedEntries.push({
+            playerId: p.id,
+            format: fmt,
+            ...(prev?.court ? { court: prev.court } : {}),
+            ...(prev?.ourScore ? { ourScore: prev.ourScore } : {}),
+            ...(prev?.oppScore ? { oppScore: prev.oppScore } : {})
+          });
         }
       });
     });

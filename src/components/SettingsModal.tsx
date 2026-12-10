@@ -118,7 +118,6 @@ interface SettingsModalProps {
   onApplyUpdate: () => void;
   onOpenJttGuide: () => void;
   onUpdateLoggedMatch: (updated: MatchHistoryEntry) => void;
-  onAddPastMatch: (entry: MatchHistoryEntry, position: 'top' | 'bottom') => void;
   onDeleteLoggedMatch: (matchId: string) => void;
   onRestoreDeletedMatch: (matchId: string) => void;
   onPermanentlyDeleteMatch: (matchId: string) => void;
@@ -216,7 +215,6 @@ export function SettingsModal({
   onApplyUpdate,
   onOpenJttGuide,
   onUpdateLoggedMatch,
-  onAddPastMatch,
   onDeleteLoggedMatch,
   onRestoreDeletedMatch,
   onPermanentlyDeleteMatch,
@@ -1852,7 +1850,6 @@ export function SettingsModal({
               selectTeam={selectTeam}
               isViewOnlyMode={isViewOnlyMode}
               onUpdateMatch={onUpdateLoggedMatch}
-              onAddPastMatch={onAddPastMatch}
               onDeleteMatch={onDeleteLoggedMatch}
               onRestoreDeletedMatch={onRestoreDeletedMatch}
               onPermanentlyDeleteMatch={onPermanentlyDeleteMatch}

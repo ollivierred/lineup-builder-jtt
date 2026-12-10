@@ -4301,7 +4301,6 @@ export default function App() {
             }}
             onOpenJttGuide={() => setIsJttGuideOpen(true)}
             onUpdateLoggedMatch={updateLoggedMatch}
-            onAddPastMatch={addPastMatch}
             onDeleteLoggedMatch={deleteLoggedMatch}
             onRestoreDeletedMatch={restoreDeletedMatch}
             onPermanentlyDeleteMatch={permanentlyDeleteMatch}

@@ -431,7 +431,9 @@ export const normalizeState = (raw: unknown): AppState => {
             return {
               playerId: asString(e.playerId),
               format: typeof e.format === 'string' && e.format ? e.format : 'Doubles',
-              ...(typeof e.court === 'string' && e.court ? { court: e.court } : {})
+              ...(typeof e.court === 'string' && e.court ? { court: e.court } : {}),
+              ...(typeof e.ourScore === 'string' && e.ourScore ? { ourScore: e.ourScore } : {}),
+              ...(typeof e.oppScore === 'string' && e.oppScore ? { oppScore: e.oppScore } : {})
             };
           })
         : [];

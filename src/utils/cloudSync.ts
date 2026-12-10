@@ -155,7 +155,9 @@ const sanitizeHistory = (h: MatchHistoryEntry): MatchHistoryEntry => ({
   entries: (Array.isArray(h.entries) ? h.entries : []).slice(0, 60).map((e) => ({
     playerId: clampStr(e.playerId, MAX_ID_LEN),
     format: clampStr(e.format, 32) || 'Doubles',
-    ...(typeof e.court === 'string' && e.court ? { court: clampStr(e.court, 64) } : {})
+    ...(typeof e.court === 'string' && e.court ? { court: clampStr(e.court, 64) } : {}),
+    ...(typeof e.ourScore === 'string' && e.ourScore ? { ourScore: clampStr(e.ourScore, 8) } : {}),
+    ...(typeof e.oppScore === 'string' && e.oppScore ? { oppScore: clampStr(e.oppScore, 8) } : {})
   })),
   ...(Array.isArray(h.availablePlayerIds)
     ? { availablePlayerIds: h.availablePlayerIds.slice(0, MAX_PLAYERS).map((id) => clampStr(id, MAX_ID_LEN)) }

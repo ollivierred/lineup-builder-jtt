@@ -125,7 +125,7 @@ export const getTeamCoverageMetrics = (team: Team) => {
 export const computePlayerStats = (team: Team): Record<string, PlayerStats> => {
   const stats: Record<string, PlayerStats> = {};
   team.players.forEach((p) => {
-    stats[p.id] = { totalPlayed: 0, singles: 0, doubles: 0, mixed: 0, timesOut: 0 };
+    stats[p.id] = { totalPlayed: 0, singles: 0, doubles: 0, mixed: 0, timesOut: 0, gamesWon: 0 };
   });
   team.history.forEach((match) => {
     const playedIds = new Set<string>();
@@ -136,6 +136,10 @@ export const computePlayerStats = (team: Team): Record<string, PlayerStats> => {
       if (entry.format === 'Singles') stats[entry.playerId].singles++;
       else if (entry.format === 'Mixed') stats[entry.playerId].mixed++;
       else stats[entry.playerId].doubles++;
+      const parsedGames = parseInt(entry.ourScore || '', 10);
+      if (!Number.isNaN(parsedGames) && parsedGames >= 0) {
+        stats[entry.playerId].gamesWon += parsedGames;
+      }
     });
     team.players.forEach((p) => {
       if (!playedIds.has(p.id)) stats[p.id].timesOut++;
@@ -625,13 +629,30 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
 };
 
 export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
-  const entries: { playerId: string; format: string }[] = [];
+  const entries: MatchHistoryEntry['entries'] = [];
   team.courts.forEach((c) => {
     if (c.isDefaulted) return;
+    const courtLabel = String(c.label || '').trim();
+    const ourScore = String(c.ourScore || '').trim();
+    const oppScore = String(c.oppScore || '').trim();
     c.slots.forEach((pid) => {
-      if (pid) entries.push({ playerId: pid, format: c.type || 'Doubles' });
+      if (pid) {
+        entries.push({
+          playerId: pid,
+          format: c.type || 'Doubles',
+          ...(courtLabel ? { court: courtLabel } : {}),
+          ...(ourScore ? { ourScore } : {}),
+          ...(oppScore ? { oppScore } : {})
+        });
+      }
     });
   });
+  const availablePlayerIds = Array.from(
+    new Set([
+      ...team.players.filter((p) => p.status === 'in').map((p) => p.id),
+      ...entries.map((e) => e.playerId)
+    ])
+  );
   const { ourGames, oppGames, hasAnyScore } = computeScorecardTotals(team);
   let result: '' | 'W' | 'L' | 'T' = '';
   if (hasAnyScore) {
@@ -644,7 +665,8 @@ export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
     homeAway: team.matchInfo.homeAway || 'Home',
     result,
     scoreSummary: hasAnyScore ? `${ourGames}-${oppGames}` : '',
-    entries
+    entries,
+    ...(availablePlayerIds.length > 0 ? { availablePlayerIds } : {})
   };
 };
 
