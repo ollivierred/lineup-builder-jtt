@@ -1,0 +1,8 @@
+{
+  "name": "JTT Lineup Builder",
+  "description": "Mobile-first USTA Junior Team Tennis lineup builder, check-in manager, live scorecard, and season match logger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type {
   AppState,
   AppTheme,
@@ -8,9 +9,10 @@ import type {
   Team,
   UiStyles
 } from '../types';
-import { getDeletedMatchDaysLeft, uid } from '../utils/storage';
+import { getDeletedMatchDaysLeft, pruneDeletedHistory, uid } from '../utils/storage';
 import { computePlayerStats, computeSeasonRecord } from '../utils/teamHelpers';
 import {
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -18,9 +20,11 @@ import {
   Plus,
   RotateCcw,
   Trash,
+  Upload,
   X
 } from './Icons';
 import { MatchDatePicker } from './MatchDatePicker';
+import { TennisLinkImportScreen } from './TennisLinkImportScreen';
 
 interface MatchHistorySettingsPanelProps {
   appState: AppState;
@@ -47,6 +51,7 @@ type PanelScreen =
   | { type: 'edit-details'; matchId: string }
   | { type: 'edit-lineup'; matchId: string }
   | { type: 'player'; playerId: string }
+  | { type: 'import' }
   | { type: 'trash' };
 
 interface DraftSlot {
@@ -224,6 +229,9 @@ export function MatchHistorySettingsPanel({
   const [screen, setScreen] = useState<PanelScreen>({ type: 'overview' });
   const [confirmRemoveMatchId, setConfirmRemoveMatchId] = useState<string | null>(null);
   const [inlinePlayerEdit, setInlinePlayerEdit] = useState<InlinePlayerSlotEdit | null>(null);
+  const [isSelectingMatches, setIsSelectingMatches] = useState(false);
+  const [selectedMatchIds, setSelectedMatchIds] = useState<string[]>([]);
+  const [confirmBulkRemove, setConfirmBulkRemove] = useState(false);
 
   // Draft state for Edit Match Details screen
   const [draftDate, setDraftDate] = useState('');
@@ -237,7 +245,7 @@ export function MatchHistorySettingsPanel({
   const [draftAvailableIds, setDraftAvailableIds] = useState<string[]>([]);
   const [customCourtKeys, setCustomCourtKeys] = useState<Record<string, boolean>>({});
 
-  // Swipeable team carousel refs
+  // Swipeable team carousel refs & drag state
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const slideRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const didMountSliderRef = useRef(false);
@@ -245,12 +253,83 @@ export function MatchHistorySettingsPanel({
   const scrollSettleTimerRef = useRef<number | null>(null);
   const scrollTriggeredTeamIdRef = useRef<string | null>(null);
 
-  // Reset sub-screen when switching teams
+  const [isSliderDragging, setIsSliderDragging] = useState(false);
+  const [bodySwipeOffsetX, setBodySwipeOffsetX] = useState(0);
+  const isTouchHoldingSliderRef = useRef(false);
+  const suppressNextClickRef = useRef(false);
+
+  const sliderDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+    moved: boolean;
+    captured: boolean;
+  } | null>(null);
+
+  const bodyDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startSliderScrollLeft: number;
+    axis: 'x' | 'y' | null;
+    lastDx: number;
+    captured: boolean;
+  } | null>(null);
+
+  // Reset sub-screen and bulk selection when switching teams
   useEffect(() => {
     setScreen({ type: 'overview' });
     setConfirmRemoveMatchId(null);
     setInlinePlayerEdit(null);
+    setIsSelectingMatches(false);
+    setSelectedMatchIds([]);
+    setConfirmBulkRemove(false);
+    setBodySwipeOffsetX(0);
+    bodyDragRef.current = null;
   }, [activeTeam.id]);
+
+  const alignSliderToTeam = (teamId: string, behavior: ScrollBehavior) => {
+    const container = sliderRef.current;
+    const el = slideRefs.current[teamId];
+    if (!container || !el || container.clientWidth === 0) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const padLeft = parseFloat(window.getComputedStyle(container).paddingLeft) || 0;
+    const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+    const rawLeft = container.scrollLeft + (elRect.left - containerRect.left) - padLeft;
+    const targetLeft = Math.min(Math.max(0, rawLeft), maxScroll);
+
+    programmaticScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 480 : 120);
+    container.scrollTo({ left: targetLeft, behavior });
+  };
+
+  const findClosestTeamIdInSlider = (): string => {
+    const container = sliderRef.current;
+    if (!container || appState.teams.length === 0) return activeTeam.id;
+
+    const containerRect = container.getBoundingClientRect();
+    const padLeft = parseFloat(window.getComputedStyle(container).paddingLeft) || 0;
+    const anchorX = containerRect.left + padLeft;
+    const atEnd = container.scrollLeft + container.clientWidth >= container.scrollWidth - 4;
+
+    if (atEnd) {
+      return appState.teams[appState.teams.length - 1].id;
+    }
+
+    let closestId = activeTeam.id;
+    let bestDist = Infinity;
+    for (const t of appState.teams) {
+      const el = slideRefs.current[t.id];
+      if (!el) continue;
+      const dist = Math.abs(el.getBoundingClientRect().left - anchorX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        closestId = t.id;
+      }
+    }
+    return closestId;
+  };
 
   // Keep swipeable team slider aligned with activeTeam
   useLayoutEffect(() => {
@@ -264,23 +343,7 @@ export function MatchHistorySettingsPanel({
       return;
     }
 
-    const alignSlider = (behavior: ScrollBehavior) => {
-      const container = sliderRef.current;
-      const el = slideRefs.current[activeTeam.id];
-      if (!container || !el || container.clientWidth === 0) return;
-
-      const containerRect = container.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      const padLeft = parseFloat(window.getComputedStyle(container).paddingLeft) || 0;
-      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
-      const rawLeft = container.scrollLeft + (elRect.left - containerRect.left) - padLeft;
-      const targetLeft = Math.min(Math.max(0, rawLeft), maxScroll);
-
-      programmaticScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 480 : 120);
-      container.scrollTo({ left: targetLeft, behavior });
-    };
-
-    alignSlider(isInitial ? 'auto' : 'smooth');
+    alignSliderToTeam(activeTeam.id, isInitial ? 'auto' : 'smooth');
   }, [activeTeam.id, appState.teams.length, screen.type]);
 
   useEffect(() => {
@@ -291,43 +354,236 @@ export function MatchHistorySettingsPanel({
     };
   }, []);
 
-  const handleSliderScroll = () => {
-    if (appState.teams.length <= 1 || Date.now() < programmaticScrollUntilRef.current) return;
-
+  const scheduleSliderSettle = () => {
     if (scrollSettleTimerRef.current !== null) {
       window.clearTimeout(scrollSettleTimerRef.current);
     }
 
     scrollSettleTimerRef.current = window.setTimeout(() => {
-      const container = sliderRef.current;
-      if (!container) return;
-
-      const containerRect = container.getBoundingClientRect();
-      const padLeft = parseFloat(window.getComputedStyle(container).paddingLeft) || 0;
-      const anchorX = containerRect.left + padLeft;
-      const atEnd = container.scrollLeft + container.clientWidth >= container.scrollWidth - 4;
-
-      let closestId = activeTeam.id;
-      if (atEnd) {
-        closestId = appState.teams[appState.teams.length - 1].id;
-      } else {
-        let bestDist = Infinity;
-        for (const t of appState.teams) {
-          const el = slideRefs.current[t.id];
-          if (!el) continue;
-          const dist = Math.abs(el.getBoundingClientRect().left - anchorX);
-          if (dist < bestDist) {
-            bestDist = dist;
-            closestId = t.id;
-          }
-        }
+      if (isTouchHoldingSliderRef.current || sliderDragRef.current || bodyDragRef.current?.axis === 'x') {
+        return;
       }
-
+      const closestId = findClosestTeamIdInSlider();
       if (closestId !== activeTeam.id) {
         scrollTriggeredTeamIdRef.current = closestId;
         selectTeam(closestId);
       }
-    }, 90);
+    }, 100);
+  };
+
+  const handleSliderScroll = () => {
+    if (
+      appState.teams.length <= 1 ||
+      Date.now() < programmaticScrollUntilRef.current ||
+      isTouchHoldingSliderRef.current ||
+      sliderDragRef.current !== null ||
+      bodyDragRef.current?.axis === 'x'
+    ) {
+      return;
+    }
+    scheduleSliderSettle();
+  };
+
+  const handleSliderPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (appState.teams.length <= 1) return;
+    if (e.pointerType === 'touch') {
+      isTouchHoldingSliderRef.current = true;
+      return;
+    }
+    if (e.button !== 0) return;
+    const container = sliderRef.current;
+    if (!container) return;
+
+    if (scrollSettleTimerRef.current !== null) {
+      window.clearTimeout(scrollSettleTimerRef.current);
+    }
+
+    sliderDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScrollLeft: container.scrollLeft,
+      moved: false,
+      captured: false
+    };
+    setIsSliderDragging(true);
+  };
+
+  const handleSliderPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = sliderDragRef.current;
+    const container = sliderRef.current;
+    if (!drag || !container || drag.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - drag.startX;
+    if (!drag.moved && Math.abs(dx) > 6) {
+      drag.moved = true;
+      suppressNextClickRef.current = true;
+      if (!drag.captured) {
+        try {
+          container.setPointerCapture(e.pointerId);
+          drag.captured = true;
+        } catch {
+          // Ignore capture failures on synthetic/unsupported pointers
+        }
+      }
+    }
+
+    if (drag.moved) {
+      container.scrollLeft = drag.startScrollLeft - dx;
+    }
+  };
+
+  const finishSliderPointerDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      isTouchHoldingSliderRef.current = false;
+      scheduleSliderSettle();
+      return;
+    }
+
+    const drag = sliderDragRef.current;
+    const container = sliderRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - drag.startX;
+    const wasMoved = drag.moved;
+    if (drag.captured && container) {
+      try {
+        container.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
+    }
+
+    sliderDragRef.current = null;
+    setIsSliderDragging(false);
+
+    if (wasMoved) {
+      const currentIdx = appState.teams.findIndex((t) => t.id === activeTeam.id);
+      let targetId = findClosestTeamIdInSlider();
+
+      if (currentIdx >= 0 && Math.abs(dx) >= 36) {
+        const nextIdx = dx < 0
+          ? Math.min(appState.teams.length - 1, currentIdx + 1)
+          : Math.max(0, currentIdx - 1);
+        targetId = appState.teams[nextIdx].id;
+      }
+
+      if (targetId !== activeTeam.id) {
+        selectTeam(targetId);
+      } else {
+        alignSliderToTeam(activeTeam.id, 'smooth');
+      }
+
+      window.requestAnimationFrame(() => {
+        suppressNextClickRef.current = false;
+      });
+    }
+  };
+
+  const handleOverviewPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (appState.teams.length <= 1 || isSelectingMatches) return;
+    if (e.pointerType !== 'touch' && e.button !== 0) return;
+    const targetNode = e.target as Node | null;
+    if (targetNode && sliderRef.current?.contains(targetNode)) return;
+
+    bodyDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startSliderScrollLeft: sliderRef.current?.scrollLeft ?? 0,
+      axis: null,
+      lastDx: 0,
+      captured: false
+    };
+  };
+
+  const handleOverviewPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = bodyDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+
+    if (drag.axis === null) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+        drag.axis = 'x';
+        suppressNextClickRef.current = true;
+        setIsSliderDragging(true);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.captured = true;
+        } catch {
+          // Ignore pointer capture failures
+        }
+      } else {
+        drag.axis = 'y';
+        bodyDragRef.current = null;
+        return;
+      }
+    }
+
+    if (drag.axis === 'x') {
+      drag.lastDx = dx;
+      const currentIdx = appState.teams.findIndex((t) => t.id === activeTeam.id);
+      const atStartEdge = currentIdx <= 0 && dx > 0;
+      const atEndEdge = currentIdx >= appState.teams.length - 1 && dx < 0;
+      const factor = atStartEdge || atEndEdge ? 0.25 : 0.65;
+      const clamped = Math.max(-96, Math.min(96, dx * factor));
+      setBodySwipeOffsetX(clamped);
+
+      if (sliderRef.current) {
+        sliderRef.current.scrollLeft = drag.startSliderScrollLeft - dx * 0.85;
+      }
+    }
+  };
+
+  const finishOverviewPointerDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = bodyDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+
+    const wasHorizontal = drag.axis === 'x';
+    const dx = e.clientX - drag.startX;
+    if (drag.captured) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
+    }
+    bodyDragRef.current = null;
+    setBodySwipeOffsetX(0);
+
+    if (wasHorizontal) {
+      setIsSliderDragging(false);
+      const currentIdx = appState.teams.findIndex((t) => t.id === activeTeam.id);
+      let switched = false;
+
+      if (currentIdx >= 0 && Math.abs(dx) >= 48) {
+        const nextIdx = dx < 0
+          ? Math.min(appState.teams.length - 1, currentIdx + 1)
+          : Math.max(0, currentIdx - 1);
+        if (nextIdx !== currentIdx) {
+          switched = true;
+          selectTeam(appState.teams[nextIdx].id);
+        }
+      }
+
+      if (!switched) {
+        alignSliderToTeam(activeTeam.id, 'smooth');
+      }
+
+      window.requestAnimationFrame(() => {
+        suppressNextClickRef.current = false;
+      });
+    }
+  };
+
+  const handleOverviewClickCapture = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (suppressNextClickRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressNextClickRef.current = false;
+    }
   };
 
   const playerStats = useMemo(() => computePlayerStats(activeTeam), [activeTeam]);
@@ -464,6 +720,57 @@ export function MatchHistorySettingsPanel({
       return { ...t, history: next };
     });
     showToast('Match order updated');
+  };
+
+  const exitBulkSelect = () => {
+    setIsSelectingMatches(false);
+    setSelectedMatchIds([]);
+    setConfirmBulkRemove(false);
+  };
+
+  const toggleSelectMatch = (matchId: string) => {
+    setConfirmBulkRemove(false);
+    setSelectedMatchIds((prev) =>
+      prev.includes(matchId) ? prev.filter((id) => id !== matchId) : [...prev, matchId]
+    );
+  };
+
+  const toggleSelectAllMatches = () => {
+    setConfirmBulkRemove(false);
+    const allIds = activeTeam.history.map((m) => m.id);
+    const allSelected = allIds.length > 0 && allIds.every((id) => selectedMatchIds.includes(id));
+    setSelectedMatchIds(allSelected ? [] : allIds);
+  };
+
+  const handleBulkRemoveSelected = () => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    const idSet = new Set(selectedMatchIds);
+    const removedMatches = activeTeam.history.filter((m) => idSet.has(m.id));
+    if (removedMatches.length === 0) {
+      exitBulkSelect();
+      return;
+    }
+
+    const deletedAt = new Date().toISOString();
+    updateActiveTeam((t) => {
+      const nextHistory = t.history.filter((m) => !idSet.has(m.id));
+      const archived = removedMatches.map((m) => ({ ...m, deletedAt }));
+      const nextDeleted = pruneDeletedHistory([
+        ...archived,
+        ...(t.deletedHistory || []).filter((d) => !idSet.has(d.id))
+      ]);
+      return {
+        ...t,
+        history: nextHistory,
+        deletedHistory: nextDeleted
+      };
+    });
+
+    const count = removedMatches.length;
+    exitBulkSelect();
+    showToast(
+      `Moved ${count} ${count === 1 ? 'match' : 'matches'} to Recently Deleted`
+    );
   };
 
   const togglePrimaryPlayerFormat = (playerId: string, fmt: 'Doubles' | 'Singles' | 'Mixed') => {
@@ -1472,6 +1779,24 @@ export function MatchHistorySettingsPanel({
   }
 
   // =========================================================================
+  // SCREEN: IMPORT TENNISLINK SCORECARDS
+  // =========================================================================
+  if (screen.type === 'import') {
+    return (
+      <TennisLinkImportScreen
+        activeTeam={activeTeam}
+        updateActiveTeam={updateActiveTeam}
+        isViewOnlyMode={isViewOnlyMode}
+        onBack={() => setScreen({ type: 'overview' })}
+        showToast={showToast}
+        isDarkMode={isDarkMode}
+        theme={theme}
+        ui={ui}
+      />
+    );
+  }
+
+  // =========================================================================
   // SCREEN: RECENTLY DELETED
   // =========================================================================
   if (screen.type === 'trash') {
@@ -1562,14 +1887,42 @@ export function MatchHistorySettingsPanel({
   // =========================================================================
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] space-y-3.5">
+      <div
+        onPointerDown={handleOverviewPointerDown}
+        onPointerMove={handleOverviewPointerMove}
+        onPointerUp={finishOverviewPointerDrag}
+        onPointerCancel={finishOverviewPointerDrag}
+        onClickCapture={handleOverviewClickCapture}
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y px-3.5 pt-3.5 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] space-y-3.5 ${
+          bodySwipeOffsetX !== 0 ? 'select-none' : ''
+        }`}
+      >
         {/* Swipeable Team Slider */}
         {appState.teams.length > 1 ? (
           <div className="space-y-2">
             <div
               ref={sliderRef}
               onScroll={handleSliderScroll}
-              className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory no-scrollbar -mx-3.5 px-3.5 scroll-px-3.5 py-0.5"
+              onPointerDown={handleSliderPointerDown}
+              onPointerMove={handleSliderPointerMove}
+              onPointerUp={finishSliderPointerDrag}
+              onPointerCancel={finishSliderPointerDrag}
+              onTouchStart={() => {
+                isTouchHoldingSliderRef.current = true;
+              }}
+              onTouchEnd={() => {
+                isTouchHoldingSliderRef.current = false;
+                scheduleSliderSettle();
+              }}
+              onTouchCancel={() => {
+                isTouchHoldingSliderRef.current = false;
+                scheduleSliderSettle();
+              }}
+              className={`flex gap-2.5 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 scroll-px-3.5 py-0.5 touch-pan-x select-none ${
+                isSliderDragging
+                  ? 'cursor-grabbing'
+                  : 'snap-x snap-mandatory cursor-grab'
+              }`}
             >
               {appState.teams.map((t) => {
                 const rec = computeSeasonRecord(t);
@@ -1588,11 +1941,12 @@ export function MatchHistorySettingsPanel({
                       slideRefs.current[t.id] = el;
                     }}
                     type="button"
+                    draggable={false}
                     onClick={() => selectTeam(t.id)}
                     aria-current={isSelected ? 'true' : undefined}
                     className={`w-[calc(100%-2.25rem)] shrink-0 snap-start rounded-2xl px-4 py-3.5 text-left transition ${cardSurface} ${
                       isSelected ? 'border-2 shadow-sm' : 'border opacity-60 hover:opacity-85'
-                    }`}
+                    } ${isSliderDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                     style={
                       isSelected
                         ? { borderColor: isDarkMode ? theme.accent400 : theme.dark900 }
@@ -1652,6 +2006,13 @@ export function MatchHistorySettingsPanel({
           })()
         )}
 
+        <div
+          className="space-y-3.5 will-change-transform"
+          style={{
+            transform: bodySwipeOffsetX ? `translateX(${bodySwipeOffsetX}px)` : undefined,
+            transition: bodySwipeOffsetX ? 'none' : 'transform 180ms ease-out'
+          }}
+        >
         {/* Clean 2-Tab Segmented Switcher */}
         <div className={`p-1 rounded-xl grid grid-cols-2 gap-1 ${segmentedTrack}`}>
           <button
@@ -1663,7 +2024,10 @@ export function MatchHistorySettingsPanel({
           </button>
           <button
             type="button"
-            onClick={() => setOverviewTab('stats')}
+            onClick={() => {
+              exitBulkSelect();
+              setOverviewTab('stats');
+            }}
             {...segmentedTabProps(overviewTab === 'stats', 'py-2 text-xs font-extrabold')}
           >
             Player Stats
@@ -1682,58 +2046,156 @@ export function MatchHistorySettingsPanel({
                 </p>
               </div>
             ) : (
-              <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
-                {activeTeam.history.map((match) => {
-                  const res = formatResultText(match.result, match.scoreSummary, isDarkMode);
-                  const playedCount = new Set((match.entries || []).map((e) => e.playerId)).size;
-
-                  return (
-                    <button
-                      key={match.id}
-                      type="button"
-                      onClick={() => setScreen({ type: 'detail', matchId: match.id })}
-                      className={`w-full min-h-[64px] px-4 py-3.5 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[15px] font-bold truncate">
-                          vs {match.opponent || 'Opponent'}
-                        </div>
-                        <div className={`text-xs mt-0.5 truncate tabular-nums ${rowMetaTone}`}>
-                          {match.date || 'Match Day'} · {match.homeAway || 'Home'} · {playedCount} played
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className={`text-xs font-extrabold tabular-nums ${res.className}`}>
-                          {res.label}
+              <div className="space-y-2">
+                {!isViewOnlyMode && (
+                  <div className="px-1 flex items-center justify-between gap-2 min-h-[28px]">
+                    {isSelectingMatches ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={toggleSelectAllMatches}
+                          className="text-xs font-bold transition"
+                          style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                        >
+                          {selectedMatchIds.length === activeTeam.history.length
+                            ? 'Deselect All'
+                            : 'Select All'}
+                        </button>
+                        <span className={`text-xs font-semibold tabular-nums ${rowMetaTone}`}>
+                          {selectedMatchIds.length} selected
                         </span>
-                        <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />
-                      </div>
-                    </button>
-                  );
-                })}
+                        <button
+                          type="button"
+                          onClick={exitBulkSelect}
+                          className={`text-xs font-bold transition ${rowMetaTone}`}
+                        >
+                          Done
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className={`text-xs font-semibold tabular-nums ${rowMetaTone}`}>
+                          {activeTeam.history.length}{' '}
+                          {activeTeam.history.length === 1 ? 'match' : 'matches'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsSelectingMatches(true);
+                            setSelectedMatchIds([]);
+                            setConfirmBulkRemove(false);
+                          }}
+                          className={`text-xs font-bold transition ${rowMetaTone}`}
+                        >
+                          Select
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
+                  {activeTeam.history.map((match) => {
+                    const res = formatResultText(match.result, match.scoreSummary, isDarkMode);
+                    const playedCount = new Set((match.entries || []).map((e) => e.playerId)).size;
+                    const isChecked = isSelectingMatches && selectedMatchIds.includes(match.id);
+
+                    return (
+                      <button
+                        key={match.id}
+                        type="button"
+                        onClick={() => {
+                          if (isSelectingMatches) {
+                            toggleSelectMatch(match.id);
+                          } else {
+                            setScreen({ type: 'detail', matchId: match.id });
+                          }
+                        }}
+                        aria-pressed={isSelectingMatches ? isChecked : undefined}
+                        className={`w-full min-h-[64px] px-4 py-3.5 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
+                      >
+                        {isSelectingMatches && (
+                          <span
+                            className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
+                              isChecked
+                                ? 'border-transparent'
+                                : isDarkMode
+                                  ? 'border-slate-600 bg-slate-900'
+                                  : 'border-slate-300 bg-white'
+                            }`}
+                            style={
+                              isChecked
+                                ? isDarkMode
+                                  ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                  : { backgroundColor: theme.dark900, color: theme.accent400 }
+                                : undefined
+                            }
+                          >
+                            {isChecked && <Check className="w-3.5 h-3.5" />}
+                          </span>
+                        )}
+
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[15px] font-bold truncate">
+                            vs {match.opponent || 'Opponent'}
+                          </div>
+                          <div className={`text-xs mt-0.5 truncate tabular-nums ${rowMetaTone}`}>
+                            {match.date || 'Match Day'} · {match.homeAway || 'Home'} · {playedCount} played
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className={`text-xs font-extrabold tabular-nums ${res.className}`}>
+                            {res.label}
+                          </span>
+                          {!isSelectingMatches && <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            {/* Quiet Recently Deleted Row (only when trash has items) */}
-            {deletedMatches.length > 0 && (
-              <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
+            {/* Quiet Actions Card: Import TennisLink + Recently Deleted */}
+            {!isSelectingMatches && (
+              <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
                 <button
                   type="button"
-                  onClick={() => setScreen({ type: 'trash' })}
+                  onClick={() => {
+                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                    setScreen({ type: 'import' });
+                  }}
                   className={`w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Trash className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                    <span className="text-sm font-semibold truncate">Recently Deleted</span>
+                    <Upload className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    <span className="text-sm font-semibold truncate">Import TennisLink</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className={`text-xs font-semibold tabular-nums ${rowMetaTone}`}>
-                      {deletedMatches.length}
-                    </span>
+                    <span className={`text-xs font-medium ${rowMetaTone}`}>Screenshots or text</span>
                     <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />
                   </div>
                 </button>
+
+                {deletedMatches.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setScreen({ type: 'trash' })}
+                    className={`w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Trash className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                      <span className="text-sm font-semibold truncate">Recently Deleted</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className={`text-xs font-semibold tabular-nums ${rowMetaTone}`}>
+                        {deletedMatches.length}
+                      </span>
+                      <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />
+                    </div>
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -1794,7 +2256,59 @@ export function MatchHistorySettingsPanel({
             )}
           </div>
         )}
+        </div>
       </div>
+
+      {/* Pinned Bulk Remove Bar */}
+      {overviewTab === 'matches' && isSelectingMatches && (
+        <div
+          className={`px-3.5 pt-2.5 pb-[calc(0.75rem+max(0.75rem,env(safe-area-inset-bottom)))] border-t shrink-0 ${
+            isDarkMode ? 'border-slate-800 bg-slate-900/95' : 'border-slate-200/80 bg-white/95'
+          }`}
+        >
+          {confirmBulkRemove ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-rose-500">
+                Move {selectedMatchIds.length}{' '}
+                {selectedMatchIds.length === 1 ? 'match' : 'matches'} to Recently Deleted?
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkRemove(false)}
+                  {...btnProps('secondary', 'sm')}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkRemoveSelected}
+                  {...btnProps('destructive', 'sm')}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={exitBulkSelect} {...btnProps('secondary', 'md', 'flex-1')}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={selectedMatchIds.length === 0}
+                onClick={() => setConfirmBulkRemove(true)}
+                {...btnProps('destructive', 'md', 'flex-[2] disabled:opacity-45')}
+              >
+                <Trash className="w-4 h-4" />
+                <span>
+                  Remove{selectedMatchIds.length > 0 ? ` (${selectedMatchIds.length})` : ''}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

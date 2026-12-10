@@ -1,0 +1,593 @@
+import os from 'node:os';
+import { createWorker } from 'tesseract.js';
+import type { Worker } from 'tesseract.js';
+
+export interface OcrParsedCourt {
+  format: 'Doubles' | 'Singles' | 'Mixed';
+  courtLabel: string;
+  ourPlayers: string[];
+  courtWinnerSide: 'home' | 'away' | 'unknown';
+  winningTeamScore: string;
+  ourScore: string;
+  oppScore: string;
+}
+
+export interface OcrParsedMatch {
+  date: string;
+  homeTeam: string;
+  awayTeam: string;
+  ourTeamSide: 'home' | 'away';
+  opponent: string;
+  ourTotalGames: string;
+  oppTotalGames: string;
+  courts: OcrParsedCourt[];
+}
+
+interface OcrWord {
+  text: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  cx: number;
+  cy: number;
+}
+
+interface OcrLine {
+  text: string;
+  y0: number;
+  y1: number;
+  words: OcrWord[];
+}
+
+const STOPWORDS = new Set([
+  'genesis',
+  'merriam',
+  'overland',
+  'park',
+  'op',
+  'kc',
+  'jtt',
+  'hs',
+  'team',
+  'tennis',
+  'club',
+  'center',
+  'ctr',
+  'the',
+  'vs',
+  'and',
+  'of',
+  'is',
+  'winner'
+]);
+
+let sharedWorkerPromise: Promise<Worker> | null = null;
+let ocrQueue: Promise<unknown> = Promise.resolve();
+
+function getOcrWorker(): Promise<Worker> {
+  if (!sharedWorkerPromise) {
+    sharedWorkerPromise = createWorker('eng', 1, {
+      cachePath: os.tmpdir()
+    }).catch((err) => {
+      sharedWorkerPromise = null;
+      throw err;
+    });
+  }
+  return sharedWorkerPromise;
+}
+
+function runSerializedOcr<T>(fn: () => Promise<T>): Promise<T> {
+  const next = ocrQueue.then(fn, fn);
+  ocrQueue = next.catch(() => undefined);
+  return next;
+}
+
+function normalizeAlpha(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function distinctiveTokens(name: string): string[] {
+  const all = normalizeAlpha(name).split(' ').filter(Boolean);
+  const filtered = all.filter((t) => !STOPWORDS.has(t) && t.length >= 2);
+  return filtered.length > 0 ? filtered : all;
+}
+
+function teamSimilarityScore(a: string, b: string): number {
+  const normA = normalizeAlpha(a);
+  const normB = normalizeAlpha(b);
+  if (!normA || !normB) return 0;
+  if (normA === normB) return 100;
+  if (normA.includes(normB) || normB.includes(normA)) return 80;
+
+  const tokA = distinctiveTokens(a);
+  const tokB = distinctiveTokens(b);
+  const setB = new Set(tokB);
+  const shared = tokA.filter((t) => setB.has(t)).length;
+  if (shared > 0) {
+    return 40 + shared * 15;
+  }
+
+  const compactA = tokA.join('');
+  const compactB = tokB.join('');
+  if (
+    compactA.length >= 4 &&
+    compactB.length >= 4 &&
+    (compactA.includes(compactB) || compactB.includes(compactA))
+  ) {
+    return 65;
+  }
+
+  return 0;
+}
+
+function cleanTeamHeaderName(raw: string): string {
+  return String(raw || '')
+    .replace(/\[Team\s+[I1l|]D:[^\]]*\]/gi, '')
+    .replace(/\[Team\s+[^\]]*\]/gi, '')
+    .replace(/^[.,:;\-–—\s]+/, '')
+    .replace(/\*+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toIsoDate(raw: string): string {
+  const m = String(raw || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (!m) return '';
+  const mon = parseInt(m[1], 10);
+  const day = parseInt(m[2], 10);
+  let yr = parseInt(m[3], 10);
+  if (yr < 100) yr += 2000;
+  if (mon < 1 || mon > 12 || day < 1 || day > 31) return '';
+  return `${yr}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+interface WordRow {
+  y0: number;
+  y1: number;
+  cy: number;
+  text: string;
+  words: OcrWord[];
+}
+
+function clusterWordsIntoRows(words: OcrWord[], yTolerance = 12): WordRow[] {
+  if (words.length === 0) return [];
+  const sorted = [...words].sort((a, b) => a.cy - b.cy || a.x0 - b.x0);
+  const groups: OcrWord[][] = [];
+
+  for (const w of sorted) {
+    const last = groups[groups.length - 1];
+    if (!last) {
+      groups.push([w]);
+      continue;
+    }
+    const avgCy = last.reduce((sum, item) => sum + item.cy, 0) / last.length;
+    if (Math.abs(w.cy - avgCy) <= yTolerance) {
+      last.push(w);
+    } else {
+      groups.push([w]);
+    }
+  }
+
+  return groups
+    .map((group) => {
+      const ordered = [...group].sort((a, b) => a.x0 - b.x0);
+      const y0 = Math.min(...ordered.map((w) => w.y0));
+      const y1 = Math.max(...ordered.map((w) => w.y1));
+      const cy = ordered.reduce((sum, w) => sum + w.cy, 0) / ordered.length;
+      const text = ordered
+        .map((w) => w.text.trim())
+        .filter(Boolean)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return { y0, y1, cy, text, words: ordered };
+    })
+    .filter((r) => r.text.length > 0);
+}
+
+function groupPlayerRows(words: OcrWord[], yTolerance = 12): string[] {
+  return clusterWordsIntoRows(words, yTolerance)
+    .map((r) => r.text)
+    .filter(
+      (line) =>
+        line.length >= 2 &&
+        !/^[\*•\-–—|]+$/.test(line) &&
+        !/^#?\s*[1-6]\s+(Singles|Doubles|Mixed)/i.test(line) &&
+        !/Scoring\s+Format/i.test(line)
+    );
+}
+
+function parseScoreTotals(
+  scoreText: string
+): { winGames: number; loseGames: number; cleanText: string } | null {
+  const normalized = scoreText.replace(/[—–]/g, '-');
+  const matches = Array.from(normalized.matchAll(/(\d{1,2})\s*-\s*(\d{1,2})/g));
+  if (matches.length === 0) return null;
+  let winGames = 0;
+  let loseGames = 0;
+  for (const m of matches) {
+    winGames += parseInt(m[1], 10);
+    loseGames += parseInt(m[2], 10);
+  }
+  const cleanText = matches.map((m) => `${m[1]}-${m[2]}`).join(', ');
+  return { winGames, loseGames, cleanText };
+}
+
+function countRosterHits(playerLines: string[], rosterNames: string[]): number {
+  if (rosterNames.length === 0 || playerLines.length === 0) return 0;
+  const normRoster = rosterNames.map((n) => normalizeAlpha(n)).filter(Boolean);
+  let hits = 0;
+  for (const line of playerLines) {
+    const normLine = normalizeAlpha(line);
+    if (!normLine) continue;
+    const lineParts = normLine.split(' ');
+    const matched = normRoster.some((r) => {
+      if (r === normLine) return true;
+      const rParts = r.split(' ');
+      if (rParts.length >= 2 && lineParts.length >= 2) {
+        return (
+          rParts[0] === lineParts[0] &&
+          rParts[rParts.length - 1][0] === lineParts[lineParts.length - 1][0]
+        );
+      }
+      return rParts[0] === lineParts[0] && rParts[0].length >= 3;
+    });
+    if (matched) hits += 1;
+  }
+  return hits;
+}
+
+export async function parseTennisLinkScreenshotOcr(
+  imageBuffer: Buffer,
+  teamName: string,
+  rosterNames: string[] = []
+): Promise<OcrParsedMatch> {
+  return runSerializedOcr(async () => {
+    const worker = await getOcrWorker();
+    const recognized = await worker.recognize(imageBuffer, {}, { blocks: true, text: true });
+    const fullText = recognized.data.text || '';
+    const blocks = recognized.data.blocks || [];
+
+    const lines: OcrLine[] = [];
+    const allWords: OcrWord[] = [];
+    let maxX = 1;
+
+    for (const block of blocks) {
+      for (const para of block.paragraphs || []) {
+        for (const line of para.lines || []) {
+          const lineWords: OcrWord[] = [];
+          for (const w of line.words || []) {
+            const txt = String(w.text || '').trim();
+            if (!txt) continue;
+            const { x0, y0, x1, y1 } = w.bbox;
+            if (x1 > maxX) maxX = x1;
+            const wordObj: OcrWord = {
+              text: txt,
+              x0,
+              y0,
+              x1,
+              y1,
+              cx: (x0 + x1) / 2,
+              cy: (y0 + y1) / 2
+            };
+            lineWords.push(wordObj);
+            allWords.push(wordObj);
+          }
+          if (lineWords.length > 0) {
+            lines.push({
+              text: String(line.text || '').replace(/\s+/g, ' ').trim(),
+              y0: line.bbox.y0,
+              y1: line.bbox.y1,
+              words: lineWords
+            });
+          }
+        }
+      }
+    }
+
+    lines.sort((a, b) => a.y0 - b.y0);
+
+    // 1. Extract Team A Vs. Team B from top header (handles "Vs.", "Vs,", "Vs")
+    let homeTeam = '';
+    let awayTeam = '';
+    let vsLineY1 = 0;
+
+    const vsLine = lines.find((l) => /\bVs[.,]?\s+/i.test(l.text));
+    if (vsLine) {
+      vsLineY1 = vsLine.y1;
+      const parts = vsLine.text.split(/\bVs[.,]?\s+/i);
+      if (parts.length >= 2) {
+        homeTeam = cleanTeamHeaderName(parts[0]);
+        awayTeam = cleanTeamHeaderName(parts.slice(1).join(' '));
+      }
+    }
+
+    // 2. Extract Date (prefer Date Match Played, fallback Date Scheduled)
+    const playedMatch = fullText.match(/Date\s+Match\s+Played\s*[:;]\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
+    const schedMatch = fullText.match(/Date\s+Scheduled\s*[:;]\s*(\d{1,2}\/\d{1,2}\/\d{2,4})/i);
+    const anyDateMatch = fullText.match(/\b(\d{1,2}\/\d{1,2}\/20\d{2})\b/);
+    const date = toIsoDate(playedMatch?.[1] || schedMatch?.[1] || anyDateMatch?.[1] || '');
+
+    // 3. Find any OCR-detected Court Headers and Total Team Score boundary
+    const courtHeaderRe = /^#?\s*([1-6])\s+(Singles|Doubles|Mixed)\b/i;
+    const courtHeaders = lines.filter((l) => courtHeaderRe.test(l.text));
+
+    const totalScoreLine = lines.find((l) => /Total\s+Team\s+Score/i.test(l.text));
+    const totalScoreY = totalScoreLine ? totalScoreLine.y0 : Infinity;
+
+    // 4. Locate Table Header Row (Winner | Home* | Assign | Away | Assign | Winning Team Score | Result)
+    const criteriaLine = lines.find((l) => /Match\s+Win\s+Criteria/i.test(l.text));
+    const headerBandTop = criteriaLine ? criteriaLine.y1 - 2 : vsLineY1;
+    const firstCourtY = courtHeaders.length > 0 ? courtHeaders[0].y0 : headerBandTop + 140;
+    const headerWords = allWords.filter((w) => w.y0 >= headerBandTop && w.y1 <= firstCourtY + 4);
+
+    const assignWords = headerWords
+      .filter((w) => /^assign$/i.test(w.text))
+      .sort((a, b) => a.x0 - b.x0);
+    const winningWord = headerWords.find((w) => /^winning$/i.test(w.text));
+    const resultWord = headerWords.find((w) => /^result$/i.test(w.text));
+
+    const assign1X = assignWords[0] ? assignWords[0].x0 : maxX * 0.39;
+    const assign2X = assignWords[1] ? assignWords[1].x0 : maxX * 0.69;
+
+    const homeHeaderCandidates = headerWords
+      .filter(
+        (w) =>
+          w.x0 > maxX * 0.12 &&
+          w.x1 < assign1X - 4 &&
+          !/^(winner|inner|sports|award)$/i.test(w.text)
+      )
+      .sort((a, b) => a.x0 - b.x0);
+    const awayHeaderCandidates = headerWords
+      .filter(
+        (w) =>
+          w.x0 > assign1X + 30 &&
+          w.x1 < assign2X - 4 &&
+          !/^(assign|sports|award|winning|team|score|result)$/i.test(w.text)
+      )
+      .sort((a, b) => a.x0 - b.x0);
+
+    const homeColStartX = homeHeaderCandidates[0] ? homeHeaderCandidates[0].x0 : maxX * 0.175;
+    const homeColEndX = assign1X;
+    const awayColStartX = awayHeaderCandidates[0] ? awayHeaderCandidates[0].x0 : maxX * 0.465;
+    const awayColEndX = assign2X;
+    const scoreColStartX = winningWord ? winningWord.x0 : maxX * 0.76;
+    const resultColStartX = resultWord ? resultWord.x0 : maxX * 0.89;
+
+    const tableDataTopY =
+      courtHeaders.length > 0
+        ? courtHeaders[0].y1
+        : headerWords.length > 0
+          ? Math.max(...headerWords.map((w) => w.y1)) + 2
+          : vsLineY1 + 80;
+
+    // 5. Find EVERY court row anchor using the Score / Result columns!
+    // Even if dark-blue court banners are skipped by OCR, every court row has a score (e.g. "8-7")
+    // or a Result word ("Completed", "Default", "Retired") on its top line.
+    const scoreColWords = allWords.filter(
+      (w) =>
+        w.cy >= tableDataTopY &&
+        w.cy < totalScoreY &&
+        w.x0 >= scoreColStartX - 24 &&
+        w.x0 < resultColStartX - 6
+    );
+    const resultColWords = allWords.filter(
+      (w) =>
+        w.cy >= tableDataTopY &&
+        w.cy < totalScoreY &&
+        w.x0 >= resultColStartX - 18 &&
+        /^(completed|default|retired|walkover|timed)/i.test(w.text)
+    );
+
+    const scoreRows = clusterWordsIntoRows(scoreColWords, 14).filter((r) =>
+      /\d{1,2}\s*[-–—]\s*\d{1,2}/.test(r.text)
+    );
+    const resultRows = clusterWordsIntoRows(resultColWords, 14);
+
+    // Combine score rows and any unmatched result rows (e.g., Default without a numeric score)
+    const courtAnchors: Array<{ y0: number; y1: number; scoreText: string }> = scoreRows.map((r) => ({
+      y0: r.y0,
+      y1: r.y1,
+      scoreText: r.text
+    }));
+    for (const rr of resultRows) {
+      const alreadyHas = courtAnchors.some((a) => Math.abs(a.y0 - rr.y0) <= 18);
+      if (!alreadyHas) {
+        courtAnchors.push({ y0: rr.y0, y1: rr.y1, scoreText: '' });
+      }
+    }
+    courtAnchors.sort((a, b) => a.y0 - b.y0);
+
+    // 6. Segment words into court bands using courtAnchors
+    interface RawBand {
+      detectedFormat: 'Doubles' | 'Singles' | 'Mixed' | null;
+      detectedLabel: string | null;
+      winnerText: string;
+      homePlayers: string[];
+      awayPlayers: string[];
+      scoreText: string;
+    }
+
+    const rawBands: RawBand[] = [];
+
+    for (let i = 0; i < courtAnchors.length; i++) {
+      const anchor = courtAnchors[i];
+      const prevAnchorBottom = i > 0 ? courtAnchors[i - 1].y1 : headerBandTop;
+      const nextAnchorTop = i + 1 < courtAnchors.length ? courtAnchors[i + 1].y0 : totalScoreY;
+
+      // Check if an OCR-detected court banner sits immediately above this anchor
+      const bannerAbove = [...courtHeaders]
+        .reverse()
+        .find((h) => h.y0 >= prevAnchorBottom - 4 && h.y1 <= anchor.y0 + 6);
+
+      // Check if an OCR-detected court banner sits below this anchor before the next anchor
+      const bannerBelow = courtHeaders.find(
+        (h) => h.y0 > anchor.y1 && h.y0 < nextAnchorTop
+      );
+
+      const bandTop = anchor.y0 - 8;
+      const bandBottom = bannerBelow
+        ? bannerBelow.y0 - 2
+        : i + 1 < courtAnchors.length
+          ? nextAnchorTop - 16
+          : totalScoreY - 2;
+
+      let detectedFormat: 'Doubles' | 'Singles' | 'Mixed' | null = null;
+      let detectedLabel: string | null = null;
+      if (bannerAbove) {
+        const m = bannerAbove.text.match(courtHeaderRe);
+        if (m) {
+          const fmtLower = m[2].toLowerCase();
+          detectedFormat =
+            fmtLower === 'singles' ? 'Singles' : fmtLower === 'mixed' ? 'Mixed' : 'Doubles';
+          detectedLabel = `#${m[1]} ${detectedFormat}`;
+        }
+      }
+
+      const bandWords = allWords.filter((w) => w.cy >= bandTop && w.cy < bandBottom);
+
+      const winnerWords = bandWords.filter((w) => w.x0 < homeColStartX - 8);
+      const homeWords = bandWords.filter((w) => w.x0 >= homeColStartX - 8 && w.x0 < homeColEndX - 4);
+      const awayWords = bandWords.filter((w) => w.x0 >= awayColStartX - 8 && w.x0 < awayColEndX - 4);
+
+      const winnerText = clusterWordsIntoRows(winnerWords, 12)
+        .map((r) => r.text)
+        .join(' ');
+      const homePlayers = groupPlayerRows(homeWords, 12);
+      const awayPlayers = groupPlayerRows(awayWords, 12);
+
+      rawBands.push({
+        detectedFormat,
+        detectedLabel,
+        winnerText,
+        homePlayers,
+        awayPlayers,
+        scoreText: anchor.scoreText
+      });
+    }
+
+    // 7. Determine ourTeamSide ('home' | 'away')
+    const homeTeamScore = teamSimilarityScore(homeTeam, teamName);
+    const awayTeamScore = teamSimilarityScore(awayTeam, teamName);
+    let ourTeamSide: 'home' | 'away' = 'home';
+
+    if (awayTeamScore > homeTeamScore) {
+      ourTeamSide = 'away';
+    } else if (homeTeamScore > awayTeamScore) {
+      ourTeamSide = 'home';
+    } else if (rosterNames.length > 0) {
+      const allHomePlayers = rawBands.flatMap((b) => b.homePlayers);
+      const allAwayPlayers = rawBands.flatMap((b) => b.awayPlayers);
+      const homeHits = countRosterHits(allHomePlayers, rosterNames);
+      const awayHits = countRosterHits(allAwayPlayers, rosterNames);
+      if (awayHits > homeHits) ourTeamSide = 'away';
+    }
+
+    const opponent = (ourTeamSide === 'home' ? awayTeam : homeTeam) || 'Opponent';
+
+    // 8. Build final courts with auto-inferred labels when blue banners were skipped by OCR
+    const formatCounters: Record<'Singles' | 'Doubles' | 'Mixed', number> = {
+      Singles: 0,
+      Doubles: 0,
+      Mixed: 0
+    };
+
+    const courts: OcrParsedCourt[] = rawBands.map((band) => {
+      const inferredFormat: 'Doubles' | 'Singles' | 'Mixed' =
+        band.detectedFormat ||
+        (Math.max(band.homePlayers.length, band.awayPlayers.length) >= 2 ? 'Doubles' : 'Singles');
+
+      formatCounters[inferredFormat] += 1;
+      const courtLabel = band.detectedLabel || `#${formatCounters[inferredFormat]} ${inferredFormat}`;
+
+      const cleanWinner = band.winnerText.replace(/is\s+the\s+winner/gi, '').trim();
+      const winHomeScore = teamSimilarityScore(cleanWinner, homeTeam);
+      const winAwayScore = teamSimilarityScore(cleanWinner, awayTeam);
+      let courtWinnerSide: 'home' | 'away' | 'unknown' = 'unknown';
+      if (winHomeScore > winAwayScore && winHomeScore > 0) courtWinnerSide = 'home';
+      else if (winAwayScore > winHomeScore && winAwayScore > 0) courtWinnerSide = 'away';
+
+      const parsedScore = parseScoreTotals(band.scoreText);
+      let ourScore = '';
+      let oppScore = '';
+      let winningTeamScore = '';
+
+      if (parsedScore) {
+        winningTeamScore = parsedScore.cleanText;
+        const hi = Math.max(parsedScore.winGames, parsedScore.loseGames);
+        const lo = Math.min(parsedScore.winGames, parsedScore.loseGames);
+        if (courtWinnerSide === ourTeamSide) {
+          ourScore = String(hi);
+          oppScore = String(lo);
+        } else if (courtWinnerSide !== 'unknown') {
+          ourScore = String(lo);
+          oppScore = String(hi);
+        } else {
+          ourScore = String(parsedScore.winGames);
+          oppScore = String(parsedScore.loseGames);
+        }
+      }
+
+      const ourPlayers = ourTeamSide === 'home' ? band.homePlayers : band.awayPlayers;
+
+      return {
+        format: inferredFormat,
+        courtLabel,
+        ourPlayers,
+        courtWinnerSide,
+        winningTeamScore,
+        ourScore,
+        oppScore
+      };
+    });
+
+    // 9. Parse Total Team Score -> Games row
+    let ourTotalGames = '';
+    let oppTotalGames = '';
+    if (totalScoreY < Infinity) {
+      const gamesLine = lines.find((l) => l.y0 >= totalScoreY && /^Games\b/i.test(l.text));
+      if (gamesLine) {
+        const nums = gamesLine.text.match(/\d{1,3}/g);
+        if (nums && nums.length >= 2) {
+          ourTotalGames = ourTeamSide === 'home' ? nums[0] : nums[1];
+          oppTotalGames = ourTeamSide === 'home' ? nums[1] : nums[0];
+        }
+      }
+    }
+
+    if ((!ourTotalGames || !oppTotalGames) && courts.length > 0) {
+      let ourSum = 0;
+      let oppSum = 0;
+      let counted = 0;
+      for (const c of courts) {
+        const o = parseInt(c.ourScore, 10);
+        const a = parseInt(c.oppScore, 10);
+        if (!Number.isNaN(o) && !Number.isNaN(a)) {
+          ourSum += o;
+          oppSum += a;
+          counted += 1;
+        }
+      }
+      if (counted > 0) {
+        ourTotalGames = String(ourSum);
+        oppTotalGames = String(oppSum);
+      }
+    }
+
+    return {
+      date,
+      homeTeam,
+      awayTeam,
+      ourTeamSide,
+      opponent,
+      ourTotalGames,
+      oppTotalGames,
+      courts
+    };
+  });
+}
