@@ -4,6 +4,7 @@ import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
   AppState,
   AppTheme,
+  MatchHistoryEntry,
   SettingsTab,
   Team,
   TemplateKey,
@@ -11,7 +12,13 @@ import type {
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
-import { formatPhoneInput, getPlayerPhones, MAX_PLAYER_PHONES, normalizePlayerPhones } from '../utils/teamHelpers';
+import {
+  computeSeasonRecord,
+  formatPhoneInput,
+  getPlayerPhones,
+  MAX_PLAYER_PHONES,
+  normalizePlayerPhones
+} from '../utils/teamHelpers';
 import { applyPhonesToPlayer, extractPhonesFromText } from '../utils/phoneDirectory';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
@@ -25,6 +32,7 @@ import {
   GoogleDrive,
   GoogleG,
   HelpCircle,
+  History,
   LayoutGrid,
   Lock,
   MessageSquare,
@@ -41,6 +49,7 @@ import {
   X
 } from './Icons';
 import { GoogleDriveImportPanel } from './GoogleDriveImportPanel';
+import { MatchHistorySettingsPanel } from './MatchHistorySettingsPanel';
 import { PWAInstallButton } from './PWAControls';
 
 interface SettingsModalProps {
@@ -108,6 +117,12 @@ interface SettingsModalProps {
   onCheckForUpdates: () => void;
   onApplyUpdate: () => void;
   onOpenJttGuide: () => void;
+  onUpdateLoggedMatch: (updated: MatchHistoryEntry) => void;
+  onAddPastMatch: (entry: MatchHistoryEntry, position: 'top' | 'bottom') => void;
+  onDeleteLoggedMatch: (matchId: string) => void;
+  onRestoreDeletedMatch: (matchId: string) => void;
+  onPermanentlyDeleteMatch: (matchId: string) => void;
+  onEmptyDeletedMatches: () => void;
   showToast: (msg: string) => void;
   onClose: () => void;
   isDarkMode: boolean;
@@ -121,6 +136,7 @@ const SECTION_TITLES: Record<SettingsTab, string> = {
   roster: 'Roster & Contacts',
   templates: 'Message Templates',
   teams: 'Teams',
+  history: 'Match History',
   sync: 'Co-Coaches & Workspaces',
   backup: 'Backups & Restore'
 };
@@ -199,6 +215,12 @@ export function SettingsModal({
   onCheckForUpdates,
   onApplyUpdate,
   onOpenJttGuide,
+  onUpdateLoggedMatch,
+  onAddPastMatch,
+  onDeleteLoggedMatch,
+  onRestoreDeletedMatch,
+  onPermanentlyDeleteMatch,
+  onEmptyDeletedMatches,
   showToast,
   onClose,
   isDarkMode,
@@ -351,6 +373,12 @@ export function SettingsModal({
                   .filter(Boolean)
                   .join(', ')}`
               : 'My Teams · Co-Coaches & Sync';
+
+  const activeSeasonRecord = computeSeasonRecord(activeTeam);
+  const matchHistorySubtitle =
+    activeSeasonRecord.total === 0
+      ? 'View & edit match logs'
+      : `${activeSeasonRecord.wins}-${activeSeasonRecord.losses}${activeSeasonRecord.ties > 0 ? `-${activeSeasonRecord.ties}` : ''} · ${activeSeasonRecord.total} logged`;
 
   const isHub = settingsTab === 'hub';
 
@@ -518,6 +546,21 @@ export function SettingsModal({
 
                 <button
                   type="button"
+                  onClick={() => navigateSection('history')}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                >
+                  <History className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[15px] font-semibold truncate">Match History</div>
+                    <div className={`text-xs truncate tabular-nums ${rowMetaTone}`}>
+                      {matchHistorySubtitle}
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => navigateSection('backup')}
                   className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                 >
@@ -599,11 +642,6 @@ export function SettingsModal({
                     />
                   </span>
                 </button>
-                <PWAInstallButton
-                  theme={theme}
-                  isDarkMode={isDarkMode}
-                  onInstalled={() => showToast('App installed!')}
-                />
                 <button
                   type="button"
                   disabled={isCheckingUpdate || isUpdatingApp}
@@ -687,6 +725,11 @@ export function SettingsModal({
                   </div>
                   <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                 </button>
+                <PWAInstallButton
+                  theme={theme}
+                  isDarkMode={isDarkMode}
+                  onInstalled={() => showToast('App installed!')}
+                />
               </div>
 
               {/* Block 4: Separated Destructive Action Card */}
@@ -1798,6 +1841,27 @@ export function SettingsModal({
                 )}
               </div>
             </div>
+          )}
+
+          {/* 6. MATCH HISTORY DETAIL VIEW */}
+          {settingsTab === 'history' && (
+            <MatchHistorySettingsPanel
+              appState={appState}
+              activeTeam={activeTeam}
+              updateActiveTeam={updateActiveTeam}
+              selectTeam={selectTeam}
+              isViewOnlyMode={isViewOnlyMode}
+              onUpdateMatch={onUpdateLoggedMatch}
+              onAddPastMatch={onAddPastMatch}
+              onDeleteMatch={onDeleteLoggedMatch}
+              onRestoreDeletedMatch={onRestoreDeletedMatch}
+              onPermanentlyDeleteMatch={onPermanentlyDeleteMatch}
+              onEmptyDeletedMatches={onEmptyDeletedMatches}
+              showToast={showToast}
+              isDarkMode={isDarkMode}
+              theme={theme}
+              ui={ui}
+            />
           )}
         </div>
       </div>

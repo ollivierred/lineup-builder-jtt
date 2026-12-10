@@ -4300,6 +4300,12 @@ export default function App() {
               void applyUpdate();
             }}
             onOpenJttGuide={() => setIsJttGuideOpen(true)}
+            onUpdateLoggedMatch={updateLoggedMatch}
+            onAddPastMatch={addPastMatch}
+            onDeleteLoggedMatch={deleteLoggedMatch}
+            onRestoreDeletedMatch={restoreDeletedMatch}
+            onPermanentlyDeleteMatch={permanentlyDeleteMatch}
+            onEmptyDeletedMatches={emptyDeletedMatches}
             showToast={showToast}
             onClose={() => setIsSettingsOpen(false)}
             isDarkMode={isDarkMode}
