@@ -237,6 +237,61 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
       role: 'admin'
     },
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 21,
+    name: 'Workspace Owner Forging Co-Coach Accepted Status',
+    actor: { uid: 'owner1', email: 'owner@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/coachInvites/inv_owner1_1',
+    payload: {
+      status: 'accepted',
+      coachUid: 'owner1'
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 22,
+    name: 'Unrelated Stranger Accepting Another Coach Invite',
+    actor: { uid: 'strangerUid', email: 'stranger@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/coachInvites/inv_owner1_1',
+    payload: {
+      status: 'accepted',
+      coachName: 'Stranger',
+      coachUid: 'strangerUid'
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 23,
+    name: 'Link Invite Claimant Self-Approving to Accepted',
+    actor: { uid: 'coach2Uid', email: 'coach2@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/coachInvites/cinv_0123456789abcdef0123',
+    payload: {
+      status: 'accepted',
+      coachEmail: 'coach2@gmail.com',
+      coachName: 'Coach Two',
+      coachUid: 'coach2Uid'
+    },
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 24,
+    name: 'Second User Hijacking Already-Requested Link Invite',
+    actor: { uid: 'strangerUid', email: 'stranger@gmail.com', emailVerified: true },
+    operation: 'update',
+    path: '/coachInvites/cinv_0123456789abcdef0123',
+    payload: {
+      status: 'requested',
+      coachEmail: 'stranger@gmail.com',
+      coachName: 'Hijacker',
+      coachUid: 'strangerUid'
+    },
+    expected: 'PERMISSION_DENIED'
   }
 ];
+
+
 

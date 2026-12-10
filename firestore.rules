@@ -183,16 +183,22 @@ service cloud.firestore {
 
     function isValidCoachInvite(data, inviteId) {
       return data is map
-        && data.keys().hasAll(['id', 'workspaceOwnerId', 'ownerName', 'coachEmail', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'workspaceOwnerId', 'ownerName', 'coachEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(['id', 'workspaceOwnerId', 'ownerName', 'coachEmail', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'workspaceOwnerId', 'ownerName', 'coachEmail', 'inviteMode', 'inviteeName', 'status', 'coachName', 'coachUid', 'respondedAt', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.id == inviteId
         && isValidId(data.workspaceOwnerId)
-        && data.workspaceOwnerId == request.auth.uid
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120
-        && isValidEmail(data.coachEmail)
-        && data.coachEmail == data.coachEmail.lower()
-        && data.coachEmail != authEmail()
+        && (!('inviteMode' in data) || data.inviteMode in ['email', 'link'])
+        && (!('inviteeName' in data) || (data.inviteeName is string && data.inviteeName.size() <= 80))
+        && data.status in ['pending', 'requested', 'accepted', 'declined']
+        && (
+          (('inviteMode' in data) && data.inviteMode == 'link' && data.status == 'pending' && data.coachEmail == '')
+          || (isValidEmail(data.coachEmail) && data.coachEmail == data.coachEmail.lower())
+        )
+        && (!('coachName' in data) || (data.coachName is string && data.coachName.size() <= 120))
+        && (!('coachUid' in data) || isValidId(data.coachUid))
+        && (!('respondedAt' in data) || data.respondedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -592,23 +598,121 @@ service cloud.firestore {
       allow get: if isVerified()
         && isValidId(inviteId)
         && resource != null
-        && (existing().workspaceOwnerId == request.auth.uid || existing().coachEmail == authEmail());
+        && (
+          existing().workspaceOwnerId == request.auth.uid
+          || (existing().coachEmail != '' && existing().coachEmail == authEmail())
+          || (
+            isValidPollToken(inviteId)
+            && ('inviteMode' in existing())
+            && existing().inviteMode == 'link'
+            && existing().status == 'pending'
+          )
+        );
 
       allow list: if isVerified()
-        && (resource.data.workspaceOwnerId == request.auth.uid || resource.data.coachEmail == authEmail());
+        && (
+          resource.data.workspaceOwnerId == request.auth.uid
+          || (resource.data.coachEmail != '' && resource.data.coachEmail == authEmail())
+        );
 
       allow create: if isVerified()
         && isValidId(inviteId)
         && isValidCoachInvite(incoming(), inviteId)
+        && incoming().workspaceOwnerId == request.auth.uid
+        && incoming().status == 'pending'
+        && !('coachName' in incoming())
+        && !('coachUid' in incoming())
+        && !('respondedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (
+          // Phone-first single-use claim link (unguessable token, zero phone PII)
+          (
+            ('inviteMode' in incoming())
+            && incoming().inviteMode == 'link'
+            && isValidPollToken(inviteId)
+            && incoming().coachEmail == ''
+            && ('inviteeName' in incoming())
+            && incoming().inviteeName.size() >= 1
+          ) ||
+          // Direct email-targeted invite
+          (
+            (!('inviteMode' in incoming()) || incoming().inviteMode == 'email')
+            && isValidEmail(incoming().coachEmail)
+            && incoming().coachEmail != authEmail()
+          )
+        );
 
-      allow update: if false;
+      allow update: if isVerified()
+        && isValidId(inviteId)
+        && isValidCoachInvite(incoming(), inviteId)
+        && incoming().id == existing().id
+        && incoming().workspaceOwnerId == existing().workspaceOwnerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Verified co-coach claims an unclaimed single-use link invite (pending -> requested)
+          (
+            isValidPollToken(inviteId)
+            && ('inviteMode' in existing())
+            && existing().inviteMode == 'link'
+            && existing().status == 'pending'
+            && existing().coachEmail == ''
+            && existing().workspaceOwnerId != request.auth.uid
+            && incoming().inviteMode == existing().inviteMode
+            && incoming().ownerName == existing().ownerName
+            && (!('inviteeName' in existing()) || incoming().inviteeName == existing().inviteeName)
+            && incoming().status == 'requested'
+            && incoming().coachEmail == authEmail()
+            && incoming().coachUid == request.auth.uid
+            && incoming().respondedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'coachEmail', 'coachName', 'coachUid', 'respondedAt', 'updatedAt'])
+          ) ||
+          // Action 2: Workspace owner approves or declines a claimed co-coach request (requested -> accepted/declined)
+          (
+            existing().workspaceOwnerId == request.auth.uid
+            && existing().status == 'requested'
+            && existing().coachEmail != ''
+            && incoming().coachEmail == existing().coachEmail
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 3: Assigned co-coach accepts (email invite) or declines/leaves (any invite)
+          (
+            existing().coachEmail != ''
+            && existing().coachEmail == authEmail()
+            && existing().workspaceOwnerId != request.auth.uid
+            && incoming().coachEmail == existing().coachEmail
+            && incoming().ownerName == existing().ownerName
+            && (
+              incoming().status == 'declined'
+              || (
+                existing().status == 'pending'
+                && incoming().status == 'accepted'
+                && (!('inviteMode' in existing()) || existing().inviteMode == 'email')
+              )
+            )
+            && incoming().coachUid == request.auth.uid
+            && incoming().respondedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'coachName', 'coachUid', 'respondedAt', 'updatedAt'])
+          ) ||
+          // Action 4: Workspace owner resets an email invite back to pending (cannot forge accepted)
+          (
+            existing().workspaceOwnerId == request.auth.uid
+            && (!('inviteMode' in existing()) || existing().inviteMode == 'email')
+            && incoming().coachEmail == existing().coachEmail
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerName', 'updatedAt'])
+          )
+        );
 
       allow delete: if isVerified()
         && isValidId(inviteId)
-        && (existing().workspaceOwnerId == request.auth.uid || existing().coachEmail == authEmail());
+        && (
+          existing().workspaceOwnerId == request.auth.uid
+          || (existing().coachEmail != '' && existing().coachEmail == authEmail())
+        );
     }
 
     // --- Collection: /rsvpPolls/{pollId} (No-Login Parent RSVP Polls, Zero PII) ---

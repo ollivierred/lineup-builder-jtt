@@ -66,6 +66,27 @@ export const buildAppRootUrl = (baseHref?: string): string => {
   }
 };
 
+export const buildCoachInviteUrl = (inviteId?: string, baseHref?: string): string => {
+  const appRoot = buildAppRootUrl(baseHref);
+  const cleanId = (inviteId || '').trim();
+  if (!appRoot) return cleanId ? `?coachInvite=${encodeURIComponent(cleanId)}` : '';
+  if (!cleanId || !/^[a-zA-Z0-9_\-]{1,128}$/.test(cleanId)) return appRoot;
+  return `${appRoot}?coachInvite=${encodeURIComponent(cleanId)}`;
+};
+
+export const extractCoachInviteIdFromUrl = (href?: string): string | null => {
+  const raw = href ?? (typeof window !== 'undefined' ? window.location.href : '');
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    const val = (url.searchParams.get('coachInvite') || '').trim();
+    if (!val || !/^[a-zA-Z0-9_\-]{1,128}$/.test(val)) return null;
+    return val;
+  } catch {
+    return null;
+  }
+};
+
 export const buildRsvpUrl = (
   pollId: string,
   playerIdOrIds?: string | string[],

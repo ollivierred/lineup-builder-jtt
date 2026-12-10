@@ -70,11 +70,20 @@ export interface CloudTeamDoc extends Team {
   editorEmails: string[];
 }
 
+export type CoachInviteStatus = 'pending' | 'requested' | 'accepted' | 'declined';
+export type CoachInviteMode = 'email' | 'link';
+
 export interface CoachInviteRecord {
   id: string;
   workspaceOwnerId: string;
   ownerName: string;
   coachEmail: string;
+  inviteMode?: CoachInviteMode;
+  inviteeName?: string;
+  status: CoachInviteStatus;
+  coachName?: string;
+  coachUid?: string;
+  respondedAtMs?: number;
 }
 
 const sanitizePlayer = (p: Player): Player => {
@@ -696,6 +705,57 @@ export function subscribeToCloudWorkspace(
   };
 }
 
+const INVITE_TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+
+export const generateCoachInviteToken = (): string => {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let suffix = '';
+  for (let i = 0; i < bytes.length; i++) {
+    suffix += INVITE_TOKEN_ALPHABET[bytes[i] % INVITE_TOKEN_ALPHABET.length];
+  }
+  return `cinv_${suffix}`;
+};
+
+const parseCoachInviteDoc = (id: string, d: Record<string, unknown>): CoachInviteRecord => {
+  const rawStatus = d.status;
+  const status: CoachInviteStatus =
+    rawStatus === 'accepted' || rawStatus === 'declined' || rawStatus === 'requested' || rawStatus === 'pending'
+      ? rawStatus
+      : 'pending';
+  const inviteMode: CoachInviteMode = d.inviteMode === 'link' ? 'link' : 'email';
+  const inviteeName =
+    typeof d.inviteeName === 'string' && d.inviteeName.trim() ? d.inviteeName.trim() : undefined;
+  const coachName =
+    typeof d.coachName === 'string' && d.coachName.trim() ? d.coachName.trim() : undefined;
+  const coachUid =
+    typeof d.coachUid === 'string' && d.coachUid.trim() ? d.coachUid.trim() : undefined;
+  const rawRespondedAt = d.respondedAt as { toMillis?: () => number } | undefined;
+  const respondedAtMs =
+    rawRespondedAt && typeof rawRespondedAt.toMillis === 'function'
+      ? rawRespondedAt.toMillis()
+      : undefined;
+
+  return {
+    id,
+    workspaceOwnerId: typeof d.workspaceOwnerId === 'string' ? d.workspaceOwnerId : '',
+    ownerName: typeof d.ownerName === 'string' && d.ownerName ? d.ownerName : 'Coach',
+    coachEmail: normalizeEmail(d.coachEmail),
+    inviteMode,
+    ...(inviteeName ? { inviteeName } : {}),
+    status,
+    ...(coachName ? { coachName } : {}),
+    ...(coachUid ? { coachUid } : {}),
+    ...(respondedAtMs ? { respondedAtMs } : {})
+  };
+};
+
 export function subscribeToCoachInvites(
   userUid: string,
   userEmailLower: string,
@@ -711,13 +771,7 @@ export function subscribeToCoachInvites(
   const mapSnap = (snapshot: { forEach: (cb: (docSnap: { id: string; data: () => Record<string, unknown> }) => void) => void }) => {
     const list: CoachInviteRecord[] = [];
     snapshot.forEach((docSnap) => {
-      const d = docSnap.data();
-      list.push({
-        id: docSnap.id,
-        workspaceOwnerId: typeof d.workspaceOwnerId === 'string' ? d.workspaceOwnerId : '',
-        ownerName: typeof d.ownerName === 'string' && d.ownerName ? d.ownerName : 'Coach',
-        coachEmail: normalizeEmail(d.coachEmail)
-      });
+      list.push(parseCoachInviteDoc(docSnap.id, docSnap.data()));
     });
     return list;
   };
@@ -756,42 +810,110 @@ export function subscribeToCoachInvites(
   };
 }
 
-const buildInviteId = (ownerUid: string, coachEmailLower: string): string => {
-  let hash = 0;
-  for (let i = 0; i < coachEmailLower.length; i++) {
-    hash = (hash * 31 + coachEmailLower.charCodeAt(i)) >>> 0;
-  }
-  const cleanOwner = sanitizeFirestoreId(ownerUid, 'usr').slice(0, 48);
-  return `inv_${cleanOwner}_${hash.toString(36)}`;
-};
-
-export async function inviteCoCoach(params: {
+export async function createLinkCoCoachInvite(params: {
   ownerUid: string;
   ownerName: string;
-  ownerEmailLower: string;
-  rawCoachEmail: string;
+  inviteeName: string;
   currentEditorEmails: string[];
-}): Promise<string[]> {
-  const coachEmail = normalizeEmail(params.rawCoachEmail);
-  if (!isValidCoachEmail(coachEmail)) {
-    throw new Error('Enter a valid Google email address.');
-  }
-  if (coachEmail === params.ownerEmailLower) {
-    throw new Error('You already own this workspace.');
+}): Promise<CoachInviteRecord> {
+  const cleanName = clampStr(params.inviteeName.trim(), 80);
+  if (!cleanName) {
+    throw new Error("Enter your co-coach's name.");
   }
   const currentClean = sanitizeEditorEmails(params.currentEditorEmails);
-  if (currentClean.includes(coachEmail)) {
-    throw new Error('That coach already has access.');
-  }
   if (currentClean.length >= MAX_EDITOR_EMAILS) {
     throw new Error(`You can share with up to ${MAX_EDITOR_EMAILS} co-coaches.`);
   }
+  const ownerName = clampStr(params.ownerName.trim() || 'Coach', 120) || 'Coach';
+  const inviteId = generateCoachInviteToken();
+  const inviteRef = doc(db, 'coachInvites', inviteId);
 
-  const nextEditors = [...currentClean, coachEmail];
-  const ownerName = clampStr(params.ownerName.trim() || params.ownerEmailLower, 120) || 'Coach';
-  const inviteId = buildInviteId(params.ownerUid, coachEmail);
+  try {
+    await setDoc(inviteRef, {
+      id: inviteId,
+      workspaceOwnerId: params.ownerUid,
+      ownerName,
+      coachEmail: '',
+      inviteMode: 'link',
+      inviteeName: cleanName,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `coachInvites/${inviteId}`);
+  }
 
-  const teamsQuery = query(collection(db, 'users', params.ownerUid, 'teams'), where('ownerId', '==', params.ownerUid));
+  return {
+    id: inviteId,
+    workspaceOwnerId: params.ownerUid,
+    ownerName,
+    coachEmail: '',
+    inviteMode: 'link',
+    inviteeName: cleanName,
+    status: 'pending'
+  };
+}
+
+export async function fetchCoachInviteById(inviteId: string): Promise<CoachInviteRecord | null> {
+  const trimmed = inviteId.trim();
+  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(trimmed)) return null;
+  try {
+    const snap = await getDoc(doc(db, 'coachInvites', trimmed));
+    if (!snap.exists()) return null;
+    return parseCoachInviteDoc(snap.id, snap.data() as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+export async function claimCoachInviteLink(params: {
+  inviteId: string;
+  coachUid: string;
+  coachEmailLower: string;
+  coachName: string;
+}): Promise<void> {
+  const emailLower = normalizeEmail(params.coachEmailLower);
+  if (!isValidCoachEmail(emailLower)) {
+    throw new Error('Sign in with a verified Google account to request access.');
+  }
+  const inviteRef = doc(db, 'coachInvites', params.inviteId);
+  try {
+    await updateDoc(inviteRef, {
+      status: 'requested',
+      coachEmail: emailLower,
+      coachName: clampStr(params.coachName.trim() || emailLower, 120),
+      coachUid: params.coachUid,
+      respondedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `coachInvites/${params.inviteId}`);
+  }
+}
+
+export async function approveCoCoachRequest(params: {
+  ownerUid: string;
+  inviteId: string;
+  coachEmailLower: string;
+  currentEditorEmails: string[];
+}): Promise<string[]> {
+  const coachEmail = normalizeEmail(params.coachEmailLower);
+  if (!isValidCoachEmail(coachEmail)) {
+    throw new Error('This request is missing a valid Google email.');
+  }
+  const currentClean = sanitizeEditorEmails(params.currentEditorEmails);
+  if (!currentClean.includes(coachEmail) && currentClean.length >= MAX_EDITOR_EMAILS) {
+    throw new Error(`You can share with up to ${MAX_EDITOR_EMAILS} co-coaches.`);
+  }
+  const nextEditors = currentClean.includes(coachEmail)
+    ? currentClean
+    : [...currentClean, coachEmail];
+
+  const teamsQuery = query(
+    collection(db, 'users', params.ownerUid, 'teams'),
+    where('ownerId', '==', params.ownerUid)
+  );
   let teamsSnap;
   try {
     teamsSnap = await getDocs(teamsQuery);
@@ -814,14 +936,137 @@ export async function inviteCoCoach(params: {
     });
   });
 
-  batch.set(doc(db, 'coachInvites', inviteId), {
-    id: inviteId,
-    workspaceOwnerId: params.ownerUid,
-    ownerName,
-    coachEmail,
-    createdAt: serverTimestamp(),
+  batch.update(doc(db, 'coachInvites', params.inviteId), {
+    status: 'accepted',
     updatedAt: serverTimestamp()
   });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `coachInvites/${params.inviteId}`);
+  }
+
+  return nextEditors;
+}
+
+export async function declineCoCoachRequest(params: {
+  inviteId: string;
+}): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'coachInvites', params.inviteId), {
+      status: 'declined',
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `coachInvites/${params.inviteId}`);
+  }
+}
+
+const buildInviteId = (ownerUid: string, coachEmailLower: string): string => {
+  let hash = 0;
+  for (let i = 0; i < coachEmailLower.length; i++) {
+    hash = (hash * 31 + coachEmailLower.charCodeAt(i)) >>> 0;
+  }
+  const cleanOwner = sanitizeFirestoreId(ownerUid, 'usr').slice(0, 48);
+  return `inv_${cleanOwner}_${hash.toString(36)}`;
+};
+
+export async function inviteCoCoach(params: {
+  ownerUid: string;
+  ownerName: string;
+  ownerEmailLower: string;
+  rawCoachEmail: string;
+  currentEditorEmails: string[];
+}): Promise<{ editorEmails: string[]; invite: CoachInviteRecord; wasResent: boolean }> {
+  const coachEmail = normalizeEmail(params.rawCoachEmail);
+  if (!isValidCoachEmail(coachEmail)) {
+    throw new Error('Enter a valid Google email address.');
+  }
+  if (coachEmail === params.ownerEmailLower) {
+    throw new Error('You already own this workspace.');
+  }
+
+  const currentClean = sanitizeEditorEmails(params.currentEditorEmails);
+  const ownerName = clampStr(params.ownerName.trim() || params.ownerEmailLower, 120) || 'Coach';
+  const inviteId = buildInviteId(params.ownerUid, coachEmail);
+  const inviteRef = doc(db, 'coachInvites', inviteId);
+
+  let existingInviteExists = false;
+  let existingStatus: CoachInviteStatus | null = null;
+  try {
+    const existingSnap = await getDoc(inviteRef);
+    if (existingSnap.exists()) {
+      existingInviteExists = true;
+      const raw = existingSnap.data()?.status;
+      existingStatus =
+        raw === 'accepted' || raw === 'declined' || raw === 'requested' || raw === 'pending'
+          ? raw
+          : 'pending';
+    }
+  } catch {
+    // Doc may not exist yet or unreadable — proceed to create
+  }
+
+  if (currentClean.includes(coachEmail)) {
+    if (existingInviteExists && existingStatus === 'accepted') {
+      throw new Error('That coach has already joined your workspace.');
+    }
+    if (existingInviteExists && existingStatus === 'pending') {
+      throw new Error('An invite is already pending for that email — tap Share to resend.');
+    }
+  } else if (currentClean.length >= MAX_EDITOR_EMAILS) {
+    throw new Error(`You can share with up to ${MAX_EDITOR_EMAILS} co-coaches.`);
+  }
+
+  const nextEditors = currentClean.includes(coachEmail)
+    ? currentClean
+    : [...currentClean, coachEmail];
+
+  const teamsQuery = query(
+    collection(db, 'users', params.ownerUid, 'teams'),
+    where('ownerId', '==', params.ownerUid)
+  );
+  let teamsSnap;
+  try {
+    teamsSnap = await getDocs(teamsQuery);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${params.ownerUid}/teams`);
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', params.ownerUid), {
+    editorEmails: nextEditors,
+    updatedByUid: params.ownerUid,
+    updatedAt: serverTimestamp()
+  });
+
+  teamsSnap.forEach((teamDoc) => {
+    batch.update(doc(db, 'users', params.ownerUid, 'teams', teamDoc.id), {
+      editorEmails: nextEditors,
+      updatedByUid: params.ownerUid,
+      updatedAt: serverTimestamp()
+    });
+  });
+
+  if (existingInviteExists) {
+    batch.update(inviteRef, {
+      status: 'pending',
+      ownerName,
+      updatedAt: serverTimestamp()
+    });
+  } else {
+    batch.set(inviteRef, {
+      id: inviteId,
+      workspaceOwnerId: params.ownerUid,
+      ownerName,
+      coachEmail,
+      inviteMode: 'email',
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  }
 
   try {
     await batch.commit();
@@ -829,7 +1074,96 @@ export async function inviteCoCoach(params: {
     handleFirestoreError(error, OperationType.WRITE, `coachInvites/${inviteId}`);
   }
 
+  return {
+    editorEmails: nextEditors,
+    invite: {
+      id: inviteId,
+      workspaceOwnerId: params.ownerUid,
+      ownerName,
+      coachEmail,
+      inviteMode: 'email',
+      status: 'pending'
+    },
+    wasResent: existingInviteExists
+  };
+}
+
+export async function resendCoCoachInvite(params: {
+  ownerUid: string;
+  ownerName: string;
+  inviteId: string;
+  coachEmailLower: string;
+  currentEditorEmails: string[];
+}): Promise<string[]> {
+  const coachEmail = normalizeEmail(params.coachEmailLower);
+  const currentClean = sanitizeEditorEmails(params.currentEditorEmails);
+  if (!currentClean.includes(coachEmail) && currentClean.length >= MAX_EDITOR_EMAILS) {
+    throw new Error(`You can share with up to ${MAX_EDITOR_EMAILS} co-coaches.`);
+  }
+  const nextEditors = currentClean.includes(coachEmail)
+    ? currentClean
+    : [...currentClean, coachEmail];
+  const ownerName = clampStr(params.ownerName.trim() || 'Coach', 120) || 'Coach';
+
+  const teamsQuery = query(
+    collection(db, 'users', params.ownerUid, 'teams'),
+    where('ownerId', '==', params.ownerUid)
+  );
+  let teamsSnap;
+  try {
+    teamsSnap = await getDocs(teamsQuery);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${params.ownerUid}/teams`);
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', params.ownerUid), {
+    editorEmails: nextEditors,
+    updatedByUid: params.ownerUid,
+    updatedAt: serverTimestamp()
+  });
+
+  teamsSnap.forEach((teamDoc) => {
+    batch.update(doc(db, 'users', params.ownerUid, 'teams', teamDoc.id), {
+      editorEmails: nextEditors,
+      updatedByUid: params.ownerUid,
+      updatedAt: serverTimestamp()
+    });
+  });
+
+  batch.update(doc(db, 'coachInvites', params.inviteId), {
+    status: 'pending',
+    ownerName,
+    updatedAt: serverTimestamp()
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `coachInvites/${params.inviteId}`);
+  }
+
   return nextEditors;
+}
+
+export async function respondToCoachInvite(params: {
+  inviteId: string;
+  decision: 'accepted' | 'declined';
+  coachUid: string;
+  coachName: string;
+}): Promise<void> {
+  const inviteRef = doc(db, 'coachInvites', params.inviteId);
+  try {
+    await updateDoc(inviteRef, {
+      status: params.decision,
+      coachName: clampStr(params.coachName.trim(), 120),
+      coachUid: params.coachUid,
+      respondedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `coachInvites/${params.inviteId}`);
+  }
 }
 
 export async function removeCoCoach(params: {
@@ -838,8 +1172,20 @@ export async function removeCoCoach(params: {
   coachEmailLower: string;
   currentEditorEmails: string[];
 }): Promise<string[]> {
+  const currentClean = sanitizeEditorEmails(params.currentEditorEmails);
   const targetEmail = normalizeEmail(params.coachEmailLower);
-  const nextEditors = sanitizeEditorEmails(params.currentEditorEmails).filter((e) => e !== targetEmail);
+
+  // Unclaimed link invite (or email not in editorEmails): simply delete the invite doc
+  if (!targetEmail || !currentClean.includes(targetEmail)) {
+    try {
+      await deleteDoc(doc(db, 'coachInvites', params.inviteId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `coachInvites/${params.inviteId}`);
+    }
+    return currentClean;
+  }
+
+  const nextEditors = currentClean.filter((e) => e !== targetEmail);
 
   const teamsQuery = query(collection(db, 'users', params.ownerUid, 'teams'), where('ownerId', '==', params.ownerUid));
   let teamsSnap;
@@ -875,10 +1221,25 @@ export async function removeCoCoach(params: {
   return nextEditors;
 }
 
-export async function leaveSharedWorkspaceInvite(inviteId: string): Promise<void> {
+export async function leaveSharedWorkspaceInvite(params: {
+  inviteId: string;
+  coachUid: string;
+  coachName: string;
+}): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'coachInvites', inviteId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `coachInvites/${inviteId}`);
+    await respondToCoachInvite({
+      inviteId: params.inviteId,
+      decision: 'declined',
+      coachUid: params.coachUid,
+      coachName: params.coachName
+    });
+  } catch {
+    // Fallback to deleting if legacy/missing doc cannot be updated
+    try {
+      await deleteDoc(doc(db, 'coachInvites', params.inviteId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `coachInvites/${params.inviteId}`);
+    }
   }
 }
+

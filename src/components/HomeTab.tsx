@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { MouseEvent as ReactMouseEvent, TouchEvent as ReactTouchEvent } from 'react';
 import type {
   AppTheme,
@@ -242,22 +242,58 @@ export function HomeTab({
   );
   const activePalette = TEAM_CARD_PALETTES[activeTeamIndex % TEAM_CARD_PALETTES.length];
 
-  useEffect(() => {
-    if (!didMountRef.current) {
-      didMountRef.current = true;
-      return;
-    }
-    if (scrollTriggeredTeamIdRef.current === activeTeam.id) {
+  useLayoutEffect(() => {
+    const isInitialMount = !didMountRef.current;
+    didMountRef.current = true;
+
+    if (!isInitialMount && scrollTriggeredTeamIdRef.current === activeTeam.id) {
       scrollTriggeredTeamIdRef.current = null;
       return;
     }
-    const el = cardRefs.current[activeTeam.id];
-    if (el && typeof el.scrollIntoView === 'function') {
-      programmaticScrollUntilRef.current = Date.now() + 500;
-      const inlineMode = typeof window !== 'undefined' && window.innerWidth < 768 ? 'start' : 'nearest';
-      el.scrollIntoView({ behavior: 'smooth', inline: inlineMode, block: 'nearest' });
+
+    const alignCarouselToActiveTeam = (behavior: ScrollBehavior) => {
+      const container = carouselRef.current;
+      const el = cardRefs.current[activeTeam.id];
+      if (!container || !el || container.clientWidth === 0) return false;
+
+      const containerRect = container.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      const padLeft = parseFloat(window.getComputedStyle(container).paddingLeft) || 0;
+
+      // On tablet 2-up view, avoid shifting if the selected tile is already fully visible.
+      if (
+        !isInitialMount &&
+        window.innerWidth >= 768 &&
+        elRect.left >= containerRect.left - 8 &&
+        elRect.right <= containerRect.right + 8
+      ) {
+        return true;
+      }
+
+      const maxScroll = Math.max(0, container.scrollWidth - container.clientWidth);
+      const rawLeft = container.scrollLeft + (elRect.left - containerRect.left) - padLeft;
+      const targetLeft = Math.min(Math.max(0, rawLeft), maxScroll);
+
+      if (Math.abs(container.scrollLeft - targetLeft) < 2) return true;
+
+      programmaticScrollUntilRef.current = Date.now() + (behavior === 'smooth' ? 500 : 350);
+      if (behavior === 'auto') {
+        container.scrollLeft = targetLeft;
+      } else {
+        container.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      }
+      return true;
+    };
+
+    const behavior: ScrollBehavior = isInitialMount ? 'auto' : 'smooth';
+    if (!alignCarouselToActiveTeam(behavior)) {
+      const rafId = window.requestAnimationFrame(() => {
+        alignCarouselToActiveTeam('auto');
+      });
+      return () => window.cancelAnimationFrame(rafId);
     }
-  }, [activeTeam.id]);
+    return undefined;
+  }, [activeTeam.id, teams.length]);
 
   useEffect(() => {
     return () => {

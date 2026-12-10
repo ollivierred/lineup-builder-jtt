@@ -189,10 +189,40 @@
         },
         "coachEmail": {
           "type": "string",
-          "format": "email",
-          "minLength": 3,
           "maxLength": 254,
-          "description": "Lowercase Google email address of the invited co-coach."
+          "description": "Lowercase Google email address of the co-coach (empty string while a link invite is unclaimed, then populated with the verified email on claim)."
+        },
+        "inviteMode": {
+          "type": "string",
+          "enum": ["email", "link"],
+          "description": "Whether the invite was created for a specific email or as a single-use phone/SMS claim link."
+        },
+        "inviteeName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Display name entered by the head coach for a phone-first link invite (zero phone PII stored)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "requested", "accepted", "declined"],
+          "description": "Confirmation/approval status of the co-coach invite."
+        },
+        "coachName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional display name captured when the invited co-coach responds."
+        },
+        "coachUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the invited co-coach recorded when they confirm or decline."
+        },
+        "respondedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invited co-coach confirmed or declined."
         },
         "createdAt": {
           "type": "string",
@@ -202,7 +232,7 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp when the invite was created."
+          "description": "Server timestamp when the invite was last updated."
         }
       },
       "required": [
@@ -210,6 +240,7 @@
         "workspaceOwnerId",
         "ownerName",
         "coachEmail",
+        "status",
         "createdAt",
         "updatedAt"
       ]

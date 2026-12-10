@@ -18,6 +18,10 @@
 9. **Private Coach Push Tokens (`/users/{userId}/pushTokens/{tokenId}`)**:
    - Strictly private to the verified owner (`request.auth.uid == userId && email_verified == true`) for `get`, `list`, `create`, `update`, and `delete`. Neither strangers nor co-coaches may read or mutate another user's FCM device tokens.
    - `ownerId == userId`, `id == tokenId`, and `ownerEmail == authEmail()` are immutable after creation; `token` length is bounded (`20..512` chars); `createdAt`/`updatedAt` strictly match `request.time`; zero shadow fields allowed.
+10. **Co-Coach Invite & Approval Lifecycle (`/coachInvites/{inviteId}`)**:
+    - Supports both email-targeted invites (`inviteMode == 'email'`) and zero-PII phone-first claim links (`inviteMode == 'link'`, requiring a high-entropy 16..64-char token, `coachEmail == ''`, and no phone numbers stored in Firestore).
+    - A signed-in verified co-coach with a pending link token may claim it once (`pending` → `requested`), locking `coachEmail == authEmail()`, `coachUid == request.auth.uid`, and `respondedAt == request.time`. Claimants can NEVER self-approve to `'accepted'`.
+    - Only the Workspace Owner may approve (`requested` → `accepted`, simultaneously adding `coachEmail` to `editorEmails`) or decline (`requested` → `declined`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (All Must Return `PERMISSION_DENIED`)
 1. **Unverified Email Spoofing**: User with `email: "coach2@gmail.com"` and `email_verified: false` attempts to read `/users/owner1`.
@@ -40,4 +44,10 @@
 18. **Cross-User Push Token Injection**: Stranger attempts `create` on `/users/owner1/pushTokens/tok_attacker`.
 19. **Push Token Email Spoofing**: Authenticated user attempts `create` on `/users/strangerUid/pushTokens/tok_1` with `ownerEmail: "owner@gmail.com"` instead of their own verified email.
 20. **Push Token Oversized / Shadow Field Payload**: Owner attempts `create` on `/users/owner1/pushTokens/tok_1` with a 600-char token or undeclared key `role: "admin"`.
+21. **Owner Forging Co-Coach Acceptance**: Workspace owner attempts `create` or `update` on a `pending` `/coachInvites/inv_1` with `status: "accepted"`.
+22. **Unrelated User Accepting Someone Else's Invite**: Stranger attempts `update` on `/coachInvites/inv_1` (addressed to `coach2@gmail.com`) with `status: "accepted"`.
+23. **Link Invite Self-Approval Escalation**: Verified user with a link token attempts `update` on `/coachInvites/cinv_0123456789abcdef0123` directly to `status: "accepted"` instead of `"requested"`.
+24. **Already-Claimed Link Hijack**: Second verified user attempts `get` or `update` on a link invite whose `status` is already `"requested"`.
+
+
 

@@ -11,14 +11,15 @@ import type {
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
-import { buildAppRootUrl } from '../utils/rsvpSync';
 import { formatPhoneInput, getPlayerPhones, MAX_PLAYER_PHONES, normalizePlayerPhones } from '../utils/teamHelpers';
 import { applyPhonesToPlayer, extractPhonesFromText } from '../utils/phoneDirectory';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Cloud,
   Download,
   GoogleDrive,
@@ -67,13 +68,23 @@ interface SettingsModalProps {
   activeSharedOwnerName: string;
   outgoingInvites: CoachInviteRecord[];
   incomingInvites: CoachInviteRecord[];
-  newCoachEmail: string;
-  setNewCoachEmail: (email: string) => void;
+  newCoachName: string;
+  setNewCoachName: (name: string) => void;
+  newCoachPhone: string;
+  setNewCoachPhone: (phone: string) => void;
+  invitePhonesMap: Record<string, string>;
   onCloudSignIn: () => void;
   onCloudSignOut: () => void;
   onPushLocalToCloud: () => void;
   onSwitchWorkspace: (ownerId: string) => void;
-  onInviteCoCoach: () => void;
+  onCreateTextCoCoachInvite: () => void;
+  onTextCoCoachInvite: (invite: CoachInviteRecord) => void;
+  onApproveCoCoachRequest: (invite: CoachInviteRecord) => void;
+  onDeclineCoCoachRequest: (invite: CoachInviteRecord) => void;
+  onResendCoCoachInvite: (invite: CoachInviteRecord) => void;
+  onShareCoCoachInvite: (invite: CoachInviteRecord) => void;
+  onAcceptCoachInvite: (invite: CoachInviteRecord) => void;
+  onDeclineCoachInvite: (invite: CoachInviteRecord) => void;
   onRemoveCoCoach: (invite: CoachInviteRecord) => void;
   onLeaveSharedWorkspace: (invite: CoachInviteRecord) => void;
   pendingDeletePlayerId: string | null;
@@ -148,13 +159,23 @@ export function SettingsModal({
   activeSharedOwnerName,
   outgoingInvites,
   incomingInvites,
-  newCoachEmail,
-  setNewCoachEmail,
+  newCoachName,
+  setNewCoachName,
+  newCoachPhone,
+  setNewCoachPhone,
+  invitePhonesMap,
   onCloudSignIn,
   onCloudSignOut,
   onPushLocalToCloud,
   onSwitchWorkspace,
-  onInviteCoCoach,
+  onCreateTextCoCoachInvite,
+  onTextCoCoachInvite,
+  onApproveCoCoachRequest,
+  onDeclineCoCoachRequest,
+  onResendCoCoachInvite,
+  onShareCoCoachInvite,
+  onAcceptCoachInvite,
+  onDeclineCoachInvite,
   onRemoveCoCoach,
   onLeaveSharedWorkspace,
   pendingDeletePlayerId,
@@ -305,63 +326,43 @@ export function SettingsModal({
   };
 
   // Hub summary metadata
+  const activeIncomingInvites = incomingInvites.filter((inv) => inv.status !== 'declined');
+  const pendingIncomingCount = activeIncomingInvites.filter((inv) => inv.status === 'pending').length;
+  const requestedIncomingCount = activeIncomingInvites.filter((inv) => inv.status === 'requested').length;
+  const requestedOutgoingCount = outgoingInvites.filter((inv) => inv.status === 'requested').length;
+  const confirmedOutgoingCount = outgoingInvites.filter((inv) => inv.status === 'accepted').length;
+  const pendingOutgoingCount = outgoingInvites.filter((inv) => inv.status === 'pending').length;
 
   const accountSubtitle = !cloudUser
     ? 'Sync teams & co-coaches across devices'
-    : !isWorkspaceOwner
-      ? `Shared · ${activeSharedOwnerName || 'Co-Coach'}`
-      : outgoingInvites.length > 0
-        ? `My Teams · ${outgoingInvites.length} co-coach${outgoingInvites.length === 1 ? '' : 'es'}`
-        : 'My Teams · Co-Coaches & Sync';
+    : requestedOutgoingCount > 0
+      ? `${requestedOutgoingCount} co-coach approval${requestedOutgoingCount === 1 ? '' : 's'} needed`
+      : pendingIncomingCount > 0
+        ? `${pendingIncomingCount} pending co-coach invite${pendingIncomingCount === 1 ? '' : 's'}`
+        : requestedIncomingCount > 0
+          ? 'Waiting for head coach approval'
+          : !isWorkspaceOwner
+            ? `Shared · ${activeSharedOwnerName || 'Co-Coach'}`
+            : confirmedOutgoingCount > 0 || pendingOutgoingCount > 0
+              ? `My Teams · ${[
+                  confirmedOutgoingCount > 0 ? `${confirmedOutgoingCount} confirmed` : '',
+                  pendingOutgoingCount > 0 ? `${pendingOutgoingCount} pending` : ''
+                ]
+                  .filter(Boolean)
+                  .join(', ')}`
+              : 'My Teams · Co-Coaches & Sync';
 
   const isHub = settingsTab === 'hub';
 
-  const handleShareCoCoachLink = async (coachEmail?: string) => {
-    const appUrl = buildAppRootUrl();
-    const ownerLabel = cloudUser?.displayName?.trim() || 'Your co-coach';
-    const inviteText = coachEmail
-      ? `${ownerLabel} invited you (${coachEmail}) to co-manage JTT lineups. Open this link and sign in with Google:`
-      : `${ownerLabel} invited you to co-manage JTT lineups. Open this link and sign in with Google:`;
-    const copyPayload = appUrl ? `${inviteText}\n${appUrl}` : inviteText;
-
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && appUrl) {
-      try {
-        await navigator.share({
-          title: 'JTT Lineup Builder Co-Coach Invite',
-          text: inviteText,
-          url: appUrl
-        });
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-      }
-    }
-
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(copyPayload);
-        showToast('Invite link copied — ready to paste and send');
-        return;
-      }
-    } catch {
-      // Fall through to legacy execCommand copy
-    }
-
-    try {
-      const textarea = document.createElement('textarea');
-      textarea.value = copyPayload;
-      textarea.setAttribute('readonly', '');
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      showToast('Invite link copied — ready to paste and send');
-    } catch {
-      showToast('Could not copy link — copy the page URL from your browser');
-    }
-  };
+  const sortedOutgoingInvites = [...outgoingInvites].sort((a, b) => {
+    const rank: Record<CoachInviteRecord['status'], number> = {
+      requested: 0,
+      accepted: 1,
+      pending: 2,
+      declined: 3
+    };
+    return rank[a.status] - rank[b.status];
+  });
 
   return (
     <div
@@ -1394,7 +1395,7 @@ export function SettingsModal({
                     </div>
                   </div>
 
-                  {(incomingInvites.length > 0 || !isWorkspaceOwner) && (
+                  {(activeIncomingInvites.length > 0 || !isWorkspaceOwner) && (
                     <div className="space-y-2">
                       <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
                         Workspaces
@@ -1424,40 +1425,94 @@ export function SettingsModal({
                           )}
                         </div>
 
-                        {incomingInvites.map((inv) => {
+                        {activeIncomingInvites.map((inv) => {
                           const isCurrent = effectiveWorkspaceOwnerId === inv.workspaceOwnerId;
+                          const isPending = inv.status === 'pending';
+                          const isRequested = inv.status === 'requested';
                           return (
                             <div key={inv.id} className="px-4 py-3 flex items-center justify-between gap-2">
                               <div className="min-w-0">
-                                <div className="text-sm font-bold truncate">{inv.ownerName}</div>
-                                <div className={`text-xs truncate ${rowMetaTone}`}>Shared co-coach teams</div>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-sm font-bold truncate">{inv.ownerName}</span>
+                                  {(isPending || isRequested) && (
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
+                                        isDarkMode
+                                          ? 'bg-amber-500/20 text-amber-300'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      <Clock className="w-2.5 h-2.5" />
+                                      {isRequested ? 'Waiting' : 'Pending'}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className={`text-xs truncate ${rowMetaTone}`}>
+                                  {isRequested
+                                    ? `Waiting for ${inv.ownerName} to approve`
+                                    : isPending
+                                      ? 'Tap Accept to confirm co-coach access'
+                                      : 'Shared co-coach teams'}
+                                </div>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                {isCurrent ? (
-                                  <span
-                                    className="text-xs font-bold px-1.5"
-                                    style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                                  >
-                                    Active
-                                  </span>
-                                ) : (
+                                {isRequested ? (
                                   <button
                                     type="button"
                                     disabled={isCloudBusy}
-                                    onClick={() => onSwitchWorkspace(inv.workspaceOwnerId)}
-                                    {...btnProps('primary', 'sm', 'disabled:opacity-50')}
+                                    onClick={() => onDeclineCoachInvite(inv)}
+                                    {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
                                   >
-                                    Open
+                                    Cancel
                                   </button>
+                                ) : isPending ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isCloudBusy}
+                                      onClick={() => onAcceptCoachInvite(inv)}
+                                      {...btnProps('primary', 'sm', 'disabled:opacity-50')}
+                                    >
+                                      Accept
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isCloudBusy}
+                                      onClick={() => onDeclineCoachInvite(inv)}
+                                      {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
+                                    >
+                                      Decline
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    {isCurrent ? (
+                                      <span
+                                        className="text-xs font-bold px-1.5"
+                                        style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
+                                      >
+                                        Active
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={isCloudBusy}
+                                        onClick={() => onSwitchWorkspace(inv.workspaceOwnerId)}
+                                        {...btnProps('primary', 'sm', 'disabled:opacity-50')}
+                                      >
+                                        Open
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={isCloudBusy}
+                                      onClick={() => onLeaveSharedWorkspace(inv)}
+                                      {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
+                                    >
+                                      Leave
+                                    </button>
+                                  </>
                                 )}
-                                <button
-                                  type="button"
-                                  disabled={isCloudBusy}
-                                  onClick={() => onLeaveSharedWorkspace(inv)}
-                                  {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
-                                >
-                                  Leave
-                                </button>
                               </div>
                             </div>
                           );
@@ -1473,59 +1528,191 @@ export function SettingsModal({
                       </div>
                       <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
                         <p className={`text-xs leading-snug ${rowMetaTone}`}>
-                          Add a co-coach&apos;s Google email for edit access, then tap Share to send the link.
+                          Text a single-use invite link to your co-coach&apos;s phone. Once they sign in with Google and request access, tap Approve below.
                         </p>
-                        <div className="flex items-center gap-2">
+                        <div className="space-y-2">
                           <input
-                            type="email"
-                            aria-label="Co-coach Google email"
-                            value={newCoachEmail}
-                            onChange={(e) => setNewCoachEmail(e.target.value)}
+                            type="text"
+                            aria-label="Co-coach name"
+                            value={newCoachName}
+                            onChange={(e) => setNewCoachName(e.target.value)}
                             onKeyDown={(e) => {
-                              if (e.key === 'Enter') onInviteCoCoach();
+                              if (e.key === 'Enter' && newCoachName.trim()) onCreateTextCoCoachInvite();
                             }}
-                            placeholder="co-coach@gmail.com"
-                            className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+                            placeholder="Co-coach name (e.g. Coach Alex)"
+                            className={`w-full px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
                           />
-                          <button
-                            type="button"
-                            disabled={isCloudBusy || !newCoachEmail.trim()}
-                            onClick={onInviteCoCoach}
-                            {...btnProps('primary', 'md', 'shrink-0 disabled:opacity-50')}
-                          >
-                            Invite
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="tel"
+                              inputMode="tel"
+                              aria-label="Co-coach phone number"
+                              value={newCoachPhone}
+                              onChange={(e) => setNewCoachPhone(e.target.value)}
+                              onBlur={() => setNewCoachPhone(formatPhoneInput(newCoachPhone))}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && newCoachName.trim()) onCreateTextCoCoachInvite();
+                              }}
+                              placeholder="(555) 123-4567"
+                              className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+                            />
+                            <button
+                              type="button"
+                              disabled={isCloudBusy || !newCoachName.trim()}
+                              onClick={onCreateTextCoCoachInvite}
+                              {...btnProps('primary', 'md', 'shrink-0 disabled:opacity-50')}
+                            >
+                              <MessageSquare className="w-4 h-4 shrink-0" />
+                              <span>Text Invite</span>
+                            </button>
+                          </div>
                         </div>
-                        {outgoingInvites.length > 0 && (
+                        {sortedOutgoingInvites.length > 0 && (
                           <div
                             className={`rounded-2xl overflow-hidden divide-y border ${
                               isDarkMode ? 'border-slate-800 divide-slate-800' : 'border-slate-200/80 divide-slate-200/70'
                             }`}
                           >
-                            {outgoingInvites.map((inv) => (
-                              <div key={inv.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                                <span className="text-sm font-semibold truncate">{inv.coachEmail}</span>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleShareCoCoachLink(inv.coachEmail)}
-                                    aria-label={`Share invite link with ${inv.coachEmail}`}
-                                    {...btnProps('secondary', 'sm', 'shrink-0')}
-                                  >
-                                    <Share className="w-3.5 h-3.5" />
-                                    <span>Share</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isCloudBusy}
-                                    onClick={() => onRemoveCoCoach(inv)}
-                                    {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
-                                  >
-                                    Remove
-                                  </button>
+                            {sortedOutgoingInvites.map((inv) => {
+                              const isRequested = inv.status === 'requested';
+                              const isAccepted = inv.status === 'accepted';
+                              const isDeclined = inv.status === 'declined';
+                              const isPending = inv.status === 'pending';
+                              const savedPhone = invitePhonesMap[inv.id] || '';
+                              const displayName =
+                                inv.coachName || inv.inviteeName || inv.coachEmail || 'Co-Coach';
+                              const subtitle = isRequested
+                                ? inv.inviteeName && inv.coachName && inv.inviteeName !== inv.coachName
+                                  ? `${inv.coachEmail} · Invited as ${inv.inviteeName}`
+                                  : inv.coachEmail
+                                : isAccepted
+                                  ? inv.coachEmail
+                                  : isPending
+                                    ? savedPhone ||
+                                      (inv.inviteMode === 'link'
+                                        ? 'Waiting for co-coach to tap link'
+                                        : inv.coachEmail)
+                                    : inv.coachEmail || savedPhone;
+
+                              return (
+                                <div
+                                  key={inv.id}
+                                  className={`px-3.5 py-3 space-y-2 ${
+                                    isRequested
+                                      ? isDarkMode
+                                        ? 'bg-amber-500/10'
+                                        : 'bg-amber-50/80'
+                                      : ''
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                        <span className="text-sm font-bold truncate">{displayName}</span>
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
+                                            isRequested
+                                              ? isDarkMode
+                                                ? 'bg-amber-400/20 text-amber-200'
+                                                : 'bg-amber-200/90 text-amber-950'
+                                              : isAccepted
+                                                ? isDarkMode
+                                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                                  : 'bg-emerald-100 text-emerald-800'
+                                                : isDeclined
+                                                  ? isDarkMode
+                                                    ? 'bg-rose-500/15 text-rose-300'
+                                                    : 'bg-rose-100 text-rose-700'
+                                                  : isDarkMode
+                                                    ? 'bg-slate-800 text-slate-300'
+                                                    : 'bg-slate-200/80 text-slate-700'
+                                          }`}
+                                        >
+                                          {isAccepted && <Check className="w-2.5 h-2.5" />}
+                                          {(isPending || isRequested) && <Clock className="w-2.5 h-2.5" />}
+                                          {isRequested
+                                            ? 'Needs Approval'
+                                            : isAccepted
+                                              ? 'Confirmed'
+                                              : isDeclined
+                                                ? 'Declined'
+                                                : 'Pending'}
+                                        </span>
+                                      </div>
+                                      {subtitle && subtitle !== displayName && (
+                                        <div className={`text-xs truncate mt-0.5 ${rowMetaTone}`}>{subtitle}</div>
+                                      )}
+                                    </div>
+                                    {!isRequested && (
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        {isPending && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() => onTextCoCoachInvite(inv)}
+                                              aria-label={`Text invite link to ${displayName}`}
+                                              {...btnProps('secondary', 'sm', 'shrink-0')}
+                                            >
+                                              <MessageSquare className="w-3.5 h-3.5" />
+                                              <span>Text</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => onShareCoCoachInvite(inv)}
+                                              aria-label={`Share invite link with ${displayName}`}
+                                              {...btnProps('secondary', 'icon', 'shrink-0')}
+                                            >
+                                              <Share className="w-3.5 h-3.5" />
+                                            </button>
+                                          </>
+                                        )}
+                                        {isDeclined && inv.inviteMode !== 'link' && inv.coachEmail && (
+                                          <button
+                                            type="button"
+                                            disabled={isCloudBusy}
+                                            onClick={() => onResendCoCoachInvite(inv)}
+                                            aria-label={`Resend invite to ${displayName}`}
+                                            {...btnProps('secondary', 'sm', 'shrink-0 disabled:opacity-50')}
+                                          >
+                                            <RefreshCw className="w-3.5 h-3.5" />
+                                            <span>Resend</span>
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          disabled={isCloudBusy}
+                                          onClick={() => onRemoveCoCoach(inv)}
+                                          {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
+                                        >
+                                          Remove
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                  {isRequested && (
+                                    <div className="flex items-center gap-2 pt-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={isCloudBusy}
+                                        onClick={() => onApproveCoCoachRequest(inv)}
+                                        {...btnProps('primary', 'sm', 'flex-1 disabled:opacity-50')}
+                                      >
+                                        <Check className="w-3.5 h-3.5 shrink-0" />
+                                        <span>Approve</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isCloudBusy}
+                                        onClick={() => onDeclineCoCoachRequest(inv)}
+                                        {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
+                                      >
+                                        Decline
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
                       </div>

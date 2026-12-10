@@ -20,8 +20,10 @@ import { normalizeState } from '../src/utils/storage';
 import { sanitizeStateForCloud } from '../src/utils/cloudSync';
 import {
   buildAppRootUrl,
+  buildCoachInviteUrl,
   buildRsvpPollPlayers,
   buildRsvpUrl,
+  extractCoachInviteIdFromUrl,
   generateRsvpPollToken,
   isValidRsvpPollToken
 } from '../src/utils/rsvpSync';
@@ -373,6 +375,16 @@ describe('teamHelpers', () => {
     expect(buildRsvpUrl(token, undefined, 'https://clubhouse.example/')).toBe(
       `https://clubhouse.example/rsvp/?r=${token}`
     );
+    const coachInviteLink = buildCoachInviteUrl(
+      'inv_owner1_abc123',
+      'https://ollivierred.github.io/jtt-lineup/index.html'
+    );
+    expect(coachInviteLink).toBe(
+      'https://ollivierred.github.io/jtt-lineup/?coachInvite=inv_owner1_abc123'
+    );
+    expect(extractCoachInviteIdFromUrl(coachInviteLink)).toBe('inv_owner1_abc123');
+    expect(extractCoachInviteIdFromUrl('https://clubhouse.example/?coachInvite=bad%20id!')).toBeNull();
+    expect(extractCoachInviteIdFromUrl('https://clubhouse.example/')).toBeNull();
 
     const team = makeTeam({
       rsvpPollId: token,

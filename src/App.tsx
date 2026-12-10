@@ -35,6 +35,10 @@ const SlotPickerModal = lazy(() =>
 const ScorecardCourtDrawer = lazy(() =>
   import('./components/Modals').then((m) => ({ default: m.ScorecardCourtDrawer }))
 );
+import type { CoCoachInviteModalMode } from './components/CoCoachInviteModal';
+const CoCoachInviteModal = lazy(() =>
+  import('./components/CoCoachInviteModal').then((m) => ({ default: m.CoCoachInviteModal }))
+);
 import {
   ACTIVE_WORKSPACE_KEY,
   DARK_MODE_KEY,
@@ -94,9 +98,11 @@ import {
   parseRosterCsv
 } from './utils/phoneDirectory';
 import {
+  buildCoachInviteUrl,
   buildRsvpPollPlayers,
   buildRsvpUrl,
   createRsvpPoll,
+  extractCoachInviteIdFromUrl,
   setRsvpPollOpenState,
   subscribeToRsvpPollAndResponses,
   syncRsvpPollMetadata
@@ -128,6 +134,7 @@ import {
   buildAutoFilledCourts,
   buildCoachTextMessage,
   buildMatchHistoryEntry,
+  buildSmsHref,
   computePlayerStats,
   computeScorecardTotals,
   computeSeasonRecord,
@@ -159,6 +166,34 @@ const loadCloudSync = () => {
     });
   }
   return cloudSyncPromise;
+};
+
+const INVITE_PHONES_KEY = 'jtt_invite_phones_v1';
+
+const readInvitePhones = (): Record<string, string> => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(INVITE_PHONES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim()) out[k] = v.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+};
+
+const writeInvitePhones = (map: Record<string, string>) => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(INVITE_PHONES_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage restrictions
+  }
 };
 
 let pushMessagingPromise: Promise<typeof import('./utils/pushMessaging')> | null = null;
@@ -229,7 +264,35 @@ export default function App() {
   );
   const [outgoingInvites, setOutgoingInvites] = useState<CoachInviteRecord[]>([]);
   const [incomingInvites, setIncomingInvites] = useState<CoachInviteRecord[]>([]);
-  const [newCoachEmail, setNewCoachEmail] = useState('');
+  const [hasLoadedInvites, setHasLoadedInvites] = useState(false);
+  const [pendingInviteLinkId, setPendingInviteLinkId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const fromUrl = extractCoachInviteIdFromUrl(window.location.href);
+    if (fromUrl) {
+      try {
+        window.sessionStorage.setItem('jtt_pending_coach_invite_v1', fromUrl);
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('coachInvite');
+        window.history.replaceState({}, '', cleanUrl.toString());
+      } catch {
+        // Ignore storage/history restrictions
+      }
+      return fromUrl;
+    }
+    try {
+      return window.sessionStorage.getItem('jtt_pending_coach_invite_v1') || null;
+    } catch {
+      return null;
+    }
+  });
+  const [dismissedInviteModal, setDismissedInviteModal] = useState(false);
+  const [fetchedLinkInvite, setFetchedLinkInvite] = useState<{
+    inviteId: string;
+    invite: CoachInviteRecord | null;
+  } | null>(null);
+  const [newCoachName, setNewCoachName] = useState('');
+  const [newCoachPhone, setNewCoachPhone] = useState('');
+  const [invitePhonesMap, setInvitePhonesMap] = useState<Record<string, string>>(() => readInvitePhones());
   const [pendingDeletePlayerId, setPendingDeletePlayerId] = useState<string | null>(null);
   const [pendingDeleteTeamId, setPendingDeleteTeamId] = useState<string | null>(null);
   const [settingsFileError, setSettingsFileError] = useState('');
@@ -268,8 +331,10 @@ export default function App() {
   const isPushingToCloudRef = useRef(false);
   const pendingPushAfterFlightRef = useRef(false);
   const forceImmediatePushRef = useRef(false);
-  const autoSwitchedSharedRef = useRef(false);
-  const invitesLoadedRef = useRef(false);
+  const prevOutgoingStatusesRef = useRef<Map<string, string>>(new Map());
+  const outgoingInitializedRef = useRef(false);
+  const prevIncomingStatusesRef = useRef<Map<string, string>>(new Map());
+  const incomingInitializedRef = useRef(false);
   const lastRsvpMetaSigRef = useRef<string>('');
   const rsvpMetaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -430,11 +495,19 @@ export default function App() {
   const pendingCheckInTeamStats = teamNotificationStats.filter((s) => s.pendingCount > 0);
   const missingPhoneTeamStats = teamNotificationStats.filter((s) => s.missingPhoneCount > 0);
 
+  const activeIncomingInvites = incomingInvites.filter((inv) => inv.status !== 'declined');
+  const pendingIncomingInvites = activeIncomingInvites.filter((inv) => inv.status === 'pending');
+  const requestedOutgoingInvites = outgoingInvites.filter((inv) => inv.status === 'requested');
+
   useEffect(() => {
     setSeenNotificationIds((prev) => {
       let changed = false;
       const next = new Set(prev);
-      if (incomingInvites.length === 0 && next.has('co-coach-invites')) {
+      if (requestedOutgoingInvites.length === 0 && next.has('co-coach-approvals')) {
+        next.delete('co-coach-approvals');
+        changed = true;
+      }
+      if (pendingIncomingInvites.length === 0 && next.has('co-coach-invites')) {
         next.delete('co-coach-invites');
         changed = true;
       }
@@ -448,13 +521,120 @@ export default function App() {
       }
       return changed ? next : prev;
     });
-  }, [incomingInvites.length, unloggedTeamStats.length, shortfallTeamStats.length]);
+  }, [
+    requestedOutgoingInvites.length,
+    pendingIncomingInvites.length,
+    unloggedTeamStats.length,
+    shortfallTeamStats.length
+  ]);
 
+  const clearPendingInviteLink = () => {
+    setPendingInviteLinkId(null);
+    setFetchedLinkInvite(null);
+    try {
+      window.sessionStorage.removeItem('jtt_pending_coach_invite_v1');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  // Look up unclaimed phone-first single-use invite token once signed in
+  useEffect(() => {
+    if (!pendingInviteLinkId || !cloudUser?.emailVerified || !hasLoadedInvites) return;
+    if (incomingInvites.some((inv) => inv.id === pendingInviteLinkId)) return;
+    if (outgoingInvites.some((inv) => inv.id === pendingInviteLinkId)) return;
+    if (fetchedLinkInvite?.inviteId === pendingInviteLinkId) return;
+
+    let cancelled = false;
+    loadCloudSync()
+      .then(({ fetchCoachInviteById }) => fetchCoachInviteById(pendingInviteLinkId))
+      .then((record) => {
+        if (!cancelled) {
+          setFetchedLinkInvite({ inviteId: pendingInviteLinkId, invite: record });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFetchedLinkInvite({ inviteId: pendingInviteLinkId, invite: null });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pendingInviteLinkId,
+    cloudUser?.emailVerified,
+    hasLoadedInvites,
+    incomingInvites,
+    outgoingInvites,
+    fetchedLinkInvite
+  ]);
+
+  const coCoachInviteModalState:
+    | { mode: CoCoachInviteModalMode; invite: CoachInviteRecord | null }
+    | null = (() => {
+    if (dismissedInviteModal) return null;
+    if (pendingInviteLinkId) {
+      if (!isAuthReady) return null;
+      if (!cloudUser || !cloudUser.emailVerified) {
+        return { mode: 'signin', invite: null };
+      }
+      if (!hasLoadedInvites) return null;
+      const matched = incomingInvites.find((inv) => inv.id === pendingInviteLinkId);
+      if (matched) {
+        if (matched.status === 'pending') return { mode: 'confirm', invite: matched };
+        if (matched.status === 'requested') return { mode: 'waiting_approval', invite: matched };
+        return null;
+      }
+      if (outgoingInvites.some((inv) => inv.id === pendingInviteLinkId)) {
+        return null;
+      }
+      if (fetchedLinkInvite?.inviteId !== pendingInviteLinkId) {
+        return null;
+      }
+      if (
+        fetchedLinkInvite.invite &&
+        fetchedLinkInvite.invite.inviteMode === 'link' &&
+        fetchedLinkInvite.invite.status === 'pending' &&
+        fetchedLinkInvite.invite.workspaceOwnerId !== cloudUser.uid
+      ) {
+        return { mode: 'claim', invite: fetchedLinkInvite.invite };
+      }
+      if (pendingInviteLinkId.startsWith('cinv_')) {
+        return { mode: 'invalid_link', invite: null };
+      }
+      return { mode: 'wrong_account', invite: null };
+    }
+    if (cloudUser?.emailVerified && hasLoadedInvites && pendingIncomingInvites.length > 0 && !isSettingsOpen) {
+      return { mode: 'confirm', invite: pendingIncomingInvites[0] };
+    }
+    return null;
+  })();
+
+  // If the deep-linked invite was already accepted (or belongs to the owner), jump straight in & clear the pending link
+  useEffect(() => {
+    if (!pendingInviteLinkId || !cloudUser?.emailVerified || !hasLoadedInvites) return;
+    const matched = incomingInvites.find((inv) => inv.id === pendingInviteLinkId);
+    if (matched && matched.status === 'accepted') {
+      clearPendingInviteLink();
+      setActiveWorkspaceOwnerId(matched.workspaceOwnerId);
+      showToast(`Opened ${matched.ownerName}'s shared teams`);
+      return;
+    }
+    if (outgoingInvites.some((inv) => inv.id === pendingInviteLinkId)) {
+      clearPendingInviteLink();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingInviteLinkId, cloudUser?.emailVerified, hasLoadedInvites, incomingInvites, outgoingInvites]);
+
+  const isCoCoachInviteModalOpen = Boolean(coCoachInviteModalState);
   useEffect(() => {
     const anyModalOpen =
       isSettingsOpen ||
       isNotificationsOpen ||
       isResetModalOpen ||
+      isCoCoachInviteModalOpen ||
       Boolean(activeSlotPicker) ||
       Boolean(activeScorecardCourtId);
     document.body.style.overflow = anyModalOpen ? 'hidden' : '';
@@ -465,6 +645,7 @@ export default function App() {
     isSettingsOpen,
     isNotificationsOpen,
     isResetModalOpen,
+    isCoCoachInviteModalOpen,
     activeSlotPicker,
     activeScorecardCourtId
   ]);
@@ -514,7 +695,7 @@ export default function App() {
   const isWorkspaceOwner = Boolean(!cloudUser || !effectiveWorkspaceOwnerId || effectiveWorkspaceOwnerId === cloudUser.uid);
   const activeSharedInvite =
     !isWorkspaceOwner && effectiveWorkspaceOwnerId
-      ? incomingInvites.find((inv) => inv.workspaceOwnerId === effectiveWorkspaceOwnerId) || null
+      ? activeIncomingInvites.find((inv) => inv.workspaceOwnerId === effectiveWorkspaceOwnerId) || null
       : null;
 
   useEffect(() => {
@@ -547,8 +728,11 @@ export default function App() {
     if (!isAuthReady || !cloudUser || !cloudUser.emailVerified) {
       setOutgoingInvites([]);
       setIncomingInvites([]);
-      invitesLoadedRef.current = false;
-      autoSwitchedSharedRef.current = false;
+      setHasLoadedInvites(false);
+      prevOutgoingStatusesRef.current = new Map();
+      outgoingInitializedRef.current = false;
+      prevIncomingStatusesRef.current = new Map();
+      incomingInitializedRef.current = false;
       return;
     }
 
@@ -557,37 +741,82 @@ export default function App() {
 
     let cancelled = false;
     let unsubInvites: (() => void) | null = null;
+    let incomingSeen = false;
+    let outgoingSeen = false;
 
     loadCloudSync()
       .then(({ subscribeToCoachInvites }) => {
         if (cancelled) return;
         unsubInvites = subscribeToCoachInvites(cloudUser.uid, emailLower, {
           onOutgoing: (invites) => {
+            if (outgoingInitializedRef.current) {
+              for (const inv of invites) {
+                const prevStatus = prevOutgoingStatusesRef.current.get(inv.id);
+                if (prevStatus !== 'requested' && inv.status === 'requested') {
+                  showToast(
+                    `${inv.coachName || inv.inviteeName || inv.coachEmail} requested co-coach access`,
+                    {
+                      label: 'Review',
+                      onClick: () => {
+                        setSettingsTab('sync');
+                        setIsSettingsOpen(true);
+                      }
+                    }
+                  );
+                } else if (
+                  prevStatus &&
+                  prevStatus !== 'accepted' &&
+                  prevStatus !== 'requested' &&
+                  inv.status === 'accepted'
+                ) {
+                  showToast(`${inv.coachName || inv.coachEmail} confirmed your co-coach invite!`);
+                }
+              }
+            }
+            const nextMap = new Map<string, string>();
+            invites.forEach((inv) => nextMap.set(inv.id, inv.status));
+            prevOutgoingStatusesRef.current = nextMap;
+            outgoingInitializedRef.current = true;
             setOutgoingInvites(invites);
+            outgoingSeen = true;
+            if (incomingSeen) setHasLoadedInvites(true);
           },
           onIncoming: (invites) => {
-            setIncomingInvites(invites);
-            invitesLoadedRef.current = true;
+            if (incomingInitializedRef.current) {
+              for (const inv of invites) {
+                const prevStatus = prevIncomingStatusesRef.current.get(inv.id);
+                if (prevStatus === 'requested' && inv.status === 'accepted') {
+                  showToast(`${inv.ownerName} approved your co-coach access!`, {
+                    label: 'Open Teams',
+                    onClick: () => {
+                      setActiveWorkspaceOwnerId(inv.workspaceOwnerId);
+                    }
+                  });
+                }
+              }
+            }
+            const nextInMap = new Map<string, string>();
+            invites.forEach((inv) => nextInMap.set(inv.id, inv.status));
+            prevIncomingStatusesRef.current = nextInMap;
+            incomingInitializedRef.current = true;
 
+            setIncomingInvites(invites);
+            incomingSeen = true;
+            if (outgoingSeen) setHasLoadedInvites(true);
+
+            const activeSharedInvites = invites.filter(
+              (inv) =>
+                inv.status === 'accepted' ||
+                (inv.status === 'pending' && inv.inviteMode !== 'link')
+            );
             if (
               activeWorkspaceOwnerId &&
               activeWorkspaceOwnerId !== cloudUser.uid &&
-              !invites.some((inv) => inv.workspaceOwnerId === activeWorkspaceOwnerId)
+              !activeSharedInvites.some((inv) => inv.workspaceOwnerId === activeWorkspaceOwnerId)
             ) {
               setActiveWorkspaceOwnerId(cloudUser.uid);
               showToast('Shared access ended — switched to your teams');
               return;
-            }
-
-            if (!autoSwitchedSharedRef.current && !activeWorkspaceOwnerId && invites.length > 0) {
-              const cur = appStateRef.current;
-              const isBlankLocal =
-                cur.teams.length <= 1 && cur.teams[0].players.length === 0 && cur.teams[0].history.length === 0;
-              if (isBlankLocal) {
-                autoSwitchedSharedRef.current = true;
-                setActiveWorkspaceOwnerId(invites[0].workspaceOwnerId);
-                showToast(`Opened shared teams from ${invites[0].ownerName}`);
-              }
             }
           },
           onError: (err) => {
@@ -1032,7 +1261,7 @@ export default function App() {
                   body:
                     lead.kind === 'drop'
                       ? lead.message
-                      : `${eligible.length} parents updated availability for ${lead.teamName}.`,
+                      : `Availability updated for ${eligible.length} players on ${lead.teamName}.`,
                   tag: `rsvp-batch-${lead.teamId}`,
                   teamId: lead.teamId,
                   step: lead.targetStep,
@@ -1282,15 +1511,28 @@ export default function App() {
     setOpenCourtMenuId(null);
   };
 
-  const handleInviteCoCoach = async () => {
+  const handleTextCoCoachInvite = (invite: CoachInviteRecord, explicitPhone?: string) => {
+    const inviteUrl = buildCoachInviteUrl(invite.id);
+    const ownerLabel = cloudUser?.displayName?.trim() || invite.ownerName || 'Your head coach';
+    const greeting = invite.inviteeName ? `Hi ${invite.inviteeName} — ` : '';
+    const body = `${greeting}${ownerLabel} invited you to co-manage JTT lineups. Tap the link to sign in with Google and request access:\n${inviteUrl}`;
+    const phone = (explicitPhone ?? invitePhonesMap[invite.id] ?? '').trim();
+    window.location.href = buildSmsHref(phone ? [phone] : [], body);
+  };
+
+  const handleCreateTextCoCoachInvite = async () => {
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
     if (isCloudBusy) return;
 
+    const cleanName = newCoachName.trim();
+    if (!cleanName) return showToast("Enter your co-coach's name");
+
     const ownerEmailLower = normalizeEmail(cloudUser.email);
+    const formattedPhone = formatPhoneInput(newCoachPhone);
     setIsCloudBusy(true);
     try {
-      const { inviteCoCoach, pushStateToCloud } = await loadCloudSync();
+      const { createLinkCoCoachInvite, pushStateToCloud } = await loadCloudSync();
       if (!workspaceExistsRef.current) {
         const pushed = await pushStateToCloud(appStateRef.current, {
           workspaceOwnerId: cloudUser.uid,
@@ -1309,18 +1551,32 @@ export default function App() {
         lastTeamSigsRef.current = pushed.teamSigs;
       }
 
-      const nextEditors = await inviteCoCoach({
+      const invite = await createLinkCoCoachInvite({
         ownerUid: cloudUser.uid,
         ownerName: cloudUser.displayName || ownerEmailLower,
-        ownerEmailLower,
-        rawCoachEmail: newCoachEmail,
+        inviteeName: cleanName,
         currentEditorEmails: editorEmailsRef.current
       });
-      editorEmailsRef.current = nextEditors;
-      setNewCoachEmail('');
-      showToast('Co-coach added — they can now sign in to edit');
+
+      if (formattedPhone) {
+        setInvitePhonesMap((prev) => {
+          const next = { ...prev, [invite.id]: formattedPhone };
+          writeInvitePhones(next);
+          return next;
+        });
+      }
+
+      setNewCoachName('');
+      setNewCoachPhone('');
+      handleTextCoCoachInvite(invite, formattedPhone);
+      showToast('Invite created — tap Approve once they request access', {
+        label: 'Share Link',
+        onClick: () => {
+          void handleShareCoCoachInvite(invite);
+        }
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not add co-coach';
+      const msg = err instanceof Error ? err.message : 'Could not create co-coach invite';
       if (
         msg.includes('Quota exceeded') ||
         msg.includes('Missing or insufficient permissions') ||
@@ -1329,6 +1585,225 @@ export default function App() {
         reportCloudError(err);
       } else {
         showToast(msg);
+      }
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleShareCoCoachInvite = async (invite: CoachInviteRecord) => {
+    const inviteUrl = buildCoachInviteUrl(invite.id);
+    const ownerLabel = cloudUser?.displayName?.trim() || invite.ownerName || 'Your head coach';
+    const isLink = invite.inviteMode === 'link';
+    const inviteText = isLink
+      ? `${invite.inviteeName ? `Hi ${invite.inviteeName} — ` : ''}${ownerLabel} invited you to co-manage JTT lineups. Tap the link to sign in with Google and request access:`
+      : `${ownerLabel} invited you (${invite.coachEmail}) to co-manage JTT lineups. Tap the link to sign in with Google and confirm:`;
+    const copyPayload = inviteUrl ? `${inviteText}\n${inviteUrl}` : inviteText;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && inviteUrl) {
+      try {
+        await navigator.share({
+          title: 'JTT Lineup Builder Co-Coach Invite',
+          text: inviteText,
+          url: inviteUrl
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(copyPayload);
+        showToast('Invite link copied — ready to send');
+        return;
+      }
+    } catch {
+      // Fall through to legacy copy
+    }
+
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = copyPayload;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      showToast('Invite link copied — ready to send');
+    } catch {
+      showToast('Could not copy link — copy the page URL from your browser');
+    }
+  };
+
+  const handleClaimCoachInviteLink = async (invite: CoachInviteRecord) => {
+    if (!cloudUser || !cloudUser.emailVerified || isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const { claimCoachInviteLink } = await loadCloudSync();
+      await claimCoachInviteLink({
+        inviteId: invite.id,
+        coachUid: cloudUser.uid,
+        coachEmailLower: normalizeEmail(cloudUser.email),
+        coachName: cloudUser.displayName || cloudUser.email || ''
+      });
+      showToast(`Request sent to ${invite.ownerName}`);
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleApproveCoCoachRequest = async (invite: CoachInviteRecord) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
+    if (isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const { approveCoCoachRequest } = await loadCloudSync();
+      const nextEditors = await approveCoCoachRequest({
+        ownerUid: cloudUser.uid,
+        inviteId: invite.id,
+        coachEmailLower: invite.coachEmail,
+        currentEditorEmails: editorEmailsRef.current
+      });
+      editorEmailsRef.current = nextEditors;
+      showToast(`Approved ${invite.coachName || invite.inviteeName || invite.coachEmail}!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not approve co-coach';
+      if (
+        msg.includes('Quota exceeded') ||
+        msg.includes('Missing or insufficient permissions') ||
+        msg.includes('permission-denied')
+      ) {
+        reportCloudError(err);
+      } else {
+        showToast(msg);
+      }
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleDeclineCoCoachRequest = async (invite: CoachInviteRecord) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
+    if (isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const { declineCoCoachRequest } = await loadCloudSync();
+      await declineCoCoachRequest({ inviteId: invite.id });
+      showToast(`Declined request from ${invite.coachName || invite.inviteeName || invite.coachEmail}`);
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleResendCoCoachInvite = async (invite: CoachInviteRecord) => {
+    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
+    if (isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const { resendCoCoachInvite } = await loadCloudSync();
+      const nextEditors = await resendCoCoachInvite({
+        ownerUid: cloudUser.uid,
+        ownerName: cloudUser.displayName || normalizeEmail(cloudUser.email) || 'Coach',
+        inviteId: invite.id,
+        coachEmailLower: invite.coachEmail,
+        currentEditorEmails: editorEmailsRef.current
+      });
+      editorEmailsRef.current = nextEditors;
+      showToast('Invite reset to Pending — share the link', {
+        label: 'Share Link',
+        onClick: () => {
+          void handleShareCoCoachInvite({ ...invite, status: 'pending' });
+        }
+      });
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleAcceptCoachInvite = async (invite: CoachInviteRecord) => {
+    if (!cloudUser || !cloudUser.emailVerified || isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const { respondToCoachInvite } = await loadCloudSync();
+      await respondToCoachInvite({
+        inviteId: invite.id,
+        decision: 'accepted',
+        coachUid: cloudUser.uid,
+        coachName: cloudUser.displayName || cloudUser.email || ''
+      });
+      clearPendingInviteLink();
+      setDismissedInviteModal(false);
+      setActiveWorkspaceOwnerId(invite.workspaceOwnerId);
+      setIsSettingsOpen(false);
+      showToast(`Confirmed — joined ${invite.ownerName}'s teams`);
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleDeclineCoachInvite = async (invite: CoachInviteRecord) => {
+    if (!cloudUser || !cloudUser.emailVerified || isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      const { respondToCoachInvite } = await loadCloudSync();
+      await respondToCoachInvite({
+        inviteId: invite.id,
+        decision: 'declined',
+        coachUid: cloudUser.uid,
+        coachName: cloudUser.displayName || cloudUser.email || ''
+      });
+      clearPendingInviteLink();
+      if (effectiveWorkspaceOwnerId === invite.workspaceOwnerId) {
+        setActiveWorkspaceOwnerId(cloudUser.uid);
+      }
+      showToast(
+        invite.status === 'requested'
+          ? `Canceled access request to ${invite.ownerName}`
+          : `Declined invite from ${invite.ownerName}`
+      );
+    } catch (err) {
+      reportCloudError(err);
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleSwitchAccountForInvite = async () => {
+    if (isCloudBusy) return;
+    setIsCloudBusy(true);
+    try {
+      if (cloudUser?.uid) {
+        const { unregisterFcmDeviceToken } = await loadPushMessaging();
+        await unregisterFcmDeviceToken(cloudUser.uid).catch(() => undefined);
+      }
+      setIsBackgroundPushReady(false);
+      const { signOutUser, signInWithGoogle } = await loadFirebase();
+      await signOutUser();
+      setActiveWorkspaceOwnerId(null);
+      setHasLoadedInvites(false);
+      setFetchedLinkInvite(null);
+      setDismissedInviteModal(false);
+      const result = await signInWithGoogle();
+      showToast(`Signed in as ${result.user.displayName || result.user.email || 'Coach'}`);
+    } catch (err) {
+      const code = typeof err === 'object' && err && 'code' in err ? String((err as { code?: string }).code) : '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        showToast('Could not switch Google account');
       }
     } finally {
       setIsCloudBusy(false);
@@ -1349,7 +1824,14 @@ export default function App() {
         currentEditorEmails: editorEmailsRef.current
       });
       editorEmailsRef.current = nextEditors;
-      showToast(`Removed ${invite.coachEmail}`);
+      setInvitePhonesMap((prev) => {
+        if (!(invite.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[invite.id];
+        writeInvitePhones(next);
+        return next;
+      });
+      showToast(`Removed ${invite.coachName || invite.inviteeName || invite.coachEmail || 'invite'}`);
     } catch (err) {
       reportCloudError(err);
     } finally {
@@ -1362,7 +1844,11 @@ export default function App() {
     setIsCloudBusy(true);
     try {
       const { leaveSharedWorkspaceInvite } = await loadCloudSync();
-      await leaveSharedWorkspaceInvite(invite.id);
+      await leaveSharedWorkspaceInvite({
+        inviteId: invite.id,
+        coachUid: cloudUser.uid,
+        coachName: cloudUser.displayName || cloudUser.email || ''
+      });
       if (effectiveWorkspaceOwnerId === invite.workspaceOwnerId) {
         setActiveWorkspaceOwnerId(cloudUser.uid);
       }
@@ -2698,21 +3184,49 @@ export default function App() {
       badge: 'Offline'
     });
   }
-  if (incomingInvites.length > 0) {
+  if (requestedOutgoingInvites.length > 0) {
+    const firstReq = requestedOutgoingInvites[0];
+    const who = firstReq.coachName || firstReq.inviteeName || firstReq.coachEmail;
+    appNotifications.push({
+      id: 'co-coach-approvals',
+      group: 'priority',
+      title:
+        requestedOutgoingInvites.length === 1
+          ? `Co-Coach Approval: ${who}`
+          : `${requestedOutgoingInvites.length} Co-Coach Approvals Needed`,
+      message:
+        requestedOutgoingInvites.length === 1
+          ? `${who} (${firstReq.coachEmail}) requested co-coach access to your JTT teams.`
+          : 'Review and approve co-coach access requests in Settings.',
+      tone: 'accent',
+      badge: 'Approve',
+      actionLabel: 'Review & Approve',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        setSettingsTab('sync');
+        setIsSettingsOpen(true);
+      }
+    });
+  }
+  if (pendingIncomingInvites.length > 0) {
+    const firstPendingInvite = pendingIncomingInvites[0];
     appNotifications.push({
       id: 'co-coach-invites',
       group: 'priority',
       title:
-        incomingInvites.length === 1
-          ? 'Shared Workspace Available'
-          : `${incomingInvites.length} Shared Workspaces Available`,
-      message: 'You have access to a shared team workspace. Switch workspaces anytime in Settings.',
+        pendingIncomingInvites.length === 1
+          ? `Co-Coach Invite from ${firstPendingInvite.ownerName}`
+          : `${pendingIncomingInvites.length} Pending Co-Coach Invites`,
+      message:
+        pendingIncomingInvites.length === 1
+          ? `${firstPendingInvite.ownerName} invited you to co-manage their JTT teams.`
+          : 'Confirm your co-coach invites to sync shared rosters, RSVPs, and lineups.',
       tone: 'accent',
-      badge: String(incomingInvites.length),
-      actionLabel: 'Open Workspaces',
+      badge: 'Invite',
+      actionLabel: 'Review Invite',
       onAction: () => {
         setIsNotificationsOpen(false);
-        openSettingsModal('sync');
+        setDismissedInviteModal(false);
       }
     });
   }
@@ -2980,7 +3494,7 @@ export default function App() {
     updateAvailable ||
     unreadRsvpActivityCount > 0 ||
     (!isOnline && !seenNotificationIds.has('offline-mode')) ||
-    (incomingInvites.length > 0 && !seenNotificationIds.has('co-coach-invites')) ||
+    (pendingIncomingInvites.length > 0 && !seenNotificationIds.has('co-coach-invites')) ||
     (unloggedTeamStats.length > 0 && !seenNotificationIds.has('unlogged-matches')) ||
     (shortfallTeamStats.length > 0 && !seenNotificationIds.has('roster-shortfall')) ||
     (urgentOpenSpotTeams.length > 0 && !seenNotificationIds.has('urgent-open-lineup')) ||
@@ -2996,7 +3510,7 @@ export default function App() {
     setSeenNotificationIds((prev) => {
       const next = new Set(prev);
       if (!isOnline) next.add('offline-mode');
-      if (incomingInvites.length > 0) next.add('co-coach-invites');
+      if (pendingIncomingInvites.length > 0) next.add('co-coach-invites');
       if (unloggedTeamStats.length > 0) next.add('unlogged-matches');
       if (shortfallTeamStats.length > 0) next.add('roster-shortfall');
       if (urgentOpenSpotTeams.length > 0) next.add('urgent-open-lineup');
@@ -3726,13 +4240,39 @@ export default function App() {
             activeSharedOwnerName={activeSharedInvite?.ownerName || ''}
             outgoingInvites={outgoingInvites}
             incomingInvites={incomingInvites}
-            newCoachEmail={newCoachEmail}
-            setNewCoachEmail={setNewCoachEmail}
+            newCoachName={newCoachName}
+            setNewCoachName={setNewCoachName}
+            newCoachPhone={newCoachPhone}
+            setNewCoachPhone={setNewCoachPhone}
+            invitePhonesMap={invitePhonesMap}
             onCloudSignIn={handleCloudSignIn}
             onCloudSignOut={handleCloudSignOut}
             onPushLocalToCloud={handlePushLocalToCloud}
             onSwitchWorkspace={handleSwitchWorkspace}
-            onInviteCoCoach={handleInviteCoCoach}
+            onCreateTextCoCoachInvite={() => {
+              void handleCreateTextCoCoachInvite();
+            }}
+            onTextCoCoachInvite={(inv) => {
+              handleTextCoCoachInvite(inv);
+            }}
+            onApproveCoCoachRequest={(inv) => {
+              void handleApproveCoCoachRequest(inv);
+            }}
+            onDeclineCoCoachRequest={(inv) => {
+              void handleDeclineCoCoachRequest(inv);
+            }}
+            onResendCoCoachInvite={(inv) => {
+              void handleResendCoCoachInvite(inv);
+            }}
+            onShareCoCoachInvite={(inv) => {
+              void handleShareCoCoachInvite(inv);
+            }}
+            onAcceptCoachInvite={(inv) => {
+              void handleAcceptCoachInvite(inv);
+            }}
+            onDeclineCoachInvite={(inv) => {
+              void handleDeclineCoachInvite(inv);
+            }}
             onRemoveCoCoach={handleRemoveCoCoach}
             onLeaveSharedWorkspace={handleLeaveSharedWorkspace}
             pendingDeletePlayerId={pendingDeletePlayerId}
@@ -3811,6 +4351,45 @@ export default function App() {
               }
             }
             onClosePreview={() => setIsRsvpPreviewOpen(false)}
+          />
+        )}
+        {coCoachInviteModalState && (
+          <CoCoachInviteModal
+            mode={coCoachInviteModalState.mode}
+            invite={coCoachInviteModalState.invite}
+            userName={cloudUser?.displayName}
+            userEmail={cloudUser?.email}
+            isBusy={isCloudBusy}
+            onSignIn={() => {
+              void handleCloudSignIn();
+            }}
+            onSwitchAccount={() => {
+              void handleSwitchAccountForInvite();
+            }}
+            onClaim={(inv) => {
+              void handleClaimCoachInviteLink(inv);
+            }}
+            onAccept={(inv) => {
+              void handleAcceptCoachInvite(inv);
+            }}
+            onDecline={(inv) => {
+              void handleDeclineCoachInvite(inv);
+            }}
+            onClose={() => {
+              if (
+                coCoachInviteModalState.mode === 'wrong_account' ||
+                coCoachInviteModalState.mode === 'signin' ||
+                coCoachInviteModalState.mode === 'invalid_link' ||
+                coCoachInviteModalState.mode === 'waiting_approval' ||
+                coCoachInviteModalState.mode === 'claim'
+              ) {
+                clearPendingInviteLink();
+              }
+              setDismissedInviteModal(true);
+            }}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
           />
         )}
       </Suspense>
