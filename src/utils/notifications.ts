@@ -1,4 +1,4 @@
-import type { AvailabilityWindow, CheckInSubTab, PlayerStatus, StepId } from '../types';
+import type { AvailabilityWindow, CheckInSubTab, MatchInfo, PlayerStatus, StepId } from '../types';
 
 export const NOTIFICATION_PREFS_KEY = 'jtt_notification_prefs_v1';
 export const RSVP_ACTIVITY_KEY = 'jtt_rsvp_activity_v1';
@@ -337,6 +337,110 @@ export const getDaysUntilMatch = (rawDate: string, referenceNow = new Date()): n
   );
   const diffMs = parsed.getTime() - todayMidnight.getTime();
   return Math.round(diffMs / (24 * 60 * 60 * 1000));
+};
+
+const parseSingleTimeTokenToMinutes = (
+  hourStr: string,
+  minStr: string | undefined,
+  meridiemStr: string | undefined
+): number | null => {
+  let hour = Number(hourStr);
+  const minute = minStr ? Number(minStr) : 0;
+  if (!Number.isFinite(hour) || !Number.isFinite(minute) || minute < 0 || minute >= 60) {
+    return null;
+  }
+  const mer = (meridiemStr || '').replace(/\./g, '').toLowerCase();
+  if (mer === 'am') {
+    if (hour < 1 || hour > 12) return null;
+    if (hour === 12) hour = 0;
+  } else if (mer === 'pm') {
+    if (hour < 1 || hour > 12) return null;
+    if (hour < 12) hour += 12;
+  } else {
+    if (hour < 0 || hour > 23) return null;
+    // Bare 1-7 without AM/PM in JTT schedules refers to afternoon/evening matches
+    if (hour >= 1 && hour <= 7) hour += 12;
+  }
+  return hour * 60 + minute;
+};
+
+const parseTimeFieldToEndMinutes = (raw: string, fallbackDurationMins: number): number | null => {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return null;
+
+  const matches: Array<{ hour: string; min?: string; mer?: string }> = [];
+  const regex = /\b(\d{1,2})(?::(\d{2})\s*(a\.?m\.?|p\.?m\.?)?|\s*(a\.?m\.?|p\.?m\.?))\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(cleaned)) !== null) {
+    matches.push({
+      hour: m[1],
+      min: m[2],
+      mer: m[3] || m[4]
+    });
+  }
+  if (matches.length === 0) return null;
+
+  // If a range is provided (e.g. "4:00 - 5:00 PM"), use the final token as the explicit end time.
+  if (matches.length >= 2) {
+    const endToken = matches[matches.length - 1];
+    return parseSingleTimeTokenToMinutes(endToken.hour, endToken.min, endToken.mer);
+  }
+
+  const startMins = parseSingleTimeTokenToMinutes(matches[0].hour, matches[0].min, matches[0].mer);
+  if (startMins === null) return null;
+  return startMins + fallbackDurationMins;
+};
+
+/**
+ * Computes the local Date/Time when a scheduled match finishes, using match date +
+ * singles/doubles/check-in times (falling back to the end of the match day if no times are set).
+ */
+export const getMatchEndDateTime = (
+  matchInfo: Pick<MatchInfo, 'date' | 'checkInTime' | 'doublesTime' | 'singlesTime'>,
+  referenceNow = new Date()
+): Date | null => {
+  const baseDate = parseMatchDateLocal(matchInfo.date, referenceNow);
+  if (!baseDate) return null;
+
+  const singlesEnd = parseTimeFieldToEndMinutes(matchInfo.singlesTime, 60);
+  const doublesEnd = parseTimeFieldToEndMinutes(
+    matchInfo.doublesTime,
+    singlesEnd !== null ? 60 : 120
+  );
+
+  let endMinutes: number | null = null;
+  if (singlesEnd !== null || doublesEnd !== null) {
+    endMinutes = Math.max(singlesEnd ?? -1, doublesEnd ?? -1);
+  } else {
+    endMinutes = parseTimeFieldToEndMinutes(matchInfo.checkInTime, 135);
+  }
+
+  if (endMinutes !== null && endMinutes >= 0) {
+    return new Date(
+      baseDate.getFullYear(),
+      baseDate.getMonth(),
+      baseDate.getDate(),
+      0,
+      endMinutes,
+      0,
+      0
+    );
+  }
+
+  // No match times provided: wait until the match day itself has passed.
+  return new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + 1, 0, 0, 0, 0);
+};
+
+/**
+ * Returns true only after the scheduled match day AND match times have passed.
+ */
+export const hasMatchTimePassed = (
+  matchInfo: Pick<MatchInfo, 'date' | 'checkInTime' | 'doublesTime' | 'singlesTime'>,
+  referenceNow = new Date()
+): boolean => {
+  const endDate = getMatchEndDateTime(matchInfo, referenceNow);
+  if (!endDate) return false;
+  return referenceNow.getTime() >= endDate.getTime();
 };
 
 export const formatRsvpStatusLabel = (

@@ -3,6 +3,8 @@ import {
   buildRsvpActivityItem,
   formatRelativeTime,
   getDaysUntilMatch,
+  getMatchEndDateTime,
+  hasMatchTimePassed,
   parseMatchDateLocal
 } from '../src/utils/notifications';
 
@@ -93,5 +95,55 @@ describe('notifications helpers', () => {
     expect(formatRelativeTime(now - 5 * 60_000, now)).toBe('5m ago');
     expect(formatRelativeTime(now - 3 * 3600_000, now)).toBe('3h ago');
     expect(formatRelativeTime(now - 25 * 3600_000, now)).toBe('Yesterday');
+  });
+
+  it('determines whether matchday and scheduled match times have passed', () => {
+    const standardMatch = {
+      date: 'Sun, Dec 13',
+      checkInTime: '3:45 PM',
+      doublesTime: '4:00 PM',
+      singlesTime: '5:00 PM'
+    };
+
+    // Days before matchday
+    expect(hasMatchTimePassed(standardMatch, new Date(2026, 11, 10, 10, 0))).toBe(false);
+    // Matchday before start
+    expect(hasMatchTimePassed(standardMatch, new Date(2026, 11, 13, 15, 30))).toBe(false);
+    // Matchday during Doubles & Singles
+    expect(hasMatchTimePassed(standardMatch, new Date(2026, 11, 13, 16, 30))).toBe(false);
+    expect(hasMatchTimePassed(standardMatch, new Date(2026, 11, 13, 17, 59))).toBe(false);
+    // Right after Singles hour ends (6:00 PM)
+    const end = getMatchEndDateTime(standardMatch, new Date(2026, 11, 13, 12, 0));
+    expect(end?.getHours()).toBe(18);
+    expect(end?.getMinutes()).toBe(0);
+    expect(hasMatchTimePassed(standardMatch, new Date(2026, 11, 13, 18, 0))).toBe(true);
+
+    // Explicit time range uses the end of the range
+    const rangeMatch = {
+      date: 'Sun, Dec 13',
+      checkInTime: '12:45 PM',
+      doublesTime: '1:00 - 2:00 PM',
+      singlesTime: '2:00 - 3:00 PM'
+    };
+    expect(hasMatchTimePassed(rangeMatch, new Date(2026, 11, 13, 14, 59))).toBe(false);
+    expect(hasMatchTimePassed(rangeMatch, new Date(2026, 11, 13, 15, 0))).toBe(true);
+
+    // Date-only (no times set) waits until after the match day passes
+    const dateOnlyMatch = {
+      date: 'Sun, Dec 13',
+      checkInTime: '',
+      doublesTime: '',
+      singlesTime: ''
+    };
+    expect(hasMatchTimePassed(dateOnlyMatch, new Date(2026, 11, 13, 21, 0))).toBe(false);
+    expect(hasMatchTimePassed(dateOnlyMatch, new Date(2026, 11, 14, 0, 1))).toBe(true);
+
+    // Unparseable or blank date never triggers
+    expect(
+      hasMatchTimePassed(
+        { date: '', checkInTime: '3:45 PM', doublesTime: '4:00 PM', singlesTime: '5:00 PM' },
+        new Date(2026, 11, 14, 10, 0)
+      )
+    ).toBe(false);
   });
 });

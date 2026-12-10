@@ -80,6 +80,7 @@ import {
   buildRsvpActivityItem,
   getDaysUntilMatch,
   getNotificationSupportInfo,
+  hasMatchTimePassed,
   hasSentUrgentReminderToday,
   markUrgentReminderSentToday,
   readNotificationPrefs,
@@ -462,12 +463,33 @@ export default function App() {
     }
   }, [updateAvailable, applyUpdate]);
 
+  const [clockTickMs, setClockTickMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const refreshClock = () => setClockTickMs(Date.now());
+    const intervalId = window.setInterval(refreshClock, 60_000);
+    window.addEventListener('focus', refreshClock);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') refreshClock();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshClock);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  const currentNow = new Date(clockTickMs);
+
   const teamNotificationStats = appState.teams.map((t) => {
     const cov = getTeamCoverageMetrics(t);
     const tScoreTotals = computeScorecardTotals(t);
+    const matchHasPassed = hasMatchTimePassed(t.matchInfo, currentNow);
     const isAwayReady =
       (t.matchInfo.homeAway || 'Home') === 'Away' && cov.totalSlots > 0 && cov.filledSlots === cov.totalSlots;
-    const isUnlogged = !sessionLoggedTeamIds.has(t.id) && (tScoreTotals.hasAnyScore || isAwayReady);
+    const isUnlogged =
+      matchHasPassed && !sessionLoggedTeamIds.has(t.id) && (tScoreTotals.hasAnyScore || isAwayReady);
     const isShortPlayers = cov.isRosterShortPotential;
     const missingPhoneCount = t.players.filter(
       (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
@@ -3076,6 +3098,8 @@ export default function App() {
     ? activeTeam.courts.find((c) => c.id === activeSlotPicker.courtId) || null
     : null;
 
+  const hasActiveMatchPassed = hasMatchTimePassed(m, currentNow);
+
   let homeNudge: HomeNudge | null = null;
   if (pendingCount > 0) {
     homeNudge = {
@@ -3090,14 +3114,14 @@ export default function App() {
       action: 'Fill Spots',
       step: 2
     };
-  } else if ((m.homeAway || 'Home') === 'Away' && filledSlots > 0 && !isTeamLogged) {
+  } else if (hasActiveMatchPassed && (m.homeAway || 'Home') === 'Away' && filledSlots > 0 && !isTeamLogged) {
     homeNudge = {
       text: 'Away lineup ready — log players to History.',
       action: 'Log Lineup',
       step: 3,
       logNow: true
     };
-  } else if (hasAnyScore && !isTeamLogged) {
+  } else if (hasActiveMatchPassed && hasAnyScore && !isTeamLogged) {
     homeNudge = {
       text: `Match scored (${ourGames}-${oppGames}) — ready to log.`,
       action: 'Log Match',
@@ -3279,29 +3303,38 @@ export default function App() {
   }
 
   const urgentPendingTeams = pendingCheckInTeamStats
-    .map((s) => ({ ...s, daysUntil: getDaysUntilMatch(s.team.matchInfo.date) }))
-    .filter((s) => s.daysUntil !== null && s.daysUntil >= 0 && s.daysUntil <= 2);
+    .map((s) => ({
+      ...s,
+      daysUntil: getDaysUntilMatch(s.team.matchInfo.date, currentNow),
+      matchPassed: hasMatchTimePassed(s.team.matchInfo, currentNow)
+    }))
+    .filter((s) => !s.matchPassed && s.daysUntil !== null && s.daysUntil >= 0 && s.daysUntil <= 2);
   const urgentPendingTeamIds = new Set(urgentPendingTeams.map((s) => s.team.id));
   const quietPendingTeams = pendingCheckInTeamStats.filter((s) => !urgentPendingTeamIds.has(s.team.id));
 
   const urgentOpenSpotTeams = openSpotTeamStats
-    .map((s) => ({ ...s, daysUntil: getDaysUntilMatch(s.team.matchInfo.date) }))
-    .filter((s) => s.daysUntil !== null && s.daysUntil >= 0 && s.daysUntil <= 2);
+    .map((s) => ({
+      ...s,
+      daysUntil: getDaysUntilMatch(s.team.matchInfo.date, currentNow),
+      matchPassed: hasMatchTimePassed(s.team.matchInfo, currentNow)
+    }))
+    .filter((s) => !s.matchPassed && s.daysUntil !== null && s.daysUntil >= 0 && s.daysUntil <= 2);
   const urgentOpenSpotTeamIds = new Set(urgentOpenSpotTeams.map((s) => s.team.id));
   const quietOpenSpotTeams = openSpotTeamStats.filter((s) => !urgentOpenSpotTeamIds.has(s.team.id));
 
   const unloggedTeamIds = new Set(unloggedTeamStats.map((s) => s.team.id));
   const pastDueTeams = appState.teams
     .map((t) => {
-      const daysUntil = getDaysUntilMatch(t.matchInfo.date);
+      const daysUntil = getDaysUntilMatch(t.matchInfo.date, currentNow);
+      const matchPassed = hasMatchTimePassed(t.matchInfo, currentNow);
       const nonDefaulted = t.courts.filter((c) => !c.isDefaulted);
       const filled = nonDefaulted.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
-      return { team: t, daysUntil, filled };
+      return { team: t, daysUntil, matchPassed, filled };
     })
     .filter(
       (s) =>
+        s.matchPassed &&
         s.daysUntil !== null &&
-        s.daysUntil < 0 &&
         s.daysUntil >= -14 &&
         s.filled > 0 &&
         !sessionLoggedTeamIds.has(s.team.id) &&
