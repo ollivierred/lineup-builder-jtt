@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type UpdateCheckOutcome = 'update_found' | 'up_to_date' | 'offline' | 'unsupported';
 
-const AUTO_CHECK_COOLDOWN_MS = 5_000;
-const PERIODIC_CHECK_INTERVAL_MS = 2 * 60_000;
-const LAST_RELOADED_BUILD_KEY = 'jtt_last_reloaded_build_id';
+const AUTO_CHECK_COOLDOWN_MS = 3_000;
+const PERIODIC_CHECK_INTERVAL_MS = 60_000;
+const RELOAD_RETRY_COOLDOWN_MS = 30_000;
+const LAST_RELOADED_BUILD_KEY = 'jtt_last_reloaded_build_v2';
 const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__ : '';
 
 const isUserTyping = (): boolean => {
@@ -16,18 +17,29 @@ const isUserTyping = (): boolean => {
   return (el as HTMLElement).isContentEditable === true;
 };
 
-const readLastReloadedBuild = (): string => {
+const wasRecentlyReloadedForBuild = (buildId: string): boolean => {
+  if (!buildId) return false;
   try {
-    return window.sessionStorage.getItem(LAST_RELOADED_BUILD_KEY) || '';
+    const raw = window.sessionStorage.getItem(LAST_RELOADED_BUILD_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { id?: string; ts?: number };
+    return (
+      parsed.id === buildId &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts < RELOAD_RETRY_COOLDOWN_MS
+    );
   } catch {
-    return '';
+    return false;
   }
 };
 
 const markReloadedBuild = (buildId: string): void => {
   try {
     if (buildId) {
-      window.sessionStorage.setItem(LAST_RELOADED_BUILD_KEY, buildId);
+      window.sessionStorage.setItem(
+        LAST_RELOADED_BUILD_KEY,
+        JSON.stringify({ id: buildId, ts: Date.now() })
+      );
     }
   } catch {
     // Ignore storage restriction errors
@@ -139,7 +151,16 @@ export function useAppUpdate() {
     }
     reloadingRef.current = true;
     setIsUpdating(true);
-    window.location.reload();
+    try {
+      // Navigate with a cache-busting query param so GitHub Pages CDN (max-age=600)
+      // and Android Chrome HTTP disk cache never serve a stale index.html.
+      // main.tsx strips `_v` from the address bar immediately on boot.
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('_v', targetBuild || Date.now().toString(36));
+      window.location.replace(nextUrl.toString());
+    } catch {
+      window.location.reload();
+    }
   }, []);
 
   const activateWaitingOrReload = useCallback(
@@ -153,6 +174,13 @@ export function useAppUpdate() {
         if (!reg && 'serviceWorker' in navigator) {
           reg = (await navigator.serviceWorker.getRegistration()) || null;
           if (reg) registrationRef.current = reg;
+        }
+
+        // Tell active SW to drop any cached HTML immediately
+        try {
+          reg?.active?.postMessage({ type: 'CLEAR_HTML_CACHE' });
+        } catch {
+          // Ignore postMessage errors
         }
 
         // First ask the browser for the latest sw.js (bypasses HTTP cache via updateViaCache: 'none')
@@ -204,9 +232,8 @@ export function useAppUpdate() {
       }
       setUpdateAvailable(true);
 
-      const alreadyReloadedThisBuild =
-        Boolean(remoteBuildId) && readLastReloadedBuild() === remoteBuildId;
-      if (autoReloadWhenIdle && !alreadyReloadedThisBuild && !isUserTyping()) {
+      const recentlyReloaded = remoteBuildId ? wasRecentlyReloadedForBuild(remoteBuildId) : false;
+      if (autoReloadWhenIdle && !recentlyReloaded && !isUserTyping()) {
         void activateWaitingOrReload(remoteBuildId, false);
       }
     };
@@ -219,9 +246,8 @@ export function useAppUpdate() {
       }
       if (reloadingRef.current) return;
       const buildId = pendingBuildIdRef.current;
-      const alreadyReloadedThisBuild =
-        Boolean(buildId) && readLastReloadedBuild() === buildId;
-      if (!alreadyReloadedThisBuild && !isUserTyping()) {
+      const recentlyReloaded = Boolean(buildId) && wasRecentlyReloadedForBuild(buildId);
+      if (!recentlyReloaded && !isUserTyping()) {
         triggerSafeReload(buildId);
       } else {
         setUpdateAvailable(true);

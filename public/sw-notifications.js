@@ -4,11 +4,26 @@
 //    while still booting instantaneously offline at the courts.
 // 2. Notification click handler to focus the app and open the relevant team/tab.
 
-const HTML_CACHE_NAME = 'jtt-html-pages-v1';
+const HTML_CACHE_NAME = 'jtt-html-pages-v2';
 const NAV_NETWORK_TIMEOUT_MS = 2500;
 
 function getNormalizedShellPath(url) {
   return /\/rsvp(\/|$)/.test(url.pathname) ? './rsvp/' : './';
+}
+
+function buildCacheBustedShellUrl(shellKey) {
+  const target = new URL(shellKey, self.location.href);
+  target.searchParams.set('__swv', String(Date.now()));
+  return target.toString();
+}
+
+function unwrapRedirectedResponse(response) {
+  if (!response || !response.redirected) return response;
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers
+  });
 }
 
 function fetchFreshHtml(url) {
@@ -21,7 +36,7 @@ function fetchFreshHtml(url) {
 
     fetch(
       new Request(url, {
-        cache: 'no-cache',
+        cache: 'no-store',
         credentials: 'same-origin'
       }),
       controller ? { signal: controller.signal } : undefined
@@ -42,10 +57,10 @@ self.addEventListener('install', (event) => {
     caches
       .open(HTML_CACHE_NAME)
       .then((cache) =>
-        fetch(new Request('./', { cache: 'no-cache', credentials: 'same-origin' }))
+        fetch(new Request(buildCacheBustedShellUrl('./'), { cache: 'no-store', credentials: 'same-origin' }))
           .then((res) => {
             if (res && res.ok) {
-              return cache.put('./', res.clone());
+              return cache.put('./', unwrapRedirectedResponse(res.clone()));
             }
             return undefined;
           })
@@ -93,14 +108,16 @@ self.addEventListener('fetch', (event) => {
   if (reqUrl.origin !== self.location.origin) return;
 
   const shellKey = getNormalizedShellPath(reqUrl);
+  const bustedShellUrl = buildCacheBustedShellUrl(shellKey);
 
   event.respondWith(
     (async () => {
       try {
-        const networkRes = await fetchFreshHtml(req.url);
-        const contentType = networkRes.headers.get('content-type') || '';
-        if (networkRes.ok && contentType.includes('text/html')) {
-          const copy = networkRes.clone();
+        const rawRes = await fetchFreshHtml(bustedShellUrl);
+        const contentType = rawRes.headers.get('content-type') || '';
+        const cleanRes = unwrapRedirectedResponse(rawRes);
+        if (cleanRes.ok && contentType.includes('text/html')) {
+          const copy = cleanRes.clone();
           event.waitUntil(
             caches
               .open(HTML_CACHE_NAME)
@@ -108,7 +125,7 @@ self.addEventListener('fetch', (event) => {
               .catch(() => undefined)
           );
         }
-        return networkRes;
+        return cleanRes;
       } catch {
         const cache = await caches.open(HTML_CACHE_NAME);
         const cached = (await cache.match(shellKey)) || (await cache.match('./'));

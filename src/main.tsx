@@ -15,6 +15,16 @@ declare global {
 }
 
 if (typeof window !== 'undefined') {
+  try {
+    const bootUrl = new URL(window.location.href);
+    if (bootUrl.searchParams.has('_v')) {
+      bootUrl.searchParams.delete('_v');
+      window.history.replaceState(null, '', bootUrl.toString());
+    }
+  } catch {
+    // Ignore history restrictions
+  }
+
   window.addEventListener('vite:preloadError', (event) => {
     const key = 'jtt_preload_reload_ts';
     try {
@@ -22,7 +32,9 @@ if (typeof window !== 'undefined') {
       if (Date.now() - last > 15_000) {
         event.preventDefault();
         window.sessionStorage.setItem(key, String(Date.now()));
-        window.location.reload();
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('_v', Date.now().toString(36));
+        window.location.replace(nextUrl.toString());
       }
     } catch {
       // Ignore storage errors
