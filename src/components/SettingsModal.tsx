@@ -716,9 +716,9 @@ export function SettingsModal({
                 >
                   <HelpCircle className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold truncate">JTT Quick Guide</div>
+                    <div className="text-[15px] font-semibold truncate">Help</div>
                     <div className={`text-xs truncate ${rowMetaTone}`}>
-                      Weekly checklist, split hours, defaults &amp; terms
+                      Guidelines, weekly checklist &amp; terms
                     </div>
                   </div>
                   <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />

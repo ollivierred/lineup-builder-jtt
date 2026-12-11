@@ -2,7 +2,6 @@ import type { AppTheme, StepId, Team } from '../types';
 import { getTeamCoverageMetrics } from '../utils/teamHelpers';
 import {
   Bell,
-  HelpCircle,
   LayoutGrid,
   Lock,
   Send,
@@ -23,7 +22,6 @@ interface DesktopSidebarProps {
   notificationsCount: number;
   openNotificationsModal: () => void;
   openSettingsModal: (section: 'hub' | 'roster' | 'backup') => void;
-  onOpenJttGuide: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
 }
@@ -40,7 +38,6 @@ export function DesktopSidebar({
   notificationsCount,
   openNotificationsModal,
   openSettingsModal,
-  onOpenJttGuide,
   isDarkMode,
   theme
 }: DesktopSidebarProps) {
@@ -193,18 +190,6 @@ export function DesktopSidebar({
             <span className="truncate">View-Only Mode</span>
           </button>
         )}
-        <button
-          type="button"
-          onClick={onOpenJttGuide}
-          className={`w-full min-h-[40px] px-3 py-2 rounded-lg flex items-center gap-3 text-sm font-semibold transition ${
-            isDarkMode
-              ? 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-              : 'text-slate-700 hover:text-slate-950 hover:bg-slate-200/60'
-          }`}
-        >
-          <HelpCircle className="w-[17px] h-[17px] shrink-0" />
-          <span className="truncate">JTT Guide</span>
-        </button>
         <button
           type="button"
           onClick={openNotificationsModal}

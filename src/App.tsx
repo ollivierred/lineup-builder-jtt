@@ -6,7 +6,7 @@ import { CheckInTab } from './components/CheckInTab';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
-import { Bell, HelpCircle, Lock, Settings, TennisBall } from './components/Icons';
+import { Bell, Lock, Settings, TennisBall } from './components/Icons';
 import { LineupTab } from './components/LineupTab';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
 import type { WrapUpWeekOptions } from './components/Modals';
@@ -3773,7 +3773,6 @@ export default function App() {
         notificationsCount={appNotifications.length}
         openNotificationsModal={openNotificationsModal}
         openSettingsModal={openSettingsModal}
-        onOpenJttGuide={() => setIsJttGuideOpen(true)}
         isDarkMode={isDarkMode}
         theme={theme}
       />
@@ -3825,18 +3824,6 @@ export default function App() {
                   <span className="hidden sm:inline">View-Only</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setIsJttGuideOpen(true)}
-                aria-label="JTT Guide & Weekly Checklist"
-                className={`w-11 h-11 rounded-full border flex items-center justify-center transition active:scale-95 ${
-                  isDarkMode
-                    ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
-                    : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700 shadow-2xs'
-                }`}
-              >
-                <HelpCircle className="w-[19px] h-[19px]" />
-              </button>
               <button
                 type="button"
                 onClick={openNotificationsModal}
@@ -3924,18 +3911,6 @@ export default function App() {
                   <span>View-Only</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setIsJttGuideOpen(true)}
-                aria-label="JTT Guide & Weekly Checklist"
-                className={`w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 ${
-                  isDarkMode
-                    ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
-                    : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
-                }`}
-              >
-                <HelpCircle className="w-4 h-4" />
-              </button>
               <button
                 type="button"
                 onClick={openNotificationsModal}
