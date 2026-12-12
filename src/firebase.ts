@@ -47,7 +47,6 @@ export const GOOGLE_WORKSPACE_SCOPES = [
 ] as const;
 
 export const googleProvider = new GoogleAuthProvider();
-GOOGLE_WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 // In-memory only cache for Google Workspace OAuth access token (never persisted to storage)
@@ -118,12 +117,7 @@ export function handleFirestoreError(
 }
 
 export const signInWithGoogle = async () => {
-  const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (credential?.accessToken) {
-    cachedWorkspaceAccessToken = credential.accessToken;
-  }
-  return result;
+  return signInWithPopup(auth, googleProvider);
 };
 
 export const connectGoogleDrive = async (): Promise<string> => {
