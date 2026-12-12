@@ -12,6 +12,7 @@ export type ExportMessageMode = 'lineup' | 'coach';
 export type CheckInTextMode = 'initial' | 'followup';
 export type SettingsTab = 'hub' | 'roster' | 'templates' | 'teams' | 'history' | 'sync' | 'backup';
 export type TemplateKey = 'availability' | 'followup' | 'lineup';
+export type AppAccessMode = 'private' | 'open';
 
 export interface Player {
   id: string;

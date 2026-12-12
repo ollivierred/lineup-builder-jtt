@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, TouchEvent } from 'react';
+import { AccessGateScreen } from './components/AccessGateScreen';
 import { BottomDock } from './components/BottomDock';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { HomeTab } from './components/HomeTab';
@@ -43,12 +44,14 @@ const CoCoachInviteModal = lazy(() =>
   import('./components/CoCoachInviteModal').then((m) => ({ default: m.CoCoachInviteModal }))
 );
 import {
+  APPROVED_COACH_UIDS_KEY,
   DARK_MODE_KEY,
   DETAILS_LOCK_KEY,
   STORAGE_KEY,
   THEME,
   VIEW_ONLY_KEY
 } from './constants';
+import { useAppAccessMode } from './hooks/useAppAccessMode';
 import { useAppNotifications } from './hooks/useAppNotifications';
 import { useCloudSync, type ToastAction } from './hooks/useCloudSync';
 import { useCoachInvites } from './hooks/useCoachInvites';
@@ -70,6 +73,7 @@ import type {
   Team,
   TemplateKey
 } from './types';
+import { resolveAccessGate, resolveCloudSyncAuthorization } from './utils/accessGate';
 import { canAccessSettingsTab } from './utils/coachPermissions';
 import {
   hasMatchTimePassed,
@@ -109,6 +113,20 @@ interface HeaderSwipeState {
   y: number;
   lastDx: number;
   locked: 'x' | 'y' | null;
+}
+
+function readApprovedCoachUids(): string[] {
+  const raw = readStorage<unknown>(APPROVED_COACH_UIDS_KEY, null, true);
+  return Array.isArray(raw)
+    ? raw.filter((v): v is string => typeof v === 'string' && v.length > 0)
+    : [];
+}
+
+function setApprovedCoachUid(uid: string, approved: boolean): void {
+  const next = new Set(readApprovedCoachUids());
+  if (approved) next.add(uid);
+  else next.delete(uid);
+  writeStorage(APPROVED_COACH_UIDS_KEY, JSON.stringify([...next]));
 }
 
 export default function App() {
@@ -183,13 +201,28 @@ export default function App() {
   );
   const activeTeam = appState.teams[activeTeamIdx] || appState.teams[0];
 
+  const [syncAuth, setSyncAuth] = useState<{
+    canSyncCloud: boolean;
+    canBootstrapOwnWorkspace: boolean;
+  }>({
+    canSyncCloud: false,
+    canBootstrapOwnWorkspace: false
+  });
+  const isAppUnlockedRef = useRef(false);
+
   const appStateRef = useRef<AppState>(appState);
   appStateRef.current = appState;
 
-  useEffect(() => writeStorage(STORAGE_KEY, JSON.stringify(appState)), [appState]);
+  useEffect(() => {
+    if (isAppUnlockedRef.current) {
+      writeStorage(STORAGE_KEY, JSON.stringify(appState));
+    }
+  }, [appState]);
   useEffect(() => {
     const flushState = () => {
-      writeStorage(STORAGE_KEY, JSON.stringify(appStateRef.current));
+      if (isAppUnlockedRef.current) {
+        writeStorage(STORAGE_KEY, JSON.stringify(appStateRef.current));
+      }
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') flushState();
@@ -343,6 +376,8 @@ export default function App() {
     appStateRef,
     setAppState,
     isViewOnlyMode,
+    canSyncCloud: syncAuth.canSyncCloud,
+    canBootstrapOwnWorkspace: syncAuth.canBootstrapOwnWorkspace,
     showToast,
     onWorkspaceSwitched: () => {
       setSessionLoggedTeamIds(new Set());
@@ -352,9 +387,24 @@ export default function App() {
       setOpenCourtMenuId(null);
     },
     onSignedOut: () => {
+      setSyncAuth({ canSyncCloud: false, canBootstrapOwnWorkspace: false });
       resetBackgroundPushRef.current();
     }
   });
+
+  const {
+    accessMode,
+    isAccessModeLoaded,
+    isAppOwner,
+    isUpdatingAccessMode,
+    handleSetAppAccessMode
+  } = useAppAccessMode({
+    cloudUser,
+    reportCloudError,
+    showToast
+  });
+
+  const canUseOwnWorkspace = isAppOwner || accessMode === 'open';
 
   const openSettingsModal = (tab: SettingsTab = 'hub') => {
     if (!canAccessSettingsTab(tab, isWorkspaceOwner)) {
@@ -371,6 +421,8 @@ export default function App() {
   const {
     outgoingInvites,
     incomingInvites,
+    hasLoadedInvites,
+    pendingInviteLinkId,
     pendingIncomingInvites,
     requestedOutgoingInvites,
     activeSharedInvite,
@@ -400,6 +452,7 @@ export default function App() {
     isCloudBusy,
     setIsCloudBusy,
     isWorkspaceOwner,
+    canUseOwnWorkspace,
     isViewOnlyMode,
     isSettingsOpen,
     setIsSettingsOpen,
@@ -412,9 +465,78 @@ export default function App() {
     reportCloudError,
     showToast,
     onResetBackgroundPush: () => {
+      setSyncAuth({ canSyncCloud: false, canBootstrapOwnWorkspace: false });
       resetBackgroundPushRef.current();
     }
   });
+
+  const isSignedInVerified = Boolean(cloudUser?.emailVerified);
+  const hasOfflineApprovedAccess = Boolean(
+    isSignedInVerified &&
+      cloudUser?.uid &&
+      activeWorkspaceOwnerId &&
+      activeWorkspaceOwnerId !== cloudUser.uid &&
+      readApprovedCoachUids().includes(cloudUser.uid)
+  );
+
+  // Keep offline approved co-coach cache in sync whenever invites load from Firestore
+  useEffect(() => {
+    if (!isSignedInVerified || !cloudUser?.uid || !hasLoadedInvites) return;
+    const isApprovedCoCoach = incomingInvites.some(
+      (inv) =>
+        inv.status === 'accepted' || (inv.status === 'pending' && inv.inviteMode !== 'link')
+    );
+    setApprovedCoachUid(cloudUser.uid, isApprovedCoCoach);
+  }, [isSignedInVerified, cloudUser?.uid, hasLoadedInvites, incomingInvites]);
+
+  const accessGateDecision = resolveAccessGate({
+    accessMode,
+    isAccessModeLoaded,
+    isAuthReady,
+    isSignedInVerified,
+    isAppOwner,
+    hasLoadedInvites,
+    hasPendingInviteLink: Boolean(pendingInviteLinkId),
+    hasOfflineApprovedAccess,
+    incomingInvites,
+    coCoachInviteModalState
+  });
+
+  const isAppUnlocked = accessGateDecision.kind === 'allow';
+  isAppUnlockedRef.current = isAppUnlocked;
+
+  // Fail-closed cloud sync authorization: never bootstrap a personal workspace during invite claim or unauthorized Private Club access
+  useEffect(() => {
+    const next = resolveCloudSyncAuthorization({
+      accessMode,
+      isAccessModeLoaded,
+      isSignedInVerified,
+      isAppOwner,
+      hasPendingInviteLink: Boolean(pendingInviteLinkId),
+      hasLoadedInvites,
+      hasOfflineApprovedAccess,
+      actorUid: cloudUser?.uid || null,
+      targetOwnerId: effectiveWorkspaceOwnerId,
+      incomingInvites
+    });
+    setSyncAuth((prev) =>
+      prev.canSyncCloud === next.canSyncCloud &&
+      prev.canBootstrapOwnWorkspace === next.canBootstrapOwnWorkspace
+        ? prev
+        : next
+    );
+  }, [
+    accessMode,
+    isAccessModeLoaded,
+    isSignedInVerified,
+    isAppOwner,
+    pendingInviteLinkId,
+    hasLoadedInvites,
+    hasOfflineApprovedAccess,
+    cloudUser?.uid,
+    effectiveWorkspaceOwnerId,
+    incomingInvites
+  ]);
 
   const {
     activeRsvpPoll,
@@ -916,6 +1038,60 @@ export default function App() {
 
   if (fatalCloudError) {
     throw fatalCloudError;
+  }
+
+  if (accessGateDecision.kind !== 'allow') {
+    return (
+      <>
+        <AccessGateScreen
+          decision={accessGateDecision}
+          accessMode={accessMode}
+          userName={cloudUser?.displayName}
+          userEmail={cloudUser?.email}
+          isBusy={isCloudBusy}
+          onSignIn={() => {
+            void handleCloudSignIn();
+          }}
+          onSignOut={() => {
+            void handleCloudSignOut();
+          }}
+          onSwitchAccount={() => {
+            void handleSwitchAccountForInvite();
+          }}
+          onClaimInvite={(inv) => {
+            void handleClaimCoachInviteLink(inv);
+          }}
+          onAcceptInvite={(inv) => {
+            void handleAcceptCoachInvite(inv);
+          }}
+          onDeclineInvite={(inv) => {
+            void handleDeclineCoachInvite(inv);
+          }}
+          onExitInviteToOpenApp={() => {
+            clearPendingInviteLink();
+            setDismissedInviteModal(true);
+          }}
+          isDarkMode={isDarkMode}
+          setIsDarkMode={setIsDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 border border-white/20 rounded-full text-sm font-extrabold shadow-2xl max-w-[calc(100vw-2rem)] flex items-center gap-3"
+            style={{
+              backgroundColor: theme.dark900,
+              color: theme.accent400
+            }}
+          >
+            <span className="truncate">{toastMessage}</span>
+          </div>
+        )}
+      </>
+    );
   }
 
   return (
@@ -1425,6 +1601,10 @@ export default function App() {
             isAuthReady={isAuthReady}
             isCloudBusy={isCloudBusy}
             isWorkspaceOwner={isWorkspaceOwner}
+            isAppOwner={isAppOwner}
+            accessMode={accessMode}
+            isUpdatingAccessMode={isUpdatingAccessMode}
+            canUseOwnWorkspace={canUseOwnWorkspace}
             effectiveWorkspaceOwnerId={effectiveWorkspaceOwnerId}
             activeSharedOwnerName={activeSharedInvite?.ownerName || ''}
             outgoingInvites={outgoingInvites}
@@ -1437,6 +1617,9 @@ export default function App() {
             onCloudSignIn={handleCloudSignIn}
             onCloudSignOut={handleCloudSignOut}
             onPushLocalToCloud={handlePushLocalToCloud}
+            onSetAppAccessMode={(mode) => {
+              void handleSetAppAccessMode(mode);
+            }}
             onSwitchWorkspace={handleSwitchWorkspace}
             onCreateTextCoCoachInvite={() => {
               void handleCreateTextCoCoachInvite();

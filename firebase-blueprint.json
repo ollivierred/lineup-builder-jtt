@@ -659,9 +659,55 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppAccessConfig": {
+      "title": "AppAccessConfig",
+      "description": "Global access mode setting controlling whether the app runs in Private Club Mode (default) or Open Coach Mode. Contains zero PII because it is read before sign-in.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": ["access"],
+          "description": "Singleton document ID ('access')."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["private", "open"],
+          "description": "Access mode: 'private' restricts app entry and workspace creation to the Head Coach and approved co-coaches; 'open' allows other coaches to use their own separate workspace."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the Head Coach who last updated this setting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this config document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this config document was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "mode",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/appSettings/{docId}": {
+      "schema": {
+        "$ref": "#/entities/AppAccessConfig"
+      },
+      "description": "Public-read singleton app access mode config (zero PII, get-only for docId == 'access'). Writable strictly by the Head Coach app owner."
+    },
     "/users/{userId}": {
       "schema": {
         "$ref": "#/entities/UserWorkspace"

@@ -43,6 +43,7 @@ interface UseCoachInvitesParams {
   isCloudBusy: boolean;
   setIsCloudBusy: Dispatch<SetStateAction<boolean>>;
   isWorkspaceOwner: boolean;
+  canUseOwnWorkspace?: boolean;
   isViewOnlyMode: boolean;
   isSettingsOpen: boolean;
   setIsSettingsOpen: Dispatch<SetStateAction<boolean>>;
@@ -63,6 +64,7 @@ export function useCoachInvites({
   isCloudBusy,
   setIsCloudBusy,
   isWorkspaceOwner,
+  canUseOwnWorkspace = true,
   isViewOnlyMode,
   isSettingsOpen,
   setIsSettingsOpen,
@@ -301,12 +303,10 @@ export function useCoachInvites({
               for (const inv of invites) {
                 const prevStatus = prevIncomingStatusesRef.current.get(inv.id);
                 if (prevStatus === 'requested' && inv.status === 'accepted') {
-                  showToastRef.current(`${inv.ownerName} approved your co-coach access!`, {
-                    label: 'Open Teams',
-                    onClick: () => {
-                      setActiveWorkspaceOwnerId(inv.workspaceOwnerId);
-                    }
-                  });
+                  clearPendingInviteLink();
+                  setDismissedInviteModal(false);
+                  setActiveWorkspaceOwnerId(inv.workspaceOwnerId);
+                  showToastRef.current(`${inv.ownerName} approved your co-coach access!`);
                 }
               }
             }
@@ -324,13 +324,30 @@ export function useCoachInvites({
                 inv.status === 'accepted' ||
                 (inv.status === 'pending' && inv.inviteMode !== 'link')
             );
+            const acceptedSharedInvite = invites.find((inv) => inv.status === 'accepted');
+
+            // In Private Club Mode (non-owner), automatically land an approved co-coach in their shared club workspace
+            if (
+              !canUseOwnWorkspace &&
+              acceptedSharedInvite &&
+              (!activeWorkspaceOwnerId || activeWorkspaceOwnerId === cloudUser.uid)
+            ) {
+              setActiveWorkspaceOwnerId(acceptedSharedInvite.workspaceOwnerId);
+              return;
+            }
+
             if (
               activeWorkspaceOwnerId &&
               activeWorkspaceOwnerId !== cloudUser.uid &&
               !activeSharedInvites.some((inv) => inv.workspaceOwnerId === activeWorkspaceOwnerId)
             ) {
-              setActiveWorkspaceOwnerId(cloudUser.uid);
-              showToastRef.current('Shared access ended — switched to your teams');
+              if (canUseOwnWorkspace) {
+                setActiveWorkspaceOwnerId(cloudUser.uid);
+                showToastRef.current('Shared access ended — switched to your teams');
+              } else {
+                setActiveWorkspaceOwnerId(null);
+                showToastRef.current('Shared access ended');
+              }
               return;
             }
           },
@@ -349,6 +366,7 @@ export function useCoachInvites({
     };
   }, [
     isAuthReady,
+    canUseOwnWorkspace,
     cloudUser?.uid,
     cloudUser?.email,
     cloudUser?.emailVerified,
@@ -599,7 +617,7 @@ export function useCoachInvites({
       });
       clearPendingInviteLink();
       if (effectiveWorkspaceOwnerId === invite.workspaceOwnerId) {
-        setActiveWorkspaceOwnerId(cloudUser.uid);
+        setActiveWorkspaceOwnerId(canUseOwnWorkspace ? cloudUser.uid : null);
       }
       showToast(
         invite.status === 'requested'
@@ -681,7 +699,7 @@ export function useCoachInvites({
         coachName: cloudUser.displayName || cloudUser.email || ''
       });
       if (effectiveWorkspaceOwnerId === invite.workspaceOwnerId) {
-        setActiveWorkspaceOwnerId(cloudUser.uid);
+        setActiveWorkspaceOwnerId(canUseOwnWorkspace ? cloudUser.uid : null);
       }
       showToast(`Left ${invite.ownerName}'s shared teams`);
     } catch (err) {
@@ -694,6 +712,8 @@ export function useCoachInvites({
   return {
     outgoingInvites,
     incomingInvites,
+    hasLoadedInvites,
+    pendingInviteLinkId,
     pendingIncomingInvites,
     requestedOutgoingInvites,
     activeSharedInvite,

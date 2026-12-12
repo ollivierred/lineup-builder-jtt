@@ -1,14 +1,18 @@
 import type { User } from 'firebase/auth';
-import type { AppTheme, UiStyles } from '../../types';
+import type { AppAccessMode, AppTheme, UiStyles } from '../../types';
 import type { CoachInviteRecord } from '../../utils/cloudSync';
 import { formatPhoneInput } from '../../utils/teamHelpers';
-import { Check, Clock, GoogleG, MessageSquare, RefreshCw, Share } from '../Icons';
+import { Check, Clock, GoogleG, Lock, MessageSquare, RefreshCw, Share, Unlock } from '../Icons';
 
 export interface SettingsSyncSectionProps {
   cloudUser: User | null;
   isAuthReady: boolean;
   isCloudBusy: boolean;
   isWorkspaceOwner: boolean;
+  isAppOwner: boolean;
+  accessMode: AppAccessMode;
+  isUpdatingAccessMode: boolean;
+  canUseOwnWorkspace: boolean;
   effectiveWorkspaceOwnerId: string | null;
   activeSharedOwnerName: string;
   activeIncomingInvites: CoachInviteRecord[];
@@ -21,6 +25,7 @@ export interface SettingsSyncSectionProps {
   onCloudSignIn: () => void;
   onCloudSignOut: () => void;
   onPushLocalToCloud: () => void;
+  onSetAppAccessMode: (mode: AppAccessMode) => void;
   onCreateTextCoCoachInvite: () => void;
   onTextCoCoachInvite: (invite: CoachInviteRecord) => void;
   onShareCoCoachInvite: (invite: CoachInviteRecord) => void;
@@ -45,6 +50,10 @@ export function SettingsSyncSection({
   isAuthReady,
   isCloudBusy,
   isWorkspaceOwner,
+  isAppOwner,
+  accessMode,
+  isUpdatingAccessMode,
+  canUseOwnWorkspace,
   effectiveWorkspaceOwnerId,
   activeSharedOwnerName,
   activeIncomingInvites,
@@ -57,6 +66,7 @@ export function SettingsSyncSection({
   onCloudSignIn,
   onCloudSignOut,
   onPushLocalToCloud,
+  onSetAppAccessMode,
   onCreateTextCoCoachInvite,
   onTextCoCoachInvite,
   onShareCoCoachInvite,
@@ -75,7 +85,7 @@ export function SettingsSyncSection({
   groupDivide,
   rowMetaTone
 }: SettingsSyncSectionProps) {
-  const { inputSurface, btnProps } = ui;
+  const { inputSurface, btnProps, segmentedTrack, segmentedTabProps } = ui;
 
   return (
     <div className="p-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
@@ -110,35 +120,86 @@ export function SettingsSyncSection({
             </div>
           </div>
 
+          {isAppOwner && isWorkspaceOwner && (
+            <div className="space-y-2">
+              <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
+                Club Access Mode
+              </div>
+              <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
+                <div
+                  role="radiogroup"
+                  aria-label="Club access mode"
+                  className={`grid grid-cols-2 gap-1 p-1 rounded-xl ${segmentedTrack}`}
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={accessMode === 'private'}
+                    disabled={isUpdatingAccessMode}
+                    onClick={() => onSetAppAccessMode('private')}
+                    {...segmentedTabProps(
+                      accessMode === 'private',
+                      'min-h-[40px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50'
+                    )}
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>Private Club</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={accessMode === 'open'}
+                    disabled={isUpdatingAccessMode}
+                    onClick={() => onSetAppAccessMode('open')}
+                    {...segmentedTabProps(
+                      accessMode === 'open',
+                      'min-h-[40px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50'
+                    )}
+                  >
+                    <Unlock className="w-3.5 h-3.5 shrink-0" />
+                    <span>Open Coach</span>
+                  </button>
+                </div>
+                <p className={`text-xs leading-relaxed ${rowMetaTone}`}>
+                  {accessMode === 'private'
+                    ? 'Private Club Mode is active: only you and approved Co-Coaches can sign in and enter the app. Parent RSVP links still work without login.'
+                    : 'Open Coach Mode is active: other coaches visiting your link can use the app for their own separate teams. Your club data stays private, and Co-Coach invites remain cleanly gated.'}
+                </p>
+              </div>
+            </div>
+          )}
+
           {(activeIncomingInvites.length > 0 || !isWorkspaceOwner) && (
             <div className="space-y-2">
               <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
                 Workspaces
               </div>
               <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                <div className="px-4 py-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold truncate">My Teams</div>
-                    <div className={`text-xs truncate ${rowMetaTone}`}>Your own workspace</div>
+                {canUseOwnWorkspace && (
+                  <div className="px-4 py-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold truncate">My Teams</div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>Your own workspace</div>
+                    </div>
+                    {isWorkspaceOwner ? (
+                      <span
+                        className="text-xs font-bold shrink-0"
+                        style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
+                      >
+                        Active
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isCloudBusy}
+                        onClick={() => onSwitchWorkspace(cloudUser.uid)}
+                        {...btnProps('secondary', 'sm', 'shrink-0 disabled:opacity-50')}
+                      >
+                        Switch
+                      </button>
+                    )}
                   </div>
-                  {isWorkspaceOwner ? (
-                    <span
-                      className="text-xs font-bold shrink-0"
-                      style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                    >
-                      Active
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isCloudBusy}
-                      onClick={() => onSwitchWorkspace(cloudUser.uid)}
-                      {...btnProps('secondary', 'sm', 'shrink-0 disabled:opacity-50')}
-                    >
-                      Switch
-                    </button>
-                  )}
-                </div>
+                )}
 
                 {activeIncomingInvites.map((inv) => {
                   const isCurrent = effectiveWorkspaceOwnerId === inv.workspaceOwnerId;

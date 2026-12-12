@@ -10,6 +10,9 @@ async function assertNoHorizontalOverflow(page: Page) {
 }
 
 async function waitForAppReady(page: Page) {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('jtt_dev_e2e_open_mode', '1');
+  });
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 }
@@ -347,5 +350,32 @@ test.describe('Mobile Coach & Parent Flows (390×844)', () => {
     await expect(page.getByText(/Northside Club/i).first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
   });
+
+  test('Private Club Mode blocks unauthenticated visitors cleanly without exposing demo data', async ({ page }) => {
+    await page.goto('/');
+
+    await expect(page.getByText('Private Club Access')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Sign in with Google/i })).toBeVisible();
+    await expect(page.getByText(/Parents:/i)).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
+    await expect(page.getByText(/Baseline Club/i)).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+  });
+
+  test('Co-Coach invite link renders clean full-screen sign-in gate with zero demo data behind it', async ({ page }) => {
+    // Even if Open Coach Mode is active, Co-Coach invite links stay cleanly gated
+    await page.addInitScript(() => {
+      window.localStorage.setItem('jtt_dev_e2e_open_mode', '1');
+    });
+    await page.goto('/?coachInvite=cinv_1234567890abcdef1234');
+
+    await expect(page.getByText('Co-Coach Invite')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Sign in to join/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Sign in with Google/i })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toHaveCount(0);
+    await expect(page.getByText(/Baseline Club/i)).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+  });
 });
+
 

@@ -54,6 +54,8 @@ interface UseCloudSyncParams {
   appStateRef: MutableRefObject<AppState>;
   setAppState: Dispatch<SetStateAction<AppState>>;
   isViewOnlyMode: boolean;
+  canSyncCloud?: boolean;
+  canBootstrapOwnWorkspace?: boolean;
   showToast: (msg: string, action?: ToastAction) => void;
   onWorkspaceSwitched: () => void;
   onSignedOut?: () => void;
@@ -64,6 +66,8 @@ export function useCloudSync({
   appStateRef,
   setAppState,
   isViewOnlyMode,
+  canSyncCloud = true,
+  canBootstrapOwnWorkspace = true,
   showToast,
   onWorkspaceSwitched,
   onSignedOut
@@ -144,7 +148,7 @@ export function useCloudSync({
 
   useEffect(() => {
     if (!isAuthReady) return;
-    if (!cloudUser) {
+    if (!cloudUser || !canSyncCloud) {
       cloudReadyRef.current = false;
       workspaceExistsRef.current = false;
       cloudTeamIdsRef.current = new Set();
@@ -166,6 +170,9 @@ export function useCloudSync({
     const actorEmailLower = normalizeEmail(cloudUser.email);
     const targetOwnerId = activeWorkspaceOwnerId || actorUid;
     const targetIsOwner = targetOwnerId === actorUid;
+    if (targetIsOwner && !canBootstrapOwnWorkspace) {
+      return;
+    }
 
     let cancelled = false;
     let unsubCloud: (() => void) | null = null;
@@ -191,8 +198,13 @@ export function useCloudSync({
         if (cancelled) return;
 
         if (result.mode === 'missing_shared') {
-          setActiveWorkspaceOwnerId(actorUid);
-          showToastRef.current('Shared workspace unavailable — switched to your teams');
+          if (canBootstrapOwnWorkspace) {
+            setActiveWorkspaceOwnerId(actorUid);
+            showToastRef.current('Shared workspace unavailable — switched to your teams');
+          } else {
+            setActiveWorkspaceOwnerId(null);
+            showToastRef.current('Shared workspace unavailable');
+          }
           return;
         }
 
@@ -263,8 +275,13 @@ export function useCloudSync({
           },
           onAccessRevoked: () => {
             if (cancelled) return;
-            setActiveWorkspaceOwnerId(actorUid);
-            showToastRef.current('Shared access ended — switched to your teams');
+            if (canBootstrapOwnWorkspace) {
+              setActiveWorkspaceOwnerId(actorUid);
+              showToastRef.current('Shared access ended — switched to your teams');
+            } else {
+              setActiveWorkspaceOwnerId(null);
+              showToastRef.current('Shared access ended');
+            }
           },
           onError: (err) => {
             if (!cancelled) reportCloudError(err);
@@ -286,10 +303,20 @@ export function useCloudSync({
       }
       if (unsubCloud) unsubCloud();
     };
-  }, [isAuthReady, cloudUser?.uid, cloudUser?.email, cloudUser?.emailVerified, activeWorkspaceOwnerId, appStateRef, setAppState]);
+  }, [
+    isAuthReady,
+    canSyncCloud,
+    canBootstrapOwnWorkspace,
+    cloudUser?.uid,
+    cloudUser?.email,
+    cloudUser?.emailVerified,
+    activeWorkspaceOwnerId,
+    appStateRef,
+    setAppState
+  ]);
 
   useEffect(() => {
-    if (!cloudUser || !cloudUser.emailVerified || !effectiveWorkspaceOwnerId || !cloudReadyRef.current) {
+    if (!cloudUser || !cloudUser.emailVerified || !effectiveWorkspaceOwnerId || !cloudReadyRef.current || !canSyncCloud) {
       return;
     }
 
@@ -430,7 +457,7 @@ export function useCloudSync({
       const { signOutUser } = await loadFirebase();
       await signOutUser();
       setActiveWorkspaceOwnerId(null);
-      showToast('Signed out — local copy kept on this device');
+      showToast(canBootstrapOwnWorkspace ? 'Signed out — local copy kept on this device' : 'Signed out');
     } catch {
       showToast('Could not sign out');
     } finally {

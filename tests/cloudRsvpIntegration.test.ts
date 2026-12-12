@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveAccessGate, resolveCloudSyncAuthorization } from '../src/utils/accessGate';
 import { getAllowedCloudTeamUpdateKeys } from '../src/utils/coachPermissions';
-import { sanitizeStateForCloud } from '../src/utils/cloudSync';
+import { sanitizeStateForCloud, type CoachInviteRecord } from '../src/utils/cloudSync';
 import {
   buildAppRootUrl,
   buildCoachInviteUrl,
@@ -197,5 +198,275 @@ describe('Head Coach vs. Match-Day Coach cloud sync & rules integration', () => 
     expect(inviteSection).toContain('existing().workspaceOwnerId != request.auth.uid');
     expect(inviteSection).toContain("existing().status == 'requested'");
     expect(inviteSection).toContain("incoming().status in ['accepted', 'declined']");
+
+    // Global access mode config: zero-PII get-only for docId == 'access', Head Coach write only, no delete/list
+    expect(rules).toContain("function isAppOwner()");
+    expect(rules).toContain("function isOpenAccessMode()");
+    const appSettingsSection = rules.slice(
+      rules.indexOf('match /appSettings/{docId}'),
+      rules.indexOf('match /users/{userId}')
+    );
+    expect(appSettingsSection).toContain("allow get: if docId == 'access';");
+    expect(appSettingsSection).toContain('allow list: if false;');
+    expect(appSettingsSection).toContain('allow create: if isAppOwner()');
+    expect(appSettingsSection).toContain('allow update: if isAppOwner()');
+    expect(appSettingsSection).toContain('allow delete: if false;');
+
+    // Workspace creation is gated by Private Club vs Open Coach mode server-side
+    const usersSection = rules.slice(
+      rules.indexOf('match /users/{userId}'),
+      rules.indexOf('match /teams/{teamId}')
+    );
+    expect(usersSection).toContain('(isAppOwner() || isOpenAccessMode())');
   });
 });
+
+describe('Private Club Mode, Open Coach Mode & Clean Co-Coach Invite Gate', () => {
+  const sampleAcceptedInvite: CoachInviteRecord = {
+    id: 'cinv_sampleaccepted01',
+    workspaceOwnerId: 'owner_head_coach',
+    ownerName: 'Coach Morgan',
+    coachEmail: 'assistant@example.test',
+    inviteMode: 'link',
+    status: 'accepted'
+  };
+
+  const sampleRequestedInvite: CoachInviteRecord = {
+    id: 'cinv_samplerequested1',
+    workspaceOwnerId: 'owner_head_coach',
+    ownerName: 'Coach Morgan',
+    coachEmail: 'assistant@example.test',
+    inviteMode: 'link',
+    status: 'requested'
+  };
+
+  const sampleClaimableInvite: CoachInviteRecord = {
+    id: 'cinv_sampleclaimable1',
+    workspaceOwnerId: 'owner_head_coach',
+    ownerName: 'Coach Morgan',
+    coachEmail: '',
+    inviteMode: 'link',
+    status: 'pending'
+  };
+
+  it('enforces Private Club Mode for signed-out and unapproved users while allowing Head Coach and approved Co-Coaches', () => {
+    // Signed-out visitor in Private Club Mode -> clean sign-in gate
+    expect(
+      resolveAccessGate({
+        accessMode: 'private',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: false,
+        isAppOwner: false,
+        hasLoadedInvites: false,
+        hasPendingInviteLink: false,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [],
+        coCoachInviteModalState: null
+      })
+    ).toEqual({ kind: 'private_signin' });
+
+    // Signed-in unapproved visitor in Private Club Mode -> invite_required screen
+    expect(
+      resolveAccessGate({
+        accessMode: 'private',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasLoadedInvites: true,
+        hasPendingInviteLink: false,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [],
+        coCoachInviteModalState: null
+      })
+    ).toEqual({ kind: 'invite_required' });
+
+    // Head Coach gets instant access even before access mode or invites load
+    expect(
+      resolveAccessGate({
+        accessMode: 'private',
+        isAccessModeLoaded: false,
+        isAuthReady: true,
+        isSignedInVerified: true,
+        isAppOwner: true,
+        hasLoadedInvites: false,
+        hasPendingInviteLink: false,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [],
+        coCoachInviteModalState: null
+      })
+    ).toEqual({ kind: 'allow' });
+
+    // Approved Co-Coach enters directly
+    expect(
+      resolveAccessGate({
+        accessMode: 'private',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasLoadedInvites: true,
+        hasPendingInviteLink: false,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [sampleAcceptedInvite],
+        coCoachInviteModalState: null
+      })
+    ).toEqual({ kind: 'allow' });
+
+    // Offline match-day continuity for previously approved Co-Coach
+    expect(
+      resolveAccessGate({
+        accessMode: 'private',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasLoadedInvites: false,
+        hasPendingInviteLink: false,
+        hasOfflineApprovedAccess: true,
+        incomingInvites: [],
+        coCoachInviteModalState: null
+      })
+    ).toEqual({ kind: 'allow' });
+
+    // Waiting Co-Coach stays on clean waiting_approval full-screen gate
+    expect(
+      resolveAccessGate({
+        accessMode: 'private',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasLoadedInvites: true,
+        hasPendingInviteLink: false,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [sampleRequestedInvite],
+        coCoachInviteModalState: null
+      })
+    ).toEqual({
+      kind: 'invite_flow',
+      mode: 'waiting_approval',
+      invite: sampleRequestedInvite
+    });
+  });
+
+  it('keeps Co-Coach invite links cleanly gated in BOTH Open Coach Mode and Private Club Mode', () => {
+    expect(
+      resolveAccessGate({
+        accessMode: 'open',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: false,
+        isAppOwner: false,
+        hasLoadedInvites: false,
+        hasPendingInviteLink: true,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [],
+        coCoachInviteModalState: { mode: 'signin', invite: null }
+      })
+    ).toEqual({ kind: 'invite_flow', mode: 'signin', invite: null });
+
+    expect(
+      resolveAccessGate({
+        accessMode: 'open',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasLoadedInvites: true,
+        hasPendingInviteLink: true,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [],
+        coCoachInviteModalState: { mode: 'claim', invite: sampleClaimableInvite }
+      })
+    ).toEqual({
+      kind: 'invite_flow',
+      mode: 'claim',
+      invite: sampleClaimableInvite
+    });
+
+    // Normal visitor in Open Coach Mode (no invite link) enters directly
+    expect(
+      resolveAccessGate({
+        accessMode: 'open',
+        isAccessModeLoaded: true,
+        isAuthReady: true,
+        isSignedInVerified: false,
+        isAppOwner: false,
+        hasLoadedInvites: false,
+        hasPendingInviteLink: false,
+        hasOfflineApprovedAccess: false,
+        incomingInvites: [],
+        coCoachInviteModalState: null
+      })
+    ).toEqual({ kind: 'allow' });
+  });
+
+  it('never bootstraps a personal cloud workspace while claiming a co-coach invite or in Private Club Mode', () => {
+    // Signing in via invite link in Open Mode still blocks personal workspace creation
+    expect(
+      resolveCloudSyncAuthorization({
+        accessMode: 'open',
+        isAccessModeLoaded: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasPendingInviteLink: true,
+        hasLoadedInvites: true,
+        hasOfflineApprovedAccess: false,
+        actorUid: 'manager_uid',
+        targetOwnerId: 'manager_uid',
+        incomingInvites: []
+      })
+    ).toEqual({ canSyncCloud: false, canBootstrapOwnWorkspace: false });
+
+    // Non-owner in Private Club Mode cannot create/sync own workspace
+    expect(
+      resolveCloudSyncAuthorization({
+        accessMode: 'private',
+        isAccessModeLoaded: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasPendingInviteLink: false,
+        hasLoadedInvites: true,
+        hasOfflineApprovedAccess: false,
+        actorUid: 'stranger_uid',
+        targetOwnerId: 'stranger_uid',
+        incomingInvites: []
+      })
+    ).toEqual({ canSyncCloud: false, canBootstrapOwnWorkspace: false });
+
+    // Approved Co-Coach in Private Club Mode can sync the Head Coach's shared workspace (without bootstrapping own)
+    expect(
+      resolveCloudSyncAuthorization({
+        accessMode: 'private',
+        isAccessModeLoaded: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasPendingInviteLink: false,
+        hasLoadedInvites: true,
+        hasOfflineApprovedAccess: false,
+        actorUid: 'manager_uid',
+        targetOwnerId: 'owner_head_coach',
+        incomingInvites: [sampleAcceptedInvite]
+      })
+    ).toEqual({ canSyncCloud: true, canBootstrapOwnWorkspace: false });
+
+    // Open Coach Mode allows a separate coach to bootstrap their own workspace when not on an invite link
+    expect(
+      resolveCloudSyncAuthorization({
+        accessMode: 'open',
+        isAccessModeLoaded: true,
+        isSignedInVerified: true,
+        isAppOwner: false,
+        hasPendingInviteLink: false,
+        hasLoadedInvites: true,
+        hasOfflineApprovedAccess: false,
+        actorUid: 'other_coach_uid',
+        targetOwnerId: 'other_coach_uid',
+        incomingInvites: []
+      })
+    ).toEqual({ canSyncCloud: true, canBootstrapOwnWorkspace: true });
+  });
+});
+

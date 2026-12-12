@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import { useState } from 'react';
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
+  AppAccessMode,
   AppState,
   AppTheme,
   MatchHistoryEntry,
@@ -41,6 +42,7 @@ import {
   RotateCcw,
   Sun,
   Trash,
+  Unlock,
   Upload,
   Users,
   X
@@ -74,6 +76,10 @@ interface SettingsModalProps {
   isAuthReady: boolean;
   isCloudBusy: boolean;
   isWorkspaceOwner: boolean;
+  isAppOwner: boolean;
+  accessMode: AppAccessMode;
+  isUpdatingAccessMode: boolean;
+  canUseOwnWorkspace: boolean;
   effectiveWorkspaceOwnerId: string | null;
   activeSharedOwnerName: string;
   outgoingInvites: CoachInviteRecord[];
@@ -86,6 +92,7 @@ interface SettingsModalProps {
   onCloudSignIn: () => void;
   onCloudSignOut: () => void;
   onPushLocalToCloud: () => void;
+  onSetAppAccessMode: (mode: AppAccessMode) => void;
   onSwitchWorkspace: (ownerId: string) => void;
   onCreateTextCoCoachInvite: () => void;
   onTextCoCoachInvite: (invite: CoachInviteRecord) => void;
@@ -171,6 +178,10 @@ export function SettingsModal({
   isAuthReady,
   isCloudBusy,
   isWorkspaceOwner,
+  isAppOwner,
+  accessMode,
+  isUpdatingAccessMode,
+  canUseOwnWorkspace,
   effectiveWorkspaceOwnerId,
   activeSharedOwnerName,
   outgoingInvites,
@@ -183,6 +194,7 @@ export function SettingsModal({
   onCloudSignIn,
   onCloudSignOut,
   onPushLocalToCloud,
+  onSetAppAccessMode,
   onSwitchWorkspace,
   onCreateTextCoCoachInvite,
   onTextCoCoachInvite,
@@ -682,6 +694,58 @@ export function SettingsModal({
                     />
                   </span>
                 </button>
+                {isAppOwner && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={accessMode === 'private'}
+                    aria-label="Toggle Private Club Mode"
+                    disabled={isUpdatingAccessMode}
+                    onClick={() => onSetAppAccessMode(accessMode === 'private' ? 'open' : 'private')}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-60 ${rowInteractive}`}
+                  >
+                    {accessMode === 'private' ? (
+                      <Lock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    ) : (
+                      <Unlock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[15px] font-semibold truncate">Private Club Mode</div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>
+                        {isUpdatingAccessMode
+                          ? 'Updating access...'
+                          : accessMode === 'private'
+                            ? 'Invite only · Off allows open coach sign-ups'
+                            : 'Off · Open Coach Mode active'}
+                      </div>
+                    </div>
+                    <span
+                      aria-hidden="true"
+                      className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                        accessMode === 'private'
+                          ? ''
+                          : isDarkMode
+                            ? 'bg-slate-700'
+                            : 'bg-slate-300'
+                      }`}
+                      style={
+                        accessMode === 'private'
+                          ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
+                          : undefined
+                      }
+                    >
+                      <span
+                        className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                          accessMode === 'private'
+                            ? isDarkMode
+                              ? 'translate-x-5 bg-slate-950'
+                              : 'translate-x-5 bg-white'
+                            : 'translate-x-0 bg-white'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isCheckingUpdate || isUpdatingApp}
@@ -1264,6 +1328,10 @@ export function SettingsModal({
               isAuthReady={isAuthReady}
               isCloudBusy={isCloudBusy}
               isWorkspaceOwner={isWorkspaceOwner}
+              isAppOwner={isAppOwner}
+              accessMode={accessMode}
+              isUpdatingAccessMode={isUpdatingAccessMode}
+              canUseOwnWorkspace={canUseOwnWorkspace}
               effectiveWorkspaceOwnerId={effectiveWorkspaceOwnerId}
               activeSharedOwnerName={activeSharedOwnerName}
               activeIncomingInvites={activeIncomingInvites}
@@ -1276,6 +1344,7 @@ export function SettingsModal({
               onCloudSignIn={onCloudSignIn}
               onCloudSignOut={onCloudSignOut}
               onPushLocalToCloud={onPushLocalToCloud}
+              onSetAppAccessMode={onSetAppAccessMode}
               onCreateTextCoCoachInvite={onCreateTextCoCoachInvite}
               onTextCoCoachInvite={onTextCoCoachInvite}
               onShareCoCoachInvite={onShareCoCoachInvite}

@@ -19,7 +19,7 @@ import {
   DEFAULT_SYNC_CODE
 } from '../constants';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import type { AppState, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, ScheduledMatch, Team, Templates } from '../types';
+import type { AppAccessMode, AppState, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, ScheduledMatch, Team, Templates } from '../types';
 import { MAX_DELETED_HISTORY, MAX_SCHEDULE, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
 import {
   MAX_EDITOR_EMAILS,
@@ -1230,4 +1230,64 @@ export async function leaveSharedWorkspaceInvite(params: {
     }
   }
 }
+
+export function subscribeToAppAccessMode(
+  onMode: (mode: AppAccessMode) => void,
+  onError?: (error: unknown) => void
+): () => void {
+  const accessRef = doc(db, 'appSettings', 'access');
+  return onSnapshot(
+    accessRef,
+    (snap) => {
+      if (!snap.exists()) {
+        onMode('private');
+        return;
+      }
+      const raw = snap.data()?.mode;
+      onMode(raw === 'open' ? 'open' : 'private');
+    },
+    (error) => {
+      onError?.(error);
+    }
+  );
+}
+
+export async function updateAppAccessMode(params: {
+  mode: AppAccessMode;
+  actorUid: string;
+}): Promise<AppAccessMode> {
+  const mode: AppAccessMode = params.mode === 'open' ? 'open' : 'private';
+  const accessRef = doc(db, 'appSettings', 'access');
+
+  let exists = false;
+  try {
+    const snap = await getDoc(accessRef);
+    exists = snap.exists();
+  } catch {
+    exists = false;
+  }
+
+  try {
+    if (exists) {
+      await updateDoc(accessRef, {
+        mode,
+        updatedByUid: params.actorUid,
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      await setDoc(accessRef, {
+        id: 'access',
+        mode,
+        updatedByUid: params.actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, 'appSettings/access');
+  }
+
+  return mode;
+}
+
 

@@ -6,6 +6,9 @@ export const DARK_MODE_KEY = 'jtt_lineup_dark_mode_v1';
 export const VIEW_ONLY_KEY = 'jtt_lineup_view_only_v1';
 export const DETAILS_LOCK_KEY = 'jtt_lineup_details_lock_v1';
 export const ACTIVE_WORKSPACE_KEY = 'jtt_active_workspace_v1';
+export const APP_ACCESS_MODE_KEY = 'jtt_app_access_mode_v1';
+export const APPROVED_COACH_UIDS_KEY = 'jtt_approved_coach_uids_v1';
+export const APP_OWNER_EMAIL = 'ollivierre.dujoh@gmail.com';
 export const DEFAULT_SYNC_CODE = 'jtt-rushncrush-2026';
 
 export const THEME: AppTheme = {

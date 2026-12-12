@@ -27,6 +27,15 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
+    function isAppOwner() {
+      return isVerified() && authEmail() == 'ollivierre.dujoh@gmail.com';
+    }
+
+    function isOpenAccessMode() {
+      return exists(/databases/$(database)/documents/appSettings/access)
+        && get(/databases/$(database)/documents/appSettings/access).data.mode == 'open';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -278,6 +287,42 @@ service cloud.firestore {
         );
     }
 
+    function isValidAppAccessConfig(data, docId) {
+      return data is map
+        && data.keys().hasAll(['id', 'mode', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'mode', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.id == docId
+        && docId == 'access'
+        && data.mode in ['private', 'open']
+        && isValidId(data.updatedByUid)
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /appSettings/{docId} (Global Access Mode — zero PII) ---
+    match /appSettings/{docId} {
+      allow get: if docId == 'access';
+
+      allow list: if false;
+
+      allow create: if isAppOwner()
+        && docId == 'access'
+        && isValidAppAccessConfig(incoming(), docId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAppOwner()
+        && docId == 'access'
+        && isValidAppAccessConfig(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['mode', 'updatedByUid', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
     // --- Collection: /users/{userId} (Workspace Root) ---
     match /users/{userId} {
       allow get: if isVerified()
@@ -290,6 +335,7 @@ service cloud.firestore {
       allow list: if false;
 
       allow create: if isOwner(userId)
+        && (isAppOwner() || isOpenAccessMode())
         && isValidId(userId)
         && isValidUserWorkspace(incoming(), userId)
         && incoming().createdAt == request.time
