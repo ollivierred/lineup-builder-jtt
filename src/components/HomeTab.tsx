@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, TouchEvent as ReactTouchEvent } from 'react';
 import type {
   AppTheme,
@@ -219,6 +219,9 @@ export function HomeTab({
 }: HomeTabProps) {
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const mobileOrderOfPlayRef = useRef<HTMLDivElement | null>(null);
+  const orderOfPlayHighlightTimerRef = useRef<number | null>(null);
+  const [highlightOrderOfPlay, setHighlightOrderOfPlay] = useState(false);
   const didMountRef = useRef(false);
   const carouselTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const suppressCarouselClickUntilRef = useRef(0);
@@ -302,6 +305,9 @@ export function HomeTab({
       if (scrollSettleTimerRef.current !== null) {
         window.clearTimeout(scrollSettleTimerRef.current);
       }
+      if (orderOfPlayHighlightTimerRef.current !== null) {
+        window.clearTimeout(orderOfPlayHighlightTimerRef.current);
+      }
     };
   }, []);
 
@@ -332,6 +338,23 @@ export function HomeTab({
     navigateStep(2);
   };
 
+  const scrollToOrderOfPlay = () => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mobileOrderOfPlayRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start'
+    });
+    setHighlightOrderOfPlay(true);
+    if (orderOfPlayHighlightTimerRef.current !== null) {
+      window.clearTimeout(orderOfPlayHighlightTimerRef.current);
+    }
+    orderOfPlayHighlightTimerRef.current = window.setTimeout(() => {
+      setHighlightOrderOfPlay(false);
+    }, 950);
+  };
+
   const goLineupMessages = (teamId?: string) => {
     if (teamId) selectTeam(teamId);
     setExportMessageMode('lineup');
@@ -344,11 +367,48 @@ export function HomeTab({
     navigateStep(3);
   };
 
+  const goScorecard = (teamId?: string) => {
+    if (teamId) selectTeam(teamId);
+    setExportSubTab('scorecard');
+    navigateStep(3);
+  };
+
   const goTeamFollowUpMessages = (teamId: string) => {
     selectTeam(teamId);
     setCheckInSubTab('messages');
     setCheckInTextMode('followup');
     navigateStep(1);
+  };
+
+  const getSmartNextStep = (s: TeamDashboardStatus) => {
+    if (s.isLogged) {
+      return {
+        label: 'Match History',
+        run: () => goSeasonHistory()
+      };
+    }
+    if (s.isShortPlayers || s.pendingCount > 0) {
+      return {
+        label: 'Check-In',
+        run: () => goCheckInPlayers(s.team.id)
+      };
+    }
+    if (s.filledMatches < s.totalMatches || s.filledSlots < s.totalSlots) {
+      return {
+        label: 'Lineup',
+        run: () => goLineup(s.team.id)
+      };
+    }
+    if (!s.hasDetails) {
+      return {
+        label: 'Match Details',
+        run: () => goMatchDetails(s.team.id)
+      };
+    }
+    return {
+      label: 'Matchday Scorecard',
+      run: () => goScorecard(s.team.id)
+    };
   };
 
   const handleNudgeClick = () => {
@@ -826,6 +886,22 @@ export function HomeTab({
               const palette = TEAM_CARD_PALETTES[idx % TEAM_CARD_PALETTES.length];
               const isSelected = s.team.id === activeTeam.id;
               const tm = s.team.matchInfo;
+              const smartNextStep = getSmartNextStep(s);
+
+              const handleTileActivate = (e?: ReactMouseEvent<HTMLDivElement>) => {
+                if (
+                  isSelected &&
+                  e &&
+                  (e.target as HTMLElement | null)?.closest('button, [data-tile-action-bar]')
+                ) {
+                  return;
+                }
+                if (isSelected) {
+                  smartNextStep.run();
+                } else {
+                  selectTeam(s.team.id);
+                }
+              };
 
               return (
                 <div
@@ -835,15 +911,20 @@ export function HomeTab({
                   }}
                   role="button"
                   tabIndex={0}
-                  onClick={() => selectTeam(s.team.id)}
+                  onClick={(e) => handleTileActivate(e)}
                   onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      selectTeam(s.team.id);
+                      handleTileActivate();
                     }
                   }}
                   aria-current={isSelected ? 'true' : undefined}
-                  aria-label={`Select ${s.team.name}`}
+                  aria-label={
+                    isSelected
+                      ? `Open ${smartNextStep.label} for ${s.team.name}`
+                      : `Select ${s.team.name}`
+                  }
                   className={`relative overflow-hidden rounded-[26px] p-5 text-white select-none cursor-pointer transition-all active:scale-[0.99] flex flex-col justify-between ${
                     teams.length === 1
                       ? 'w-full'
@@ -933,31 +1014,54 @@ export function HomeTab({
                   <div className="relative z-10 my-4 border-t border-white/12" />
 
                   {/* BOTTOM DUAL PILL ACTIONS */}
-                  <div className="relative z-10 flex items-center justify-between gap-2.5">
-                    <button
-                      type="button"
-                      tabIndex={isSelected ? 0 : -1}
-                      aria-disabled={!isSelected || undefined}
-                      onClick={(e) => {
-                        if (!isSelected) return;
-                        e.stopPropagation();
-                        goLineup(s.team.id);
-                      }}
-                      className={`min-h-[42px] rounded-full border border-white/18 bg-white/8 pl-1.5 pr-4 py-1 flex items-center gap-2.5 min-w-0 transition ${
-                        isSelected ? 'hover:bg-white/15 active:scale-[0.98]' : 'pointer-events-none opacity-80'
-                      }`}
-                    >
-                      <span
-                        className="w-8 h-8 rounded-full border border-white/15 flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: `${theme.dark950}B3`, color: theme.accent400 }}
-                      >
-                        <LayoutGrid className="w-4 h-4" />
-                      </span>
-                      <span className="text-xs font-extrabold leading-none text-white tabular-nums whitespace-nowrap">
-                        {s.filledMatches}/{s.totalMatches}{' '}
-                        {s.totalMatches === 1 ? 'Match' : 'Matches'}
-                      </span>
-                    </button>
+                  <div
+                    data-tile-action-bar="true"
+                    onClick={(e) => {
+                      if (isSelected) e.stopPropagation();
+                    }}
+                    className="relative z-10 flex items-center justify-between gap-2.5 -mx-2 px-2 -mb-2 pb-2"
+                  >
+                    {(() => {
+                      const isLineupFull =
+                        s.totalMatches > 0 &&
+                        s.filledMatches === s.totalMatches &&
+                        s.filledSlots === s.totalSlots;
+                      return (
+                        <button
+                          type="button"
+                          tabIndex={isSelected ? 0 : -1}
+                          aria-disabled={!isSelected || undefined}
+                          onClick={(e) => {
+                            if (!isSelected) return;
+                            e.stopPropagation();
+                            if (isLineupFull) {
+                              scrollToOrderOfPlay();
+                            } else {
+                              goLineup(s.team.id);
+                            }
+                          }}
+                          aria-label={
+                            isLineupFull
+                              ? `View Order of Play for ${s.team.name} (${s.filledMatches} of ${s.totalMatches} matches filled)`
+                              : `Edit lineup for ${s.team.name} (${s.filledMatches} of ${s.totalMatches} matches filled)`
+                          }
+                          className={`min-h-[44px] rounded-full border border-white/18 bg-white/8 pl-1.5 pr-4 py-1 flex items-center gap-2.5 min-w-0 transition ${
+                            isSelected ? 'hover:bg-white/15 active:scale-[0.98]' : 'pointer-events-none opacity-80'
+                          }`}
+                        >
+                          <span
+                            className="w-8 h-8 rounded-full border border-white/15 flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: `${theme.dark950}B3`, color: theme.accent400 }}
+                          >
+                            <LayoutGrid className="w-4 h-4" />
+                          </span>
+                          <span className="text-xs font-extrabold leading-none text-white tabular-nums whitespace-nowrap">
+                            {s.filledMatches}/{s.totalMatches}{' '}
+                            {s.totalMatches === 1 ? 'Match' : 'Matches'}
+                          </span>
+                        </button>
+                      );
+                    })()}
 
                     <button
                       type="button"
@@ -1080,21 +1184,33 @@ export function HomeTab({
           </div>
         </section>
 
-        {/* ORDER OF PLAY — ALWAYS VISIBLE ON PHONE (OPTION 1: COURTS) */}
-        <MobileDashboardLineup
-          activeTeam={activeTeam}
-          subs={subs}
-          onOpenCourtSlotPicker={onOpenCourtSlotPicker}
-          onOpenCourtScorecard={onOpenCourtScorecard}
-          onEditLineup={() => goLineup()}
-          isDarkMode={isDarkMode}
-          theme={theme}
-          ui={ui}
-          className="md:hidden phone-landscape:block"
-        />
+        {/* ORDER OF PLAY — ALWAYS VISIBLE ON PHONE & TABLET */}
+        <div
+          ref={mobileOrderOfPlayRef}
+          className={`scroll-mt-20 rounded-[24px] transition-shadow duration-300 ${
+            highlightOrderOfPlay ? 'ring-2 ring-offset-2 ring-offset-transparent' : ''
+          }`}
+          style={
+            highlightOrderOfPlay
+              ? { ['--tw-ring-color' as string]: isDarkMode ? theme.accent400 : theme.dark900 }
+              : undefined
+          }
+        >
+          <MobileDashboardLineup
+            activeTeam={activeTeam}
+            subs={subs}
+            onOpenCourtSlotPicker={onOpenCourtSlotPicker}
+            onOpenCourtScorecard={onOpenCourtScorecard}
+            onEditLineup={() => goLineup()}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+            className="md:hidden phone-landscape:block"
+          />
 
-        {/* ORDER OF PLAY — ALWAYS VISIBLE IN TABLET PORTRAIT */}
-        {renderOrderOfPlayCard('hidden md:block phone-landscape:hidden rounded-[24px] shadow-xs')}
+          {/* ORDER OF PLAY — ALWAYS VISIBLE IN TABLET PORTRAIT */}
+          {renderOrderOfPlayCard('hidden md:block phone-landscape:hidden rounded-[24px] shadow-xs')}
+        </div>
       </div>
 
       {/* ================================================================ */}

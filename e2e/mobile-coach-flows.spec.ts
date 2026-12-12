@@ -376,6 +376,42 @@ test.describe('Mobile Coach & Parent Flows (390×844)', () => {
     await expect(page.getByText(/Baseline Club/i)).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
   });
+
+  test('Home tile Matches button opens Lineup when open and scrolls to Order of Play when full', async ({ page }) => {
+    await waitForAppReady(page);
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+
+    // Team 1 starts 4/4 filled -> Matches pill stays on Home and smooth-scrolls to Order of Play
+    const fullMatchesBtn = page.getByRole('button', { name: /View Order of Play for/i }).first();
+    await expect(fullMatchesBtn).toBeVisible();
+    await fullMatchesBtn.click();
+
+    await expect(nav.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+
+    // Switch to Team 2 (starts 0/4 open) -> Matches pill opens Lineup
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole('button', { name: /Switch to 12's/i }).click();
+    const openMatchesBtn = page.getByRole('button', { name: /Edit lineup for 12's/i }).first();
+    await expect(openMatchesBtn).toBeVisible();
+    await openMatchesBtn.click();
+    await expect(nav.getByRole('button', { name: 'Lineup' })).toHaveAttribute('aria-current', 'page');
+
+    // Switch back to Team 1, mark all players IN (so status is Lineup Ready), then tap active tile body -> Matchday Scorecard
+    await nav.getByRole('button', { name: 'Home' }).click();
+    await page.getByRole('button', { name: /Switch to 14's/i }).click();
+    await nav.getByRole('button', { name: 'Check-In' }).click();
+    await page.getByRole('tab', { name: 'Players' }).first().click();
+    await page.getByRole('button', { name: 'Mark all players IN' }).click();
+    await nav.getByRole('button', { name: 'Home' }).click();
+
+    const activeTile = page.getByRole('button', { name: /Open Matchday Scorecard for/i }).first();
+    await expect(activeTile).toBeVisible();
+    await activeTile.locator('h4').click();
+    await expect(nav.getByRole('button', { name: 'Matchday' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('tab', { name: 'Scorecard' }).first()).toHaveAttribute('aria-selected', 'true');
+  });
 });
+
 
 

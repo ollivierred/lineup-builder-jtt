@@ -49,7 +49,7 @@ import {
 } from './Icons';
 import { GoogleDriveImportPanel } from './GoogleDriveImportPanel';
 import { MatchHistorySettingsPanel } from './MatchHistorySettingsPanel';
-import { PWAInstallButton } from './PWAControls';
+import { PWAInstallButton, PWAInstalledFooter } from './PWAControls';
 import { SettingsBackupSection } from './settings/SettingsBackupSection';
 import { SettingsSyncSection } from './settings/SettingsSyncSection';
 import { SettingsTeamsSection } from './settings/SettingsTeamsSection';
@@ -462,7 +462,7 @@ export function SettingsModal({
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* 0. SETTINGS HUB */}
           {isHub && (
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] space-y-3.5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] space-y-4">
               {/* Block 1: Account / Cloud Sync Profile Card -> Opens Co-Coaches & Workspaces */}
               <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
                 <button
@@ -536,207 +536,121 @@ export function SettingsModal({
                 </p>
               )}
 
-              {/* Block 3: Unified Grouped Settings Menu List */}
-              <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                <button
-                  type="button"
-                  aria-disabled={!isWorkspaceOwner}
-                  onClick={() => navigateSection('roster')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
-                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-                  }`}
-                >
-                  <Users className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Roster &amp; Contacts</span>
-                  {isWorkspaceOwner ? (
-                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                  ) : (
-                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  aria-disabled={!isWorkspaceOwner}
-                  onClick={() => navigateSection('templates')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
-                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-                  }`}
-                >
-                  <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Message Templates</span>
-                  {isWorkspaceOwner ? (
-                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                  ) : (
-                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  aria-disabled={!isWorkspaceOwner}
-                  onClick={() => navigateSection('teams')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
-                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-                  }`}
-                >
-                  <LayoutGrid className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Teams</span>
-                  {isWorkspaceOwner ? (
-                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                  ) : (
-                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => navigateSection('history')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                >
-                  <History className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold truncate">Match History</div>
-                    <div className={`text-xs truncate tabular-nums ${rowMetaTone}`}>
-                      {matchHistorySubtitle}
-                    </div>
-                  </div>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                </button>
-
-                <button
-                  type="button"
-                  aria-disabled={!isWorkspaceOwner}
-                  onClick={() => navigateSection('backup')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
-                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-                  }`}
-                >
-                  <Download className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Backups &amp; Restore</span>
-                  {isWorkspaceOwner ? (
-                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                  ) : (
-                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isDarkMode}
-                  aria-label="Toggle Dark Mode"
-                  onClick={() => setIsDarkMode((d) => !d)}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                >
-                  {isDarkMode ? (
-                    <Moon className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  ) : (
-                    <Sun className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold truncate">Dark Mode</div>
-                    <div className={`text-xs truncate ${rowMetaTone}`}>
-                      {isDarkMode ? 'Dark appearance' : 'Light appearance'}
-                    </div>
-                  </div>
-                  <span
-                    aria-hidden="true"
-                    className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
-                      isDarkMode ? '' : 'bg-slate-300'
+              {/* Section 1: Team Management (ordered most-used to least-used) */}
+              <div className="space-y-1.5">
+                <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
+                  Team Management
+                </h3>
+                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
+                  <button
+                    type="button"
+                    aria-disabled={!isWorkspaceOwner}
+                    onClick={() => navigateSection('roster')}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                      isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
                     }`}
-                    style={isDarkMode ? { backgroundColor: theme.accent400 } : undefined}
                   >
-                    <span
-                      className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
-                        isDarkMode ? 'translate-x-5 bg-slate-950' : 'translate-x-0 bg-white'
-                      }`}
-                    />
-                  </span>
-                </button>
+                    <Users className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">
+                      Roster &amp; Contacts
+                    </span>
+                    {isWorkspaceOwner ? (
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    ) : (
+                      <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                    )}
+                  </button>
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isViewOnlyMode}
-                  aria-label="Toggle View-Only Mode"
-                  onClick={() => setIsViewOnlyMode((v) => !v)}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                >
-                  <Lock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold truncate">View-Only Mode</div>
-                    <div className={`text-xs truncate ${rowMetaTone}`}>Lock lineup &amp; scores</div>
-                  </div>
-                  <span
-                    aria-hidden="true"
-                    className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
-                      isViewOnlyMode
-                        ? ''
-                        : isDarkMode
-                          ? 'bg-slate-700'
-                          : 'bg-slate-300'
-                    }`}
-                    style={
-                      isViewOnlyMode
-                        ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
-                        : undefined
-                    }
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('history')}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                   >
-                    <span
-                      className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
-                        isViewOnlyMode
-                          ? isDarkMode
-                            ? 'translate-x-5 bg-slate-950'
-                            : 'translate-x-5 bg-white'
-                          : 'translate-x-0 bg-white'
-                      }`}
-                    />
-                  </span>
-                </button>
-                {isAppOwner && (
+                    <History className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[15px] font-semibold truncate">Match History</div>
+                      <div className={`text-xs truncate tabular-nums ${rowMetaTone}`}>
+                        {matchHistorySubtitle}
+                      </div>
+                    </div>
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-disabled={!isWorkspaceOwner}
+                    onClick={() => navigateSection('teams')}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                      isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <LayoutGrid className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Teams</span>
+                    {isWorkspaceOwner ? (
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    ) : (
+                      <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-disabled={!isWorkspaceOwner}
+                    onClick={() => navigateSection('templates')}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                      isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">
+                      Message Templates
+                    </span>
+                    {isWorkspaceOwner ? (
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    ) : (
+                      <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Section 2: Quick Controls */}
+              <div className="space-y-1.5">
+                <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
+                  Quick Controls
+                </h3>
+                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={accessMode === 'private'}
-                    aria-label="Toggle Private Club Mode"
-                    disabled={isUpdatingAccessMode}
-                    onClick={() => onSetAppAccessMode(accessMode === 'private' ? 'open' : 'private')}
-                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-60 ${rowInteractive}`}
+                    aria-checked={isViewOnlyMode}
+                    aria-label="Toggle View-Only Mode"
+                    onClick={() => setIsViewOnlyMode((v) => !v)}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                   >
-                    {accessMode === 'private' ? (
-                      <Lock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                    ) : (
-                      <Unlock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                    )}
+                    <Lock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                     <div className="flex-1 min-w-0">
-                      <div className="text-[15px] font-semibold truncate">Private Club Mode</div>
-                      <div className={`text-xs truncate ${rowMetaTone}`}>
-                        {isUpdatingAccessMode
-                          ? 'Updating access...'
-                          : accessMode === 'private'
-                            ? 'Invite only · Off allows open coach sign-ups'
-                            : 'Off · Open Coach Mode active'}
-                      </div>
+                      <div className="text-[15px] font-semibold truncate">View-Only Mode</div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>Lock lineup &amp; scores</div>
                     </div>
                     <span
                       aria-hidden="true"
                       className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
-                        accessMode === 'private'
+                        isViewOnlyMode
                           ? ''
                           : isDarkMode
                             ? 'bg-slate-700'
                             : 'bg-slate-300'
                       }`}
                       style={
-                        accessMode === 'private'
+                        isViewOnlyMode
                           ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
                           : undefined
                       }
                     >
                       <span
                         className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
-                          accessMode === 'private'
+                          isViewOnlyMode
                             ? isDarkMode
                               ? 'translate-x-5 bg-slate-950'
                               : 'translate-x-5 bg-white'
@@ -745,126 +659,249 @@ export function SettingsModal({
                       />
                     </span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={isCheckingUpdate || isUpdatingApp}
-                  onClick={updateAvailable ? onApplyUpdate : onCheckForUpdates}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-70 ${rowInteractive}`}
-                >
-                  <RefreshCw
-                    className={`w-5 h-5 shrink-0 ${
-                      isCheckingUpdate || isUpdatingApp ? 'animate-spin' : ''
-                    } ${updateAvailable ? '' : rowIconTone}`}
-                    style={
-                      updateAvailable
-                        ? { color: isDarkMode ? theme.accent400 : theme.dark900 }
-                        : undefined
-                    }
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[15px] font-semibold truncate">
-                        {updateAvailable ? 'Update Ready' : 'App Updates'}
-                      </span>
-                      {updateAvailable && (
-                        <span
-                          aria-hidden="true"
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
-                        />
-                      )}
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isDarkMode}
+                    aria-label="Toggle Dark Mode"
+                    onClick={() => setIsDarkMode((d) => !d)}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  >
+                    {isDarkMode ? (
+                      <Moon className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    ) : (
+                      <Sun className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[15px] font-semibold truncate">Dark Mode</div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>
+                        {isDarkMode ? 'Dark appearance' : 'Light appearance'}
+                      </div>
                     </div>
-                    <div className={`text-xs truncate ${rowMetaTone}`}>
-                      {isUpdatingApp
-                        ? 'Installing latest version...'
-                        : updateAvailable
-                          ? 'Tap to load the newest version'
-                          : isCheckingUpdate
-                            ? 'Checking for updates...'
-                            : lastUpdateCheckAt
-                              ? `Up to date · Checked ${new Date(lastUpdateCheckAt).toLocaleTimeString([], {
-                                  hour: 'numeric',
-                                  minute: '2-digit'
-                                })}`
-                              : 'Check for the latest version'}
-                    </div>
-                  </div>
-                  {updateAvailable ? (
                     <span
-                      className="px-3 py-1 rounded-full text-xs font-extrabold shrink-0"
-                      style={{
-                        backgroundColor: theme.accent400,
-                        color: theme.accentText
-                      }}
-                    >
-                      {isUpdatingApp ? 'Updating...' : 'Update'}
-                    </span>
-                  ) : (
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${
-                        isDarkMode
-                          ? 'bg-slate-800 text-slate-200'
-                          : 'bg-slate-100 text-slate-700'
+                      aria-hidden="true"
+                      className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                        isDarkMode ? '' : 'bg-slate-300'
                       }`}
+                      style={isDarkMode ? { backgroundColor: theme.accent400 } : undefined}
                     >
-                      {isCheckingUpdate ? 'Checking' : 'Check'}
+                      <span
+                        className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                          isDarkMode ? 'translate-x-5 bg-slate-950' : 'translate-x-0 bg-white'
+                        }`}
+                      />
                     </span>
+                  </button>
+
+                  {isAppOwner && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={accessMode === 'private'}
+                      aria-label="Toggle Private Club Mode"
+                      disabled={isUpdatingAccessMode}
+                      onClick={() => onSetAppAccessMode(accessMode === 'private' ? 'open' : 'private')}
+                      className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-60 ${rowInteractive}`}
+                    >
+                      {accessMode === 'private' ? (
+                        <Lock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                      ) : (
+                        <Unlock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-semibold truncate">Private Club Mode</div>
+                        <div className={`text-xs truncate ${rowMetaTone}`}>
+                          {isUpdatingAccessMode
+                            ? 'Updating access...'
+                            : accessMode === 'private'
+                              ? 'Invite only · Off allows open coach sign-ups'
+                              : 'Off · Open Coach Mode active'}
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                          accessMode === 'private'
+                            ? ''
+                            : isDarkMode
+                              ? 'bg-slate-700'
+                              : 'bg-slate-300'
+                        }`}
+                        style={
+                          accessMode === 'private'
+                            ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
+                            : undefined
+                        }
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                            accessMode === 'private'
+                              ? isDarkMode
+                                ? 'translate-x-5 bg-slate-950'
+                                : 'translate-x-5 bg-white'
+                              : 'translate-x-0 bg-white'
+                          }`}
+                        />
+                      </span>
+                    </button>
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenJttGuide();
-                  }}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                >
-                  <HelpCircle className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold truncate">Help</div>
-                    <div className={`text-xs truncate ${rowMetaTone}`}>
-                      Guidelines, weekly checklist &amp; terms
-                    </div>
-                  </div>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                </button>
-                <PWAInstallButton
-                  theme={theme}
-                  isDarkMode={isDarkMode}
-                  onInstalled={() => showToast('App installed!')}
-                />
+                </div>
               </div>
 
-              {/* Block 4: Separated Destructive Action Card */}
-              <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
-                <button
-                  type="button"
-                  aria-disabled={!isWorkspaceOwner}
-                  onClick={() => {
-                    if (!isWorkspaceOwner) return showToast('Head Coach only');
-                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                    onClose();
-                    openResetConfirmModal();
-                  }}
-                  className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
-                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-                  }`}
-                >
-                  <RotateCcw className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[15px] font-semibold truncate">Reset</div>
-                    <div className={`text-xs truncate ${rowMetaTone}`}>
-                      Log results, reset courts &amp; load next match
+              {/* Section 3: App & Data */}
+              <div className="space-y-1.5">
+                <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
+                  App &amp; Data
+                </h3>
+                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
+                  <button
+                    type="button"
+                    aria-disabled={!isWorkspaceOwner}
+                    onClick={() => navigateSection('backup')}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                      isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <Download className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">
+                      Backups &amp; Restore
+                    </span>
+                    {isWorkspaceOwner ? (
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    ) : (
+                      <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenJttGuide();
+                    }}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  >
+                    <HelpCircle className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[15px] font-semibold truncate">Help</div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>
+                        Guidelines, weekly checklist &amp; terms
+                      </div>
                     </div>
-                  </div>
-                  {isWorkspaceOwner ? (
                     <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                  ) : (
-                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-                  )}
-                </button>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isCheckingUpdate || isUpdatingApp}
+                    onClick={updateAvailable ? onApplyUpdate : onCheckForUpdates}
+                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-70 ${rowInteractive}`}
+                  >
+                    <RefreshCw
+                      className={`w-5 h-5 shrink-0 ${
+                        isCheckingUpdate || isUpdatingApp ? 'animate-spin' : ''
+                      } ${updateAvailable ? '' : rowIconTone}`}
+                      style={
+                        updateAvailable
+                          ? { color: isDarkMode ? theme.accent400 : theme.dark900 }
+                          : undefined
+                      }
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[15px] font-semibold truncate">
+                          {updateAvailable ? 'Update Ready' : 'App Updates'}
+                        </span>
+                        {updateAvailable && (
+                          <span
+                            aria-hidden="true"
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                          />
+                        )}
+                      </div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>
+                        {isUpdatingApp
+                          ? 'Installing latest version...'
+                          : updateAvailable
+                            ? 'Tap to load the newest version'
+                            : isCheckingUpdate
+                              ? 'Checking for updates...'
+                              : lastUpdateCheckAt
+                                ? `Up to date · Checked ${new Date(lastUpdateCheckAt).toLocaleTimeString([], {
+                                    hour: 'numeric',
+                                    minute: '2-digit'
+                                  })}`
+                                : 'Check for the latest version'}
+                      </div>
+                    </div>
+                    {updateAvailable ? (
+                      <span
+                        className="px-3 py-1 rounded-full text-xs font-extrabold shrink-0"
+                        style={{
+                          backgroundColor: theme.accent400,
+                          color: theme.accentText
+                        }}
+                      >
+                        {isUpdatingApp ? 'Updating...' : 'Update'}
+                      </span>
+                    ) : (
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 ${
+                          isDarkMode
+                            ? 'bg-slate-800 text-slate-200'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {isCheckingUpdate ? 'Checking' : 'Check'}
+                      </span>
+                    )}
+                  </button>
+
+                  <PWAInstallButton
+                    theme={theme}
+                    isDarkMode={isDarkMode}
+                    hideWhenInstalled
+                    onInstalled={() => showToast('App installed!')}
+                  />
+                </div>
               </div>
+
+              {/* Separated Destructive Action Card */}
+              <div className="pt-1">
+                <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
+                  <button
+                    type="button"
+                    aria-disabled={!isWorkspaceOwner}
+                    onClick={() => {
+                      if (!isWorkspaceOwner) return showToast('Head Coach only');
+                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
+                      onClose();
+                      openResetConfirmModal();
+                    }}
+                    className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                      isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                    }`}
+                  >
+                    <RotateCcw className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[15px] font-semibold truncate">Reset</div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>
+                        Log results, reset courts &amp; load next match
+                      </div>
+                    </div>
+                    {isWorkspaceOwner ? (
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    ) : (
+                      <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Quiet installed status footer (only when installed on home screen) */}
+              <PWAInstalledFooter isDarkMode={isDarkMode} />
             </div>
           )}
 

@@ -9,18 +9,48 @@ interface PWAInstallButtonProps {
   theme: AppTheme;
   isDarkMode: boolean;
   onInstalled?: () => void;
+  hideWhenInstalled?: boolean;
+}
+
+export function PWAInstalledFooter({ isDarkMode }: { isDarkMode: boolean }) {
+  const { isInstalled } = usePWAInstall();
+  const isOnline = useOnlineStatus();
+
+  if (!isInstalled) {
+    return null;
+  }
+
+  return (
+    <div
+      className={`pt-1 pb-0.5 px-2 flex items-center justify-center gap-1.5 text-xs ${
+        isDarkMode ? 'text-slate-400' : 'text-slate-500'
+      }`}
+    >
+      <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+      <span className="truncate">
+        {isOnline
+          ? 'Installed on home screen · Offline ready'
+          : 'Installed · Offline until reconnected'}
+      </span>
+    </div>
+  );
 }
 
 export function PWAInstallButton({
   theme,
   isDarkMode,
-  onInstalled
+  onInstalled,
+  hideWhenInstalled = false
 }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
   const [showGuide, setShowGuide] = useState(false);
 
   if (isInstalled) {
+    if (hideWhenInstalled) {
+      return null;
+    }
+
     return (
       <div className="w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left">
         <Check className="w-5 h-5 shrink-0 text-emerald-500" />
