@@ -55,6 +55,7 @@ interface HomeTabProps {
   setExportMessageMode: (mode: ExportMessageMode) => void;
   onOpenCourtSlotPicker: (courtId: string, slotIdx: number) => void;
   onOpenCourtScorecard: (courtId: string) => void;
+  isWorkspaceOwner?: boolean;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -211,6 +212,7 @@ export function HomeTab({
   setExportMessageMode,
   onOpenCourtSlotPicker,
   onOpenCourtScorecard,
+  isWorkspaceOwner = true,
   isDarkMode,
   theme,
   ui
@@ -363,13 +365,21 @@ export function HomeTab({
   };
 
   const primaryAction = isTeamLogged
-    ? {
-        text: 'Match logged — ready for the next match?',
-        cta: 'Reset',
-        icon: 'reset' as const,
-        isDestructive: false,
-        onClick: openResetConfirmModal
-      }
+    ? isWorkspaceOwner
+      ? {
+          text: 'Match logged — ready for the next match?',
+          cta: 'Reset',
+          icon: 'reset' as const,
+          isDestructive: false,
+          onClick: openResetConfirmModal
+        }
+      : {
+          text: 'Match logged — synced for Head Coach',
+          cta: 'History',
+          icon: 'arrow' as const,
+          isDestructive: false,
+          onClick: goSeasonHistory
+        }
     : activeStatus.isShortPlayers
       ? {
           text: `${activeTeam.name} is short ${activeStatus.playableMinPlayers - inCount} player${
@@ -787,7 +797,11 @@ export function HomeTab({
             <button
               type="button"
               onClick={openResetConfirmModal}
-              className={`min-h-[44px] px-2 -mr-2 text-xs font-bold transition hover:opacity-80 inline-flex items-center gap-1 ${subtleText}`}
+              aria-disabled={!isWorkspaceOwner || undefined}
+              title={!isWorkspaceOwner ? 'Head Coach only' : undefined}
+              className={`min-h-[44px] px-2 -mr-2 text-xs font-bold transition inline-flex items-center gap-1 ${subtleText} ${
+                isWorkspaceOwner ? 'hover:opacity-80' : 'opacity-45 cursor-not-allowed'
+              }`}
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -1230,8 +1244,14 @@ export function HomeTab({
                   <button
                     type="button"
                     onClick={openResetConfirmModal}
+                    aria-disabled={!isWorkspaceOwner || undefined}
+                    title={!isWorkspaceOwner ? 'Head Coach only' : undefined}
                     aria-label="Reset and prepare next match"
-                    {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+                    {...btnProps(
+                      'secondary',
+                      'sm',
+                      `whitespace-nowrap shrink-0${!isWorkspaceOwner ? ' opacity-45 cursor-not-allowed' : ''}`
+                    )}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Reset</span>

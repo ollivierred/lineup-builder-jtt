@@ -261,6 +261,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isWorkspaceOwner(ownerId) {
+      return isOwner(ownerId)
+        && isValidId(ownerId)
+        && exists(/databases/$(database)/documents/users/$(ownerId))
+        && get(/databases/$(database)/documents/users/$(ownerId)).data.ownerId == request.auth.uid;
+    }
+
     function isWorkspaceCoach(ownerId) {
       return isVerified()
         && isValidId(ownerId)
@@ -288,26 +295,15 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
+      allow update: if isOwner(userId)
         && isValidId(userId)
         && isValidUserWorkspace(incoming(), userId)
-        && existing().ownerId == userId
+        && existing().ownerId == request.auth.uid
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (
-          // Tier 1 (Owner): Update workspace settings, coach contacts, and co-coach editorEmails
-          (
-            request.auth.uid == userId
-            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'coachContacts', 'editorEmails', 'updatedByUid', 'updatedAt'])
-          ) ||
-          // Tier 2 (Invited Co-Coach): Update shared activeTeamId/templates/coachContacts only (cannot modify editorEmails or syncCode)
-          (
-            isListedEditor(existing())
-            && incoming().editorEmails == existing().editorEmails
-            && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'templates', 'coachContacts', 'updatedByUid', 'updatedAt'])
-          )
-        );
+        // Head Coach (Owner) only: workspace templates, coach contacts, syncCode, and co-coach editorEmails
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'coachContacts', 'editorEmails', 'updatedByUid', 'updatedAt']);
 
       allow delete: if isOwner(userId)
         && isValidId(userId)
@@ -339,26 +335,15 @@ service cloud.firestore {
             || (authEmail() in resource.data.editorEmails)
           );
 
-        allow create: if isVerified()
+        // Head Coach (Owner) only: create new teams in own workspace
+        allow create: if isOwner(userId)
           && isValidId(userId)
           && isValidId(teamId)
           && isValidTeamDocument(incoming(), userId, teamId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && parentExists()
-          && (
-            // Tier 1 (Owner): Create team in own workspace
-            (
-              request.auth.uid == userId
-              && parentDoc().ownerId == request.auth.uid
-            ) ||
-            // Tier 2 (Invited Co-Coach): Add team to shared workspace preserving parent editorEmails
-            (
-              parentDoc().ownerId == userId
-              && isListedEditor(parentDoc())
-              && incoming().editorEmails == parentDoc().editorEmails
-            )
-          );
+          && parentDoc().ownerId == request.auth.uid;
 
         allow update: if isVerified()
           && isValidId(userId)
@@ -371,19 +356,21 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && parentExists()
           && (
-            // Tier 1 (Owner): Update team data or sync co-coach editorEmails
+            // Tier 1 (Owner / Head Coach): Update all team data, schedule, RSVP link, deletedHistory, or co-coach editorEmails
             (
               request.auth.uid == userId
               && parentDoc().ownerId == request.auth.uid
               && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'updatedAt'])
             ) ||
-            // Tier 2 (Invited Co-Coach): Update team roster, lineups, scores, match info, schedule, RSVP poll, or history
+            // Tier 2 (Invited Co-Coach / Match-Day Coach Mode): Update match-day fields only (check-in, lineup, live scores, match log)
             (
               parentDoc().ownerId == userId
               && isListedEditor(parentDoc())
               && isListedEditor(existing())
               && incoming().editorEmails == existing().editorEmails
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'updatedByUid', 'updatedAt'])
+              && incoming().name == existing().name
+              && incoming().order == existing().order
+              && incoming().diff(existing()).affectedKeys().hasOnly(['matchInfo', 'players', 'courts', 'history', 'updatedByUid', 'updatedAt'])
             )
           );
 
@@ -723,13 +710,13 @@ service cloud.firestore {
       // Listing polls is strictly denied to prevent enumeration.
       allow list: if false;
 
-      // Only the workspace owner or an invited co-coach may create, update, or delete an RSVP poll.
+      // Only the Head Coach (workspace owner) may create, update, toggle, or delete an RSVP poll.
       allow create: if isVerified()
         && isValidPollToken(pollId)
         && isValidRsvpPoll(incoming(), pollId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isWorkspaceCoach(incoming().ownerId);
+        && isWorkspaceOwner(incoming().ownerId);
 
       allow update: if isVerified()
         && isValidPollToken(pollId)
@@ -740,11 +727,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'updatedAt'])
-        && isWorkspaceCoach(existing().ownerId);
+        && isWorkspaceOwner(existing().ownerId);
 
       allow delete: if isVerified()
         && isValidPollToken(pollId)
-        && isWorkspaceCoach(existing().ownerId);
+        && isWorkspaceOwner(existing().ownerId);
 
       // --- Subcollection: /rsvpPolls/{pollId}/responses/{playerId} ---
       match /responses/{playerId} {
@@ -791,7 +778,7 @@ service cloud.firestore {
           && isValidPollToken(pollId)
           && isValidId(playerId)
           && pollExists()
-          && isWorkspaceCoach(pollDoc().ownerId);
+          && isWorkspaceOwner(pollDoc().ownerId);
       }
     }
   }

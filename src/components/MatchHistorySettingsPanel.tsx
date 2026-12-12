@@ -9,28 +9,37 @@ import type {
   Team,
   UiStyles
 } from '../types';
-import { getDeletedMatchDaysLeft, pruneDeletedHistory, uid } from '../utils/storage';
+import { pruneDeletedHistory, uid } from '../utils/storage';
 import { computePlayerStats, computeSeasonRecord } from '../utils/teamHelpers';
 import {
   Check,
-  ChevronDown,
-  ChevronLeft,
   ChevronRight,
   History,
-  Plus,
-  RotateCcw,
   Trash,
-  Upload,
-  X
+  Upload
 } from './Icons';
-import { MatchDatePicker } from './MatchDatePicker';
 import { TennisLinkImportScreen } from './TennisLinkImportScreen';
+import { MatchHistoryDetailView } from './history/MatchHistoryDetailView';
+import { MatchHistoryEditDetailsView } from './history/MatchHistoryEditDetailsView';
+import { MatchHistoryEditLineupView } from './history/MatchHistoryEditLineupView';
+import type { HistoryDraftSlot } from './history/MatchHistoryEditLineupView';
+import { MatchHistoryPlayerDetailView } from './history/MatchHistoryPlayerDetailView';
+import type { InlinePlayerSlotEdit } from './history/MatchHistoryPlayerDetailView';
+import { MatchHistoryTrashView } from './history/MatchHistoryTrashView';
+import {
+  ALL_PRESET_COURTS,
+  COURT_PRESETS,
+  cleanScoreDigits,
+  formatResultText,
+  normalizeFormat
+} from './history/matchHistoryHelpers';
 
 interface MatchHistorySettingsPanelProps {
   appState: AppState;
   activeTeam: Team;
   updateActiveTeam: (updater: (t: Team) => Team) => void;
   selectTeam: (teamId: string) => void;
+  isWorkspaceOwner?: boolean;
   isViewOnlyMode: boolean;
   onUpdateMatch: (updated: MatchHistoryEntry) => void;
   onDeleteMatch: (matchId: string) => void;
@@ -54,149 +63,14 @@ type PanelScreen =
   | { type: 'import' }
   | { type: 'trash' };
 
-interface DraftSlot {
-  key: string;
-  playerId: string;
-  format: 'Doubles' | 'Singles' | 'Mixed';
-  court: string;
-  ourScore: string;
-  oppScore: string;
-}
-
-interface InlinePlayerSlotEdit {
-  matchId: string;
-  entryIndex: number;
-  format: 'Doubles' | 'Singles' | 'Mixed';
-  court: string;
-  ourScore: string;
-  oppScore: string;
-}
-
-const COURT_PRESETS: Record<'Doubles' | 'Singles' | 'Mixed', string[]> = {
-  Doubles: ['#1 Doubles', '#2 Doubles', '#3 Doubles', '#4 Doubles'],
-  Singles: ['#1 Singles', '#2 Singles', '#3 Singles', '#4 Singles'],
-  Mixed: ['#1 Mixed', '#2 Mixed']
-};
-
-const ALL_PRESET_COURTS = new Set([
-  ...COURT_PRESETS.Doubles,
-  ...COURT_PRESETS.Singles,
-  ...COURT_PRESETS.Mixed
-]);
-
-function normalizeFormat(raw?: string): 'Doubles' | 'Singles' | 'Mixed' {
-  if (raw === 'Singles') return 'Singles';
-  if (raw === 'Mixed') return 'Mixed';
-  return 'Doubles';
-}
-
-function formatShortTag(fmt: string): string {
-  if (fmt === 'Singles') return 'S';
-  if (fmt === 'Mixed') return 'Mx';
-  return 'D';
-}
-
-function cleanScoreDigits(raw: string): string {
-  return String(raw || '').replace(/[^0-9]/g, '').slice(0, 2);
-}
-
-function inferResultFromScore(scoreText: string): '' | 'W' | 'L' | 'T' | null {
-  const m = scoreText.trim().match(/^(\d+)\s*[-–]\s*(\d+)$/);
-  if (!m) return null;
-  const ours = parseInt(m[1], 10);
-  const theirs = parseInt(m[2], 10);
-  if (ours > theirs) return 'W';
-  if (ours < theirs) return 'L';
-  return 'T';
-}
-
-function formatResultText(
-  result: '' | 'W' | 'L' | 'T',
-  scoreSummary: string,
-  isDarkMode: boolean
-): { label: string; className: string } {
-  const scoreSuffix = scoreSummary ? ` ${scoreSummary}` : '';
-  if (result === 'W') {
-    return {
-      label: `W${scoreSuffix}`,
-      className: isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
-    };
-  }
-  if (result === 'L') {
-    return {
-      label: `L${scoreSuffix}`,
-      className: isDarkMode ? 'text-rose-400' : 'text-rose-700'
-    };
-  }
-  if (result === 'T') {
-    return {
-      label: `T${scoreSuffix}`,
-      className: isDarkMode ? 'text-amber-400' : 'text-amber-700'
-    };
-  }
-  return {
-    label: scoreSummary || 'No score',
-    className: isDarkMode ? 'text-slate-400' : 'text-slate-500'
-  };
-}
-
-function formatSlotScoreText(
-  ourScore: string | undefined,
-  oppScore: string | undefined,
-  isDarkMode: boolean
-): { label: string; className: string; hasScore: boolean } {
-  const ours = String(ourScore || '').trim();
-  const opp = String(oppScore || '').trim();
-  if (!ours && !opp) {
-    return {
-      label: '—',
-      className: isDarkMode ? 'text-slate-500' : 'text-slate-400',
-      hasScore: false
-    };
-  }
-  const oNum = parseInt(ours, 10);
-  const aNum = parseInt(opp, 10);
-  const label = ours && opp ? `${ours}-${opp}` : ours ? `${ours}-0` : `0-${opp}`;
-  if (!Number.isNaN(oNum) && !Number.isNaN(aNum)) {
-    if (oNum > aNum) {
-      return {
-        label,
-        className: isDarkMode ? 'text-emerald-400' : 'text-emerald-700',
-        hasScore: true
-      };
-    }
-    if (oNum < aNum) {
-      return {
-        label,
-        className: isDarkMode ? 'text-rose-400' : 'text-rose-700',
-        hasScore: true
-      };
-    }
-    return {
-      label,
-      className: isDarkMode ? 'text-amber-400' : 'text-amber-700',
-      hasScore: true
-    };
-  }
-  return {
-    label,
-    className: isDarkMode ? 'text-slate-200' : 'text-slate-800',
-    hasScore: true
-  };
-}
-
-function formatResultLong(result: '' | 'W' | 'L' | 'T'): string {
-  if (result === 'W') return 'Win';
-  if (result === 'L') return 'Loss';
-  if (result === 'T') return 'Tie';
-  return 'Unscored';
-}
+type DraftSlot = HistoryDraftSlot;
 
 export function MatchHistorySettingsPanel({
   appState,
   activeTeam,
   updateActiveTeam,
   selectTeam,
+  isWorkspaceOwner = true,
   isViewOnlyMode,
   onUpdateMatch,
   onDeleteMatch,
@@ -208,10 +82,9 @@ export function MatchHistorySettingsPanel({
   theme,
   ui
 }: MatchHistorySettingsPanelProps) {
+  const canEditHistory = isWorkspaceOwner && !isViewOnlyMode;
   const {
     cardSurface,
-    mutedSurface,
-    inputSurface,
     subtleText,
     dividerClass,
     segmentedTrack,
@@ -601,6 +474,7 @@ export function MatchHistorySettingsPanel({
       : null;
 
   const openEditDetails = (match: MatchHistoryEntry) => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     setDraftDate(match.date || '');
     setDraftOpponent(match.opponent || '');
@@ -612,6 +486,7 @@ export function MatchHistorySettingsPanel({
   };
 
   const openEditLineup = (match: MatchHistoryEntry) => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const nextSlots: DraftSlot[] = (match.entries || []).map((entry, idx) => ({
       key: `${entry.playerId}-${idx}-${uid('s')}`,
@@ -639,6 +514,7 @@ export function MatchHistorySettingsPanel({
   };
 
   const handleSaveDetails = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!activeMatch || screen.type !== 'edit-details') return;
 
@@ -654,6 +530,7 @@ export function MatchHistorySettingsPanel({
   };
 
   const handleSaveLineup = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!activeMatch || screen.type !== 'edit-lineup') return;
 
@@ -681,6 +558,7 @@ export function MatchHistorySettingsPanel({
   };
 
   const handleSaveInlinePlayerEdit = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!inlinePlayerEdit) return;
     const targetMatch = activeTeam.history.find((m) => m.id === inlinePlayerEdit.matchId);
@@ -709,6 +587,7 @@ export function MatchHistorySettingsPanel({
   };
 
   const moveMatch = (matchId: string, direction: -1 | 1) => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const idx = activeTeam.history.findIndex((m) => m.id === matchId);
     const targetIdx = idx + direction;
@@ -743,6 +622,7 @@ export function MatchHistorySettingsPanel({
   };
 
   const handleBulkRemoveSelected = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const idSet = new Set(selectedMatchIds);
     const removedMatches = activeTeam.history.filter((m) => idSet.has(m.id));
@@ -848,165 +728,29 @@ export function MatchHistorySettingsPanel({
     const totalMatches = activeTeam.history.length;
 
     return (
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div
-          className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setScreen({ type: 'detail', matchId: activeMatch.id })}
-            className={`min-h-[36px] px-1.5 -ml-1.5 inline-flex items-center gap-1 text-xs font-bold transition ${rowMetaTone}`}
-          >
-            <ChevronLeft className="w-4 h-4" />
-            <span>Match</span>
-          </button>
-          <div className="text-sm font-extrabold truncate">Edit Details</div>
-          <div className="w-14 shrink-0" />
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4">
-          <div className={`rounded-2xl p-4 space-y-3.5 ${groupCardBg}`}>
-            <div>
-              <label className={`text-xs font-semibold block ${rowMetaTone}`}>Date</label>
-              <MatchDatePicker
-                value={draftDate}
-                onChange={(nextDate) => setDraftDate(nextDate)}
-                teamCount={1}
-                inputSurface={inputSurface}
-                cardSurface={cardSurface}
-                isDarkMode={isDarkMode}
-                theme={theme}
-                btnProps={btnProps}
-              />
-            </div>
-
-            <div>
-              <label
-                className={`text-xs font-semibold block mb-1.5 ${rowMetaTone}`}
-                htmlFor="mh-opponent-input"
-              >
-                Opponent
-              </label>
-              <input
-                id="mh-opponent-input"
-                type="text"
-                value={draftOpponent}
-                onChange={(e) => setDraftOpponent(e.target.value)}
-                placeholder="Opponent team name"
-                className={`h-[42px] w-full px-3 rounded-xl border text-base sm:text-sm font-semibold ${inputSurface}`}
-              />
-            </div>
-
-            <div>
-              <div className={`text-xs font-semibold mb-1.5 ${rowMetaTone}`}>Site</div>
-              <div className={`p-1 rounded-xl grid grid-cols-2 gap-1 ${segmentedTrack}`}>
-                {(['Home', 'Away'] as const).map((ha) => (
-                  <button
-                    key={ha}
-                    type="button"
-                    onClick={() => setDraftHomeAway(ha)}
-                    {...segmentedTabProps(draftHomeAway === ha, 'py-2 text-xs font-extrabold')}
-                  >
-                    {ha}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label
-                className={`text-xs font-semibold block mb-1.5 ${rowMetaTone}`}
-                htmlFor="mh-score-input"
-              >
-                Score
-              </label>
-              <input
-                id="mh-score-input"
-                type="text"
-                inputMode="text"
-                value={draftScore}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setDraftScore(val);
-                  const inferred = inferResultFromScore(val);
-                  if (inferred) setDraftResult(inferred);
-                }}
-                placeholder="e.g. 28-23"
-                className={`h-[42px] w-full px-3 rounded-xl border text-base sm:text-sm font-semibold tabular-nums ${inputSurface}`}
-              />
-            </div>
-
-            <div>
-              <div className={`text-xs font-semibold mb-1.5 ${rowMetaTone}`}>Result</div>
-              <div className={`p-1 rounded-xl grid grid-cols-4 gap-1 ${segmentedTrack}`}>
-                {([
-                  ['', 'None'],
-                  ['W', 'Win'],
-                  ['L', 'Loss'],
-                  ['T', 'Tie']
-                ] as const).map(([val, label]) => (
-                  <button
-                    key={val || 'none'}
-                    type="button"
-                    onClick={() => setDraftResult(val)}
-                    {...segmentedTabProps(draftResult === val, 'py-2 text-xs font-extrabold')}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {totalMatches > 1 && matchIdx >= 0 && (
-            <div className={`rounded-2xl p-4 space-y-2.5 ${groupCardBg}`}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold">Order in History</span>
-                <span className={`text-xs font-semibold tabular-nums ${rowMetaTone}`}>
-                  {matchIdx + 1} of {totalMatches}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={matchIdx <= 0}
-                  onClick={() => moveMatch(activeMatch.id, -1)}
-                  {...btnProps('secondary', 'sm', 'w-full disabled:opacity-40')}
-                >
-                  Move Up
-                </button>
-                <button
-                  type="button"
-                  disabled={matchIdx >= totalMatches - 1}
-                  onClick={() => moveMatch(activeMatch.id, 1)}
-                  {...btnProps('secondary', 'sm', 'w-full disabled:opacity-40')}
-                >
-                  Move Down
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div
-          className={`px-3.5 pt-2.5 pb-[calc(0.75rem+max(0.75rem,env(safe-area-inset-bottom)))] border-t flex items-center gap-2 shrink-0 ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200/80 bg-white/95'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setScreen({ type: 'detail', matchId: activeMatch.id })}
-            {...btnProps('secondary', 'md', 'flex-1')}
-          >
-            Cancel
-          </button>
-          <button type="button" onClick={handleSaveDetails} {...btnProps('primary', 'md', 'flex-[2]')}>
-            Save Details
-          </button>
-        </div>
-      </div>
+      <MatchHistoryEditDetailsView
+        activeMatch={activeMatch}
+        matchIdx={matchIdx}
+        totalMatches={totalMatches}
+        draftDate={draftDate}
+        setDraftDate={setDraftDate}
+        draftOpponent={draftOpponent}
+        setDraftOpponent={setDraftOpponent}
+        draftHomeAway={draftHomeAway}
+        setDraftHomeAway={setDraftHomeAway}
+        draftScore={draftScore}
+        setDraftScore={setDraftScore}
+        draftResult={draftResult}
+        setDraftResult={setDraftResult}
+        moveMatch={moveMatch}
+        onCancel={() => setScreen({ type: 'detail', matchId: activeMatch.id })}
+        onSave={handleSaveDetails}
+        isDarkMode={isDarkMode}
+        theme={theme}
+        ui={ui}
+        groupCardBg={groupCardBg}
+        rowMetaTone={rowMetaTone}
+      />
     );
   }
 
@@ -1014,324 +758,33 @@ export function MatchHistorySettingsPanel({
   // SCREEN: EDIT LINEUP & COURTS
   // =========================================================================
   if (screen.type === 'edit-lineup' && activeMatch) {
-    const playedPlayerIds = new Set(draftSlots.map((s) => s.playerId));
-    const satOutAvailCount = activeTeam.players.filter(
-      (p) => !playedPlayerIds.has(p.id) && draftAvailableIds.includes(p.id)
-    ).length;
-    const unlistedSlots = draftSlots.filter((s) => !playerMap.has(s.playerId));
-
     return (
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div
-          className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setScreen({ type: 'detail', matchId: activeMatch.id })}
-            className={`min-h-[36px] px-1.5 -ml-1.5 inline-flex items-center gap-1 text-xs font-bold transition ${rowMetaTone}`}
-          >
-            <ChevronLeft className="w-4 h-4" />
-            <span>Match</span>
-          </button>
-          <div className="min-w-0 text-center">
-            <div className="text-sm font-extrabold truncate">Lineup &amp; Courts</div>
-            <div className={`text-[11px] font-medium tabular-nums ${rowMetaTone}`}>
-              {playedPlayerIds.size} played · {draftSlots.length}{' '}
-              {draftSlots.length === 1 ? 'slot' : 'slots'}
-              {satOutAvailCount > 0 ? ` · ${satOutAvailCount} sat out` : ''}
-            </div>
-          </div>
-          {draftSlots.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                setDraftSlots([]);
-                setCustomCourtKeys({});
-              }}
-              className={`min-h-[36px] px-1.5 -mr-1.5 text-xs font-bold ${rowMetaTone}`}
-            >
-              Clear
-            </button>
-          ) : (
-            <div className="w-12 shrink-0" />
-          )}
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3.5 space-y-3.5">
-          <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
-            {activeTeam.players.length === 0 ? (
-              <div className={`p-6 text-center text-xs ${rowMetaTone}`}>
-                No players on this team roster yet.
-              </div>
-            ) : (
-              <div className={`divide-y ${dividerClass}`}>
-                {activeTeam.players.map((player) => {
-                  const pSlots = draftSlots.filter((s) => s.playerId === player.id);
-                  const isPlayed = pSlots.length > 0;
-                  const isAvailSatOut = !isPlayed && draftAvailableIds.includes(player.id);
-
-                  return (
-                    <div key={player.id} className="px-3.5 py-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 flex items-center gap-1.5">
-                          <span className="text-sm font-bold truncate">{player.name}</span>
-                          {pSlots.length > 1 && (
-                            <span className={`text-xs font-semibold tabular-nums shrink-0 ${rowMetaTone}`}>
-                              · {pSlots.length} slots
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          {(['Doubles', 'Singles', 'Mixed'] as const).map((fmt) => {
-                            const active = pSlots.some((s) => s.format === fmt);
-                            return (
-                              <button
-                                key={fmt}
-                                type="button"
-                                onClick={() => togglePrimaryPlayerFormat(player.id, fmt)}
-                                aria-pressed={active}
-                                className={`min-w-[36px] h-9 px-2 rounded-lg text-xs font-extrabold transition border ${
-                                  active
-                                    ? 'border-transparent'
-                                    : isDarkMode
-                                      ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                                }`}
-                                style={
-                                  active
-                                    ? isDarkMode
-                                      ? { backgroundColor: theme.accent400, color: theme.accentText }
-                                      : { backgroundColor: theme.dark900, color: theme.accent400 }
-                                    : undefined
-                                }
-                              >
-                                {formatShortTag(fmt)}
-                              </button>
-                            );
-                          })}
-                          {isPlayed && (
-                            <button
-                              type="button"
-                              onClick={() => addExtraSlotForPlayer(player.id)}
-                              aria-label={`Add another court slot for ${player.name}`}
-                              className={`w-9 h-9 rounded-lg border inline-flex items-center justify-center transition ${
-                                isDarkMode
-                                  ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
-                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {isPlayed ? (
-                        <div className="space-y-1.5">
-                          {pSlots.map((slot, sIdx) => {
-                            const presets = COURT_PRESETS[slot.format];
-                            const isCustom = Boolean(customCourtKeys[slot.key]);
-                            const selectVal = isCustom
-                              ? '__custom__'
-                              : presets.includes(slot.court)
-                                ? slot.court
-                                : '';
-
-                            return (
-                              <div
-                                key={slot.key}
-                                className={`rounded-xl p-2 space-y-1.5 ${mutedSurface}`}
-                              >
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <div className="relative shrink-0">
-                                    <select
-                                      aria-label={`Format for ${player.name} slot ${sIdx + 1}`}
-                                      value={slot.format}
-                                      onChange={(e) =>
-                                        updateSlotFormat(slot.key, normalizeFormat(e.target.value))
-                                      }
-                                      className={`appearance-none h-9 pl-2.5 pr-6 rounded-lg border text-xs font-bold ${inputSurface}`}
-                                    >
-                                      <option value="Doubles">Doubles</option>
-                                      <option value="Singles">Singles</option>
-                                      <option value="Mixed">Mixed</option>
-                                    </select>
-                                    <ChevronDown className="w-3 h-3 text-slate-500 pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2" />
-                                  </div>
-
-                                  {!isCustom ? (
-                                    <div className="relative flex-1 min-w-[120px]">
-                                      <select
-                                        aria-label={`Court label for ${player.name} slot ${sIdx + 1}`}
-                                        value={selectVal}
-                                        onChange={(e) => {
-                                          const v = e.target.value;
-                                          if (v === '__custom__') {
-                                            setCustomCourtKeys((prev) => ({ ...prev, [slot.key]: true }));
-                                          } else {
-                                            updateSlotCourt(slot.key, v);
-                                          }
-                                        }}
-                                        className={`appearance-none h-9 w-full pl-2.5 pr-6 rounded-lg border text-xs font-semibold ${inputSurface}`}
-                                      >
-                                        <option value="">Any court</option>
-                                        {presets.map((preset) => (
-                                          <option key={preset} value={preset}>
-                                            {preset}
-                                          </option>
-                                        ))}
-                                        <option value="__custom__">Custom label...</option>
-                                      </select>
-                                      <ChevronDown className="w-3 h-3 text-slate-500 pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2" />
-                                    </div>
-                                  ) : (
-                                    <div className="flex items-center gap-1 flex-1 min-w-[125px]">
-                                      <input
-                                        type="text"
-                                        value={slot.court}
-                                        onChange={(e) => updateSlotCourt(slot.key, e.target.value)}
-                                        placeholder="Court label"
-                                        aria-label={`Custom court label for ${player.name}`}
-                                        className={`h-9 flex-1 min-w-0 px-2.5 rounded-lg border text-xs font-semibold ${inputSurface}`}
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setCustomCourtKeys((prev) => {
-                                            const next = { ...prev };
-                                            delete next[slot.key];
-                                            return next;
-                                          });
-                                          updateSlotCourt(slot.key, '');
-                                        }}
-                                        className={`text-xs font-bold px-1.5 ${rowMetaTone}`}
-                                      >
-                                        List
-                                      </button>
-                                    </div>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    onClick={() => removeSlotByKey(slot.key)}
-                                    aria-label={`Remove slot for ${player.name}`}
-                                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition ${
-                                      isDarkMode
-                                        ? 'text-slate-400 hover:bg-slate-800 hover:text-rose-400'
-                                        : 'text-slate-500 hover:bg-slate-200/70 hover:text-rose-600'
-                                    }`}
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-
-                                {/* Per-slot Court Score */}
-                                <div className="flex items-center justify-between gap-2 pt-0.5">
-                                  <span className={`text-[11px] font-semibold ${rowMetaTone}`}>
-                                    Court score
-                                  </span>
-                                  <div className="flex items-center gap-1.5">
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      value={slot.ourScore}
-                                      onChange={(e) => updateSlotScore(slot.key, 'ourScore', e.target.value)}
-                                      placeholder="Us"
-                                      aria-label={`Our score for ${player.name}`}
-                                      className={`w-12 h-8 px-2 rounded-lg border text-center text-xs font-bold tabular-nums ${inputSurface}`}
-                                    />
-                                    <span className={`text-xs font-bold ${rowMetaTone}`}>–</span>
-                                    <input
-                                      type="text"
-                                      inputMode="numeric"
-                                      value={slot.oppScore}
-                                      onChange={(e) => updateSlotScore(slot.key, 'oppScore', e.target.value)}
-                                      placeholder="Opp"
-                                      aria-label={`Opponent score for ${player.name}`}
-                                      className={`w-12 h-8 px-2 rounded-lg border text-center text-xs font-bold tabular-nums ${inputSurface}`}
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-xs ${rowMetaTone}`}>
-                            {isAvailSatOut ? 'Available · sat out' : 'Did not play'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => toggleAvailableNotPlayed(player.id)}
-                            className={`text-xs font-bold transition ${
-                              isAvailSatOut
-                                ? isDarkMode
-                                  ? 'text-amber-400'
-                                  : 'text-amber-700'
-                                : rowMetaTone
-                            }`}
-                          >
-                            {isAvailSatOut ? 'Mark Absent' : 'Mark Available'}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {unlistedSlots.length > 0 && (
-            <div className={`rounded-2xl p-3.5 space-y-2 ${groupCardBg}`}>
-              <div className={`text-xs font-semibold ${rowMetaTone}`}>
-                Former roster entries ({unlistedSlots.length})
-              </div>
-              <div className="space-y-1.5">
-                {unlistedSlots.map((slot) => (
-                  <div
-                    key={slot.key}
-                    className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs ${mutedSurface}`}
-                  >
-                    <span className="truncate font-semibold">
-                      Former player · {slot.format}
-                      {slot.court ? ` (${slot.court})` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeSlotByKey(slot.key)}
-                      className="text-rose-500 font-bold shrink-0"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div
-          className={`px-3.5 pt-2.5 pb-[calc(0.75rem+max(0.75rem,env(safe-area-inset-bottom)))] border-t flex items-center gap-2 shrink-0 ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200/80 bg-white/95'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setScreen({ type: 'detail', matchId: activeMatch.id })}
-            {...btnProps('secondary', 'md', 'flex-1')}
-          >
-            Cancel
-          </button>
-          <button type="button" onClick={handleSaveLineup} {...btnProps('primary', 'md', 'flex-[2]')}>
-            Save Lineup
-          </button>
-        </div>
-      </div>
+      <MatchHistoryEditLineupView
+        activeTeam={activeTeam}
+        playerMap={playerMap}
+        draftSlots={draftSlots}
+        draftAvailableIds={draftAvailableIds}
+        customCourtKeys={customCourtKeys}
+        setCustomCourtKeys={setCustomCourtKeys}
+        onClearSlots={() => {
+          setDraftSlots([]);
+          setCustomCourtKeys({});
+        }}
+        togglePrimaryPlayerFormat={togglePrimaryPlayerFormat}
+        addExtraSlotForPlayer={addExtraSlotForPlayer}
+        removeSlotByKey={removeSlotByKey}
+        updateSlotFormat={updateSlotFormat}
+        updateSlotCourt={updateSlotCourt}
+        updateSlotScore={updateSlotScore}
+        toggleAvailableNotPlayed={toggleAvailableNotPlayed}
+        onCancel={() => setScreen({ type: 'detail', matchId: activeMatch.id })}
+        onSave={handleSaveLineup}
+        isDarkMode={isDarkMode}
+        theme={theme}
+        ui={ui}
+        groupCardBg={groupCardBg}
+        rowMetaTone={rowMetaTone}
+      />
     );
   }
 
@@ -1339,7 +792,6 @@ export function MatchHistorySettingsPanel({
   // SCREEN: MATCH DETAIL (Clean read view + drill-downs to Edit or Remove)
   // =========================================================================
   if (screen.type === 'detail' && activeMatch) {
-    const res = formatResultText(activeMatch.result, activeMatch.scoreSummary, isDarkMode);
     const entries = activeMatch.entries || [];
     const playedIds = new Set(entries.map((e) => e.playerId));
     const availNotPlayed = (activeMatch.availablePlayerIds || [])
@@ -1367,151 +819,36 @@ export function MatchHistorySettingsPanel({
       }
     });
 
-    const isConfirmingRemove = confirmRemoveMatchId === activeMatch.id;
-
     return (
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div
-          className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setConfirmRemoveMatchId(null);
-              setScreen({ type: 'overview' });
-            }}
-            className={`min-h-[36px] px-1.5 -ml-1.5 inline-flex items-center gap-1 text-xs font-bold transition ${rowMetaTone}`}
-          >
-            <ChevronLeft className="w-4 h-4" />
-            <span>Matches</span>
-          </button>
-          <div className="text-sm font-extrabold truncate">Match Details</div>
-          <div className="w-16 shrink-0" />
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))]">
-          {/* Summary & Details Action */}
-          <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
-            <div className="px-4 py-4 space-y-1">
-              <div className="flex items-baseline justify-between gap-3">
-                <h3 className="text-base font-extrabold truncate">
-                  vs {activeMatch.opponent || 'Opponent'}
-                </h3>
-                <span className={`text-sm font-extrabold tabular-nums shrink-0 ${res.className}`}>
-                  {res.label}
-                </span>
-              </div>
-              <div className={`text-xs font-medium ${rowMetaTone}`}>
-                {activeMatch.date || 'Match Day'} · {activeMatch.homeAway || 'Home'} ·{' '}
-                {formatResultLong(activeMatch.result)}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => openEditDetails(activeMatch)}
-              className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2 text-left transition ${rowInteractive}`}
-            >
-              <span className="text-sm font-semibold">Edit Date, Score &amp; Order</span>
-              <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-            </button>
-          </div>
-
-          {/* Lineup & Courts */}
-          <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
-            <div className="px-4 py-3 flex items-center justify-between gap-2">
-              <span className="text-xs font-bold">Lineup &amp; Courts</span>
-              <span className={`text-xs font-medium tabular-nums ${rowMetaTone}`}>
-                {playedIds.size} played
-                {entries.length !== playedIds.size ? ` · ${entries.length} slots` : ''}
-              </span>
-            </div>
-
-            {entriesByPlayer.length === 0 ? (
-              <div className={`px-4 py-4 text-xs ${rowMetaTone}`}>
-                No players recorded for this match.
-              </div>
-            ) : (
-              entriesByPlayer.map(({ playerId, name, slots }) => (
-                <div
-                  key={playerId}
-                  className="px-4 py-3 flex items-center justify-between gap-3"
-                >
-                  <span className="text-sm font-semibold truncate">{name}</span>
-                  <span className={`text-xs font-medium text-right shrink-0 tabular-nums ${rowMetaTone}`}>
-                    {slots
-                      .map((s) => {
-                        const label = s.court || s.format;
-                        const score = formatSlotScoreText(s.ourScore, s.oppScore, isDarkMode);
-                        return score.hasScore ? `${label} (${score.label})` : label;
-                      })
-                      .join(' · ')}
-                  </span>
-                </div>
-              ))
-            )}
-
-            {availNotPlayed.length > 0 && (
-              <div className={`px-4 py-3 text-xs leading-relaxed ${rowMetaTone}`}>
-                <span className="font-semibold">Sat out (available):</span> {availNotPlayed.join(', ')}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => openEditLineup(activeMatch)}
-              className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2 text-left transition ${rowInteractive}`}
-            >
-              <span className="text-sm font-semibold">Edit Lineup &amp; Courts</span>
-              <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-            </button>
-          </div>
-
-          {/* Remove Match */}
-          <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
-            {isConfirmingRemove ? (
-              <div className="px-4 py-3 flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-rose-500">Move match to Recently Deleted?</span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmRemoveMatchId(null)}
-                    {...btnProps('secondary', 'sm')}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetId = activeMatch.id;
-                      onDeleteMatch(targetId);
-                      setConfirmRemoveMatchId(null);
-                      setScreen({ type: 'overview' });
-                    }}
-                    {...btnProps('destructive', 'sm')}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                  setConfirmRemoveMatchId(activeMatch.id);
-                }}
-                className={`w-full min-h-[50px] px-4 py-3 flex items-center gap-2.5 text-left text-rose-500 transition ${rowInteractive}`}
-              >
-                <Trash className="w-4 h-4 shrink-0" />
-                <span className="text-sm font-semibold">Remove Match</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+      <MatchHistoryDetailView
+        activeMatch={activeMatch}
+        entries={entries}
+        playedCount={playedIds.size}
+        entriesByPlayer={entriesByPlayer}
+        availNotPlayed={availNotPlayed}
+        isConfirmingRemove={confirmRemoveMatchId === activeMatch.id}
+        onBack={() => {
+          setConfirmRemoveMatchId(null);
+          setScreen({ type: 'overview' });
+        }}
+        onEditDetails={openEditDetails}
+        onEditLineup={openEditLineup}
+        onRequestRemove={(matchId) => setConfirmRemoveMatchId(matchId)}
+        onCancelRemove={() => setConfirmRemoveMatchId(null)}
+        onConfirmRemove={(targetId) => {
+          onDeleteMatch(targetId);
+          setConfirmRemoveMatchId(null);
+          setScreen({ type: 'overview' });
+        }}
+        isWorkspaceOwner={isWorkspaceOwner}
+        isViewOnlyMode={isViewOnlyMode}
+        showToast={showToast}
+        isDarkMode={isDarkMode}
+        ui={ui}
+        groupCardBg={groupCardBg}
+        rowInteractive={rowInteractive}
+        rowMetaTone={rowMetaTone}
+      />
     );
   }
 
@@ -1533,248 +870,29 @@ export function MatchHistorySettingsPanel({
       gamesWon: 0
     };
 
-    const playedRows: Array<{
-      rowKey: string;
-      match: MatchHistoryEntry;
-      entryIndex: number;
-      entry: MatchHistoryPlayerEntry;
-    }> = [];
-
-    activeTeam.history.forEach((match) => {
-      (match.entries || []).forEach((entry, entryIndex) => {
-        if (entry.playerId === player.id) {
-          playedRows.push({
-            rowKey: `${match.id}-${entryIndex}`,
-            match,
-            entryIndex,
-            entry
-          });
-        }
-      });
-    });
-
-    const formatBreakdownParts = [`${s.doubles}D`, `${s.singles}S`];
-    if (s.mixed > 0) formatBreakdownParts.push(`${s.mixed}Mx`);
-    formatBreakdownParts.push(`${s.timesOut} out`);
-
     return (
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div
-          className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setInlinePlayerEdit(null);
-              setScreen({ type: 'overview' });
-            }}
-            className={`min-h-[36px] px-1.5 -ml-1.5 inline-flex items-center gap-1 text-xs font-bold transition ${rowMetaTone}`}
-          >
-            <ChevronLeft className="w-4 h-4" />
-            <span>Stats</span>
-          </button>
-          <div className="text-sm font-extrabold truncate">{player.name}</div>
-          <div className="w-12 shrink-0" />
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))]">
-          {/* Player Summary Metrics */}
-          <div className={`rounded-2xl overflow-hidden grid grid-cols-2 divide-x ${groupCardBg} ${dividerClass}`}>
-            <div className="px-4 py-3.5">
-              <div
-                className="text-2xl font-extrabold leading-tight tabular-nums"
-                style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-              >
-                {s.gamesWon}
-              </div>
-              <div className={`text-xs font-semibold mt-0.5 ${rowMetaTone}`}>Total Games Won</div>
-            </div>
-            <div className="px-4 py-3.5">
-              <div className="text-2xl font-extrabold leading-tight tabular-nums">
-                {s.totalPlayed}
-              </div>
-              <div className={`text-xs font-semibold mt-0.5 tabular-nums ${rowMetaTone}`}>
-                {formatBreakdownParts.join(' · ')}
-              </div>
-            </div>
-          </div>
-
-          {/* Player's Played Matches: Opponent · Format · Score */}
-          <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
-            {playedRows.length === 0 ? (
-              <div className={`p-6 text-center text-xs ${rowMetaTone}`}>
-                No matches played yet.
-              </div>
-            ) : (
-              playedRows.map(({ rowKey, match, entryIndex, entry }) => {
-                const isEditingThis =
-                  inlinePlayerEdit?.matchId === match.id &&
-                  inlinePlayerEdit?.entryIndex === entryIndex;
-                const slotScore = formatSlotScoreText(entry.ourScore, entry.oppScore, isDarkMode);
-                const formatLabel = entry.court ? entry.court : entry.format || 'Doubles';
-
-                if (isEditingThis && inlinePlayerEdit) {
-                  const presets = COURT_PRESETS[inlinePlayerEdit.format];
-                  const selectCourtVal = presets.includes(inlinePlayerEdit.court)
-                    ? inlinePlayerEdit.court
-                    : '';
-
-                  return (
-                    <div key={rowKey} className="px-4 py-3.5 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="text-sm font-bold truncate">
-                          vs {match.opponent || 'Opponent'}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setInlinePlayerEdit(null)}
-                          className={`text-xs font-bold shrink-0 ${rowMetaTone}`}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="relative">
-                          <select
-                            aria-label="Format"
-                            value={inlinePlayerEdit.format}
-                            onChange={(e) => {
-                              const nextFmt = normalizeFormat(e.target.value);
-                              setInlinePlayerEdit((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      format: nextFmt,
-                                      court: COURT_PRESETS[nextFmt].includes(prev.court)
-                                        ? prev.court
-                                        : ''
-                                    }
-                                  : null
-                              );
-                            }}
-                            className={`appearance-none h-9 w-full pl-2.5 pr-6 rounded-lg border text-xs font-bold ${inputSurface}`}
-                          >
-                            <option value="Doubles">Doubles</option>
-                            <option value="Singles">Singles</option>
-                            <option value="Mixed">Mixed</option>
-                          </select>
-                          <ChevronDown className="w-3 h-3 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-                        </div>
-
-                        <div className="relative">
-                          <select
-                            aria-label="Lineup position"
-                            value={selectCourtVal}
-                            onChange={(e) =>
-                              setInlinePlayerEdit((prev) =>
-                                prev ? { ...prev, court: e.target.value } : null
-                              )
-                            }
-                            className={`appearance-none h-9 w-full pl-2.5 pr-6 rounded-lg border text-xs font-semibold ${inputSurface}`}
-                          >
-                            <option value="">Any court</option>
-                            {presets.map((preset) => (
-                              <option key={preset} value={preset}>
-                                {preset}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-3 h-3 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-xs font-semibold ${rowMetaTone}`}>Score</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            autoFocus
-                            value={inlinePlayerEdit.ourScore}
-                            onChange={(e) =>
-                              setInlinePlayerEdit((prev) =>
-                                prev ? { ...prev, ourScore: cleanScoreDigits(e.target.value) } : null
-                              )
-                            }
-                            placeholder="Us"
-                            aria-label="Games won"
-                            className={`w-12 h-9 px-2 rounded-lg border text-center text-sm font-bold tabular-nums ${inputSurface}`}
-                          />
-                          <span className={`text-xs font-bold ${rowMetaTone}`}>–</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={inlinePlayerEdit.oppScore}
-                            onChange={(e) =>
-                              setInlinePlayerEdit((prev) =>
-                                prev ? { ...prev, oppScore: cleanScoreDigits(e.target.value) } : null
-                              )
-                            }
-                            placeholder="Opp"
-                            aria-label="Opponent games"
-                            className={`w-12 h-9 px-2 rounded-lg border text-center text-sm font-bold tabular-nums ${inputSurface}`}
-                          />
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={handleSaveInlinePlayerEdit}
-                          {...btnProps('primary', 'sm')}
-                        >
-                          Save
-                        </button>
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <button
-                    key={rowKey}
-                    type="button"
-                    onClick={() => {
-                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                      setInlinePlayerEdit({
-                        matchId: match.id,
-                        entryIndex,
-                        format: normalizeFormat(entry.format),
-                        court: entry.court || '',
-                        ourScore: entry.ourScore || '',
-                        oppScore: entry.oppScore || ''
-                      });
-                    }}
-                    className={`w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[15px] font-bold truncate">
-                        vs {match.opponent || 'Opponent'}
-                      </div>
-                      <div className={`text-xs mt-0.5 truncate ${rowMetaTone}`}>
-                        {formatLabel}
-                      </div>
-                    </div>
-
-                    <span
-                      className={`text-sm font-extrabold tabular-nums shrink-0 ${slotScore.className}`}
-                    >
-                      {slotScore.label}
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-
-          {playedRows.length > 0 && !isViewOnlyMode && (
-            <p className={`px-1 text-[11px] text-center ${rowMetaTone}`}>
-              Tap a match to update {player.name.split(' ')[0]}&rsquo;s format or court score.
-            </p>
-          )}
-        </div>
-      </div>
+      <MatchHistoryPlayerDetailView
+        player={player}
+        stats={s}
+        history={activeTeam.history}
+        inlinePlayerEdit={inlinePlayerEdit}
+        setInlinePlayerEdit={setInlinePlayerEdit}
+        onSaveInlinePlayerEdit={handleSaveInlinePlayerEdit}
+        onBack={() => {
+          setInlinePlayerEdit(null);
+          setScreen({ type: 'overview' });
+        }}
+        isWorkspaceOwner={isWorkspaceOwner}
+        isViewOnlyMode={isViewOnlyMode}
+        canEditHistory={canEditHistory}
+        showToast={showToast}
+        isDarkMode={isDarkMode}
+        theme={theme}
+        ui={ui}
+        groupCardBg={groupCardBg}
+        rowInteractive={rowInteractive}
+        rowMetaTone={rowMetaTone}
+      />
     );
   }
 
@@ -1801,84 +919,17 @@ export function MatchHistorySettingsPanel({
   // =========================================================================
   if (screen.type === 'trash') {
     return (
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div
-          className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setScreen({ type: 'overview' })}
-            className={`min-h-[36px] px-1.5 -ml-1.5 inline-flex items-center gap-1 text-xs font-bold transition ${rowMetaTone}`}
-          >
-            <ChevronLeft className="w-4 h-4" />
-            <span>Matches</span>
-          </button>
-          <div className="text-sm font-extrabold truncate">Recently Deleted</div>
-          {deletedMatches.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                onEmptyDeletedMatches();
-                setScreen({ type: 'overview' });
-              }}
-              className="min-h-[36px] px-1.5 -mr-1.5 text-xs font-bold text-rose-500"
-            >
-              Empty
-            </button>
-          ) : (
-            <div className="w-12 shrink-0" />
-          )}
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))]">
-          {deletedMatches.length === 0 ? (
-            <div className={`rounded-2xl p-6 text-center text-xs ${groupCardBg} ${rowMetaTone}`}>
-              Recently Deleted is empty.
-            </div>
-          ) : (
-            <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
-              {deletedMatches.map((dm) => {
-                const daysLeft = getDeletedMatchDaysLeft(dm.deletedAt);
-                return (
-                  <div
-                    key={dm.id}
-                    className="px-4 py-3 flex items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-bold truncate">
-                        vs {dm.opponent || 'Opponent'}
-                      </div>
-                      <div className={`text-xs mt-0.5 tabular-nums ${rowMetaTone}`}>
-                        {dm.date || 'Match Day'} · {daysLeft}d left
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onRestoreDeletedMatch(dm.id)}
-                        {...btnProps('secondary', 'sm')}
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Restore</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onPermanentlyDeleteMatch(dm.id)}
-                        aria-label="Delete permanently"
-                        {...btnProps('destructive', 'icon')}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+      <MatchHistoryTrashView
+        deletedMatches={deletedMatches}
+        onBack={() => setScreen({ type: 'overview' })}
+        onRestoreDeletedMatch={onRestoreDeletedMatch}
+        onPermanentlyDeleteMatch={onPermanentlyDeleteMatch}
+        onEmptyDeletedMatches={onEmptyDeletedMatches}
+        isDarkMode={isDarkMode}
+        ui={ui}
+        groupCardBg={groupCardBg}
+        rowMetaTone={rowMetaTone}
+      />
     );
   }
 
@@ -2042,12 +1093,14 @@ export function MatchHistorySettingsPanel({
                 <History className={`w-6 h-6 mx-auto ${rowMetaTone}`} />
                 <div className="text-sm font-bold">No Matches Logged</div>
                 <p className={`text-xs leading-relaxed ${rowMetaTone}`}>
-                  Logged matches will appear here for viewing, editing, or removal.
+                  {isWorkspaceOwner
+                    ? 'Logged matches will appear here for viewing, editing, or removal.'
+                    : 'Logged matches will appear here for viewing.'}
                 </p>
               </div>
             ) : (
               <div className="space-y-2">
-                {!isViewOnlyMode && (
+                {canEditHistory && (
                   <div className="px-1 flex items-center justify-between gap-2 min-h-[28px]">
                     {isSelectingMatches ? (
                       <>
@@ -2162,23 +1215,33 @@ export function MatchHistorySettingsPanel({
               <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
                 <button
                   type="button"
+                  aria-disabled={!isWorkspaceOwner}
                   onClick={() => {
+                    if (!isWorkspaceOwner) return showToast('Head Coach only');
                     if (isViewOnlyMode) return showToast('View-Only Mode is active');
                     setScreen({ type: 'import' });
                   }}
-                  className={`w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
+                  className={`w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left transition ${
+                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                  }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Upload className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                     <span className="text-sm font-semibold truncate">Import TennisLink</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className={`text-xs font-medium ${rowMetaTone}`}>Screenshots or text</span>
-                    <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />
+                    {isWorkspaceOwner ? (
+                      <>
+                        <span className={`text-xs font-medium ${rowMetaTone}`}>Screenshots or text</span>
+                        <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />
+                      </>
+                    ) : (
+                      <span className={`text-xs font-semibold ${rowMetaTone}`}>Head Coach</span>
+                    )}
                   </div>
                 </button>
 
-                {deletedMatches.length > 0 && (
+                {isWorkspaceOwner && deletedMatches.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setScreen({ type: 'trash' })}

@@ -28,19 +28,14 @@ export const sanitizeEditorEmails = (emails: unknown): string[] => {
 };
 
 export const computeWorkspaceMetaSignature = (state: AppState, isOwner: boolean): string =>
-  JSON.stringify(
-    isOwner
-      ? {
-          activeTeamId: state.activeTeamId,
-          syncCode: state.syncCode,
-          templates: state.templates,
-          coachContacts: state.coachContacts || []
-        }
-      : {
-          templates: state.templates,
-          coachContacts: state.coachContacts || []
-        }
-  );
+  isOwner
+    ? JSON.stringify({
+        activeTeamId: state.activeTeamId,
+        syncCode: state.syncCode,
+        templates: state.templates,
+        coachContacts: state.coachContacts || []
+      })
+    : 'editor';
 
 export const computeTeamSignature = (team: Team, order: number): string =>
   JSON.stringify({

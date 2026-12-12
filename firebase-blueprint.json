@@ -666,13 +666,13 @@
       "schema": {
         "$ref": "#/entities/UserWorkspace"
       },
-      "description": "Workspace root readable and editable by the owner and invited co-coaches; only the owner may manage co-coach access."
+      "description": "Workspace root readable by owner and invited co-coaches; only the Head Coach (owner) may update templates, coachContacts, or editorEmails."
     },
     "/users/{userId}/teams/{teamId}": {
       "schema": {
         "$ref": "#/entities/TeamDocument"
       },
-      "description": "Teams subcollection readable and editable by the owner and invited co-coaches; only the owner may delete teams or change editorEmails."
+      "description": "Teams subcollection readable by owner and invited co-coaches; invited co-coaches may only update match-day fields (matchInfo, players, courts, history), while only the Head Coach may create/delete teams or modify name, order, schedule, rsvpPollId, deletedHistory, or editorEmails."
     },
     "/users/{userId}/pushTokens/{tokenId}": {
       "schema": {
@@ -702,13 +702,13 @@
       "schema": {
         "$ref": "#/entities/RsvpPoll"
       },
-      "description": "Public-by-token RSVP poll metadata (zero PII). Only workspace owner or invited co-coaches may create, update, or delete."
+      "description": "Public-by-token RSVP poll metadata (zero PII). Only the Head Coach (workspace owner) may create, update, toggle, or delete."
     },
     "/rsvpPolls/{pollId}/responses/{playerId}": {
       "schema": {
         "$ref": "#/entities/RsvpResponse"
       },
-      "description": "Parent availability responses writable without login for valid roster IDs while poll is open; readable only by workspace owner or invited co-coaches."
+      "description": "Parent availability responses writable without login for valid roster IDs while poll is open; readable by workspace owner and invited co-coaches, deletable by owner only."
     }
   }
 }

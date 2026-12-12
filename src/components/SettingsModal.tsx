@@ -22,11 +22,9 @@ import {
 import { applyPhonesToPlayer, extractPhonesFromText } from '../utils/phoneDirectory';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Cloud,
   Download,
   GoogleDrive,
@@ -41,7 +39,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Share,
   Sun,
   Trash,
   Upload,
@@ -51,6 +48,10 @@ import {
 import { GoogleDriveImportPanel } from './GoogleDriveImportPanel';
 import { MatchHistorySettingsPanel } from './MatchHistorySettingsPanel';
 import { PWAInstallButton } from './PWAControls';
+import { SettingsBackupSection } from './settings/SettingsBackupSection';
+import { SettingsSyncSection } from './settings/SettingsSyncSection';
+import { SettingsTeamsSection } from './settings/SettingsTeamsSection';
+import { SettingsTemplatesSection } from './settings/SettingsTemplatesSection';
 
 interface SettingsModalProps {
   appState: AppState;
@@ -195,7 +196,7 @@ export function SettingsModal({
   onLeaveSharedWorkspace,
   pendingDeletePlayerId,
   setPendingDeletePlayerId,
-  pendingDeleteTeamId,
+  pendingDeleteTeamId: _pendingDeleteTeamId,
   setPendingDeleteTeamId,
   settingsFileError,
   setSettingsFileError,
@@ -226,7 +227,7 @@ export function SettingsModal({
   theme,
   ui
 }: SettingsModalProps) {
-  const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
+  const { cardSurface, inputSurface, subtleText, dividerClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
   const [newPlayerPhone, setNewPlayerPhone] = useState('');
   const [editingPhonePlayerId, setEditingPhonePlayerId] = useState<string | null>(null);
@@ -234,12 +235,6 @@ export function SettingsModal({
   const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
   const [isDriveImportOpen, setIsDriveImportOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
-
-  const templateTabs: Array<[TemplateKey, string]> = [
-    ['availability', '1. Availability'],
-    ['followup', '2. Follow-Up'],
-    ['lineup', '3. Lineup']
-  ];
 
   // Harmonized with the rest of the app's exact canvas, cardSurface, and border tokens
   const sheetBg = isDarkMode
@@ -253,7 +248,14 @@ export function SettingsModal({
   const rowIconTone = isDarkMode ? 'text-slate-300' : 'text-slate-600';
   const rowMetaTone = subtleText;
 
+  const isOwnerLockedTab = (tab: SettingsTab): boolean =>
+    !isWorkspaceOwner && (tab === 'roster' || tab === 'templates' || tab === 'teams' || tab === 'backup');
+
   const navigateSection = (tab: SettingsTab) => {
+    if (isOwnerLockedTab(tab)) {
+      showToast('Head Coach only');
+      return;
+    }
     setSettingsTab(tab);
     setPendingDeletePlayerId(null);
     setPendingDeleteTeamId(null);
@@ -271,6 +273,7 @@ export function SettingsModal({
   };
 
   const addPlayer = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const clean = newPlayerName.trim();
     if (!clean) return showToast('Enter a player name');
@@ -294,6 +297,7 @@ export function SettingsModal({
   };
 
   const savePlayerPhones = (playerId: string) => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const expanded = editingPhonesDraft.flatMap((val) => {
       const extracted = extractPhonesFromText(val);
@@ -316,6 +320,7 @@ export function SettingsModal({
   };
 
   const createTeam = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const clean = newTeamName.trim();
     if (!clean) return showToast('Enter a team name');
@@ -375,7 +380,9 @@ export function SettingsModal({
   const activeSeasonRecord = computeSeasonRecord(activeTeam);
   const matchHistorySubtitle =
     activeSeasonRecord.total === 0
-      ? 'View & edit match logs'
+      ? isWorkspaceOwner
+        ? 'View & edit match logs'
+        : 'View match logs & player stats'
       : `${activeSeasonRecord.wins}-${activeSeasonRecord.losses}${activeSeasonRecord.ties > 0 ? `-${activeSeasonRecord.ties}` : ''} · ${activeSeasonRecord.total} logged`;
 
   const isHub = settingsTab === 'hub';
@@ -510,36 +517,64 @@ export function SettingsModal({
                 </button>
               )}
 
+              {/* Match-Day Coach quiet scope note */}
+              {!isWorkspaceOwner && (
+                <p className={`px-1 text-xs font-medium ${rowMetaTone}`}>
+                  Match-Day Coach · Setup items below are managed by the Head Coach.
+                </p>
+              )}
+
               {/* Block 3: Unified Grouped Settings Menu List */}
               <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
                 <button
                   type="button"
+                  aria-disabled={!isWorkspaceOwner}
                   onClick={() => navigateSection('roster')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                  }`}
                 >
                   <Users className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Roster &amp; Contacts</span>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  {isWorkspaceOwner ? (
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  ) : (
+                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                  )}
                 </button>
 
                 <button
                   type="button"
+                  aria-disabled={!isWorkspaceOwner}
                   onClick={() => navigateSection('templates')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                  }`}
                 >
                   <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Message Templates</span>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  {isWorkspaceOwner ? (
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  ) : (
+                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                  )}
                 </button>
 
                 <button
                   type="button"
+                  aria-disabled={!isWorkspaceOwner}
                   onClick={() => navigateSection('teams')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                  }`}
                 >
                   <LayoutGrid className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Teams</span>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  {isWorkspaceOwner ? (
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  ) : (
+                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                  )}
                 </button>
 
                 <button
@@ -559,12 +594,19 @@ export function SettingsModal({
 
                 <button
                   type="button"
+                  aria-disabled={!isWorkspaceOwner}
                   onClick={() => navigateSection('backup')}
-                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                  }`}
                 >
                   <Download className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Backups &amp; Restore</span>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  {isWorkspaceOwner ? (
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  ) : (
+                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                  )}
                 </button>
 
                 <button
@@ -734,12 +776,16 @@ export function SettingsModal({
               <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
                 <button
                   type="button"
+                  aria-disabled={!isWorkspaceOwner}
                   onClick={() => {
+                    if (!isWorkspaceOwner) return showToast('Head Coach only');
                     if (isViewOnlyMode) return showToast('View-Only Mode is active');
                     onClose();
                     openResetConfirmModal();
                   }}
-                  className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
+                  }`}
                 >
                   <RotateCcw className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                   <div className="flex-1 min-w-0">
@@ -748,7 +794,11 @@ export function SettingsModal({
                       Log results, reset courts &amp; load next match
                     </div>
                   </div>
-                  <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  {isWorkspaceOwner ? (
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  ) : (
+                    <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
+                  )}
                 </button>
               </div>
             </div>
@@ -1169,676 +1219,95 @@ export function SettingsModal({
 
           {/* 2. TEMPLATES DETAIL VIEW */}
           {settingsTab === 'templates' && (
-            <div className="p-4 pb-[calc(1rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 flex flex-col space-y-3.5">
-              <div
-                role="tablist"
-                aria-label="Template types"
-                className={`grid grid-cols-3 p-1 rounded-xl gap-1 shrink-0 ${segmentedTrack}`}
-              >
-                {templateTabs.map(([id, lbl]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={settingsTemplateTab === id}
-                    onClick={() => setSettingsTemplateTab(id)}
-                    {...segmentedTabProps(settingsTemplateTab === id, 'py-2 px-1 text-xs truncate')}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-
-              <div className={`flex-1 min-h-0 flex flex-col rounded-2xl overflow-hidden ${groupCardBg}`}>
-                <div
-                  className={`px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0 ${
-                    isDarkMode ? 'border-slate-800' : 'border-slate-200/70'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-extrabold truncate">
-                      {settingsTemplateTab === 'availability'
-                        ? 'Availability Text'
-                        : settingsTemplateTab === 'followup'
-                          ? 'Follow-Up Text'
-                          : 'Lineup Text'}
-                    </h3>
-                    <p className={`text-xs leading-snug ${rowMetaTone}`}>
-                      {settingsTemplateTab === 'availability'
-                        ? 'Initial availability check-in message'
-                        : settingsTemplateTab === 'followup'
-                          ? 'Reminder message for unanswered players'
-                          : 'Outgoing match lineup & subs message'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => resetTemplateToDefault(settingsTemplateTab)}
-                    {...btnProps('secondary', 'sm', 'shrink-0')}
-                  >
-                    Reset
-                  </button>
-                </div>
-
-                <div className="p-3 flex-1 min-h-0 flex flex-col">
-                  <textarea
-                    aria-label="Message template editor"
-                    readOnly={isViewOnlyMode}
-                    value={appState.templates[settingsTemplateTab] || ''}
-                    onChange={(e) => {
-                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                      const val = e.target.value;
-                      setAppState((prev) => ({
-                        ...prev,
-                        templates: { ...prev.templates, [settingsTemplateTab]: val }
-                      }));
-                    }}
-                    className={`flex-1 min-h-0 w-full p-3 rounded-xl border text-base sm:text-sm font-mono leading-relaxed resize-none ${inputSurface}`}
-                  />
-                </div>
-
-                <div
-                  className={`px-4 py-3 border-t shrink-0 space-y-1.5 ${
-                    isDarkMode ? 'border-slate-800' : 'border-slate-200/70'
-                  }`}
-                >
-                  <div className={`text-[11px] font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                    Available Tags (tap to insert)
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {[
-                      '[First Name]',
-                      '[Full Name]',
-                      '[<First Name/>]',
-                      '[Team]',
-                      '[Opponent]',
-                      '[Date]',
-                      '[Location]',
-                      '[Home/Away]',
-                      '[Check-In]',
-                      '[RSVP Link]',
-                      '[Lineup]',
-                      '[Subs]'
-                    ].map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => {
-                          if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                          setAppState((prev) => {
-                            const cur = prev.templates[settingsTemplateTab] || '';
-                            const sep = cur && !/\s$/.test(cur) ? ' ' : '';
-                            return {
-                              ...prev,
-                              templates: { ...prev.templates, [settingsTemplateTab]: `${cur}${sep}${tag}` }
-                            };
-                          });
-                        }}
-                        className={`px-2 py-0.5 rounded-md border text-xs font-mono font-semibold hover:opacity-80 active:scale-95 transition ${mutedSurface}`}
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <SettingsTemplatesSection
+              appState={appState}
+              setAppState={setAppState}
+              settingsTemplateTab={settingsTemplateTab}
+              setSettingsTemplateTab={setSettingsTemplateTab}
+              resetTemplateToDefault={resetTemplateToDefault}
+              isViewOnlyMode={isViewOnlyMode}
+              showToast={showToast}
+              isDarkMode={isDarkMode}
+              ui={ui}
+              groupCardBg={groupCardBg}
+              rowMetaTone={rowMetaTone}
+            />
           )}
 
           {/* 3. TEAMS DETAIL VIEW */}
           {settingsTab === 'teams' && (
-            <div className="p-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
-              <div className={`rounded-2xl p-4 space-y-2 ${groupCardBg}`}>
-                <label htmlFor="active-team-name-input" className="block text-sm font-extrabold">
-                  Active Team Name
-                </label>
-                <input
-                  id="active-team-name-input"
-                  type="text"
-                  readOnly={isViewOnlyMode}
-                  value={activeTeam.name}
-                  onChange={(e) => {
-                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                    updateActiveTeam((t) => ({ ...t, name: e.target.value }));
-                  }}
-                  className={`w-full px-3 py-2.5 rounded-xl border text-base sm:text-sm font-bold ${inputSurface}`}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <div className={`px-1 text-xs font-bold uppercase tracking-wider tabular-nums ${rowMetaTone}`}>
-                  Teams ({appState.teams.length})
-                </div>
-                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                  {appState.teams.map((t) => {
-                    const isPending = pendingDeleteTeamId === t.id;
-                    return (
-                      <div key={t.id} className="px-4 py-3 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-sm font-extrabold truncate">{t.name}</div>
-                          <div className={`text-xs tabular-nums ${rowMetaTone}`}>
-                            {t.players.length} {t.players.length === 1 ? 'player' : 'players'}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {t.id !== activeTeam.id ? (
-                            <button
-                              type="button"
-                              onClick={() => selectTeam(t.id)}
-                              {...btnProps('secondary', 'sm')}
-                            >
-                              Switch
-                            </button>
-                          ) : (
-                            <span
-                              className="text-xs font-bold px-2"
-                              style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                            >
-                              Active
-                            </span>
-                          )}
-
-                          {isWorkspaceOwner &&
-                            appState.teams.length > 1 &&
-                            (isPending ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setPendingDeleteTeamId(null)}
-                                  {...btnProps('secondary', 'sm')}
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    deleteTeam(t.id);
-                                    setPendingDeleteTeamId(null);
-                                  }}
-                                  {...btnProps('destructive', 'sm')}
-                                >
-                                  Delete
-                                </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                                  setPendingDeleteTeamId(t.id);
-                                }}
-                                {...btnProps('destructive', 'sm')}
-                              >
-                                Remove
-                              </button>
-                            ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className={`rounded-2xl p-3 flex items-center gap-2 ${groupCardBg}`}>
-                  <input
-                    type="text"
-                    aria-label="New team name"
-                    value={newTeamName}
-                    onChange={(e) => setNewTeamName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') createTeam();
-                    }}
-                    placeholder="New Team Name"
-                    className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={createTeam}
-                    {...btnProps('primary', 'md', 'shrink-0')}
-                  >
-                    + Create
-                  </button>
-                </div>
-              </div>
-            </div>
+            <SettingsTeamsSection
+              appState={appState}
+              activeTeam={activeTeam}
+              updateActiveTeam={updateActiveTeam}
+              selectTeam={selectTeam}
+              newTeamName={newTeamName}
+              setNewTeamName={setNewTeamName}
+              createTeam={createTeam}
+              deleteTeam={deleteTeam}
+              isWorkspaceOwner={isWorkspaceOwner}
+              isViewOnlyMode={isViewOnlyMode}
+              showToast={showToast}
+              isDarkMode={isDarkMode}
+              theme={theme}
+              ui={ui}
+              groupCardBg={groupCardBg}
+              groupDivide={groupDivide}
+              rowMetaTone={rowMetaTone}
+            />
           )}
 
           {/* 4. CO-COACHES & SYNC DETAIL VIEW */}
           {settingsTab === 'sync' && (
-            <div className="p-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
-              {cloudUser ? (
-                <>
-                  <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold truncate">
-                        {cloudUser.displayName || 'Google Account'}
-                      </div>
-                      {cloudUser.email && (
-                        <div className={`text-xs truncate mt-0.5 ${rowMetaTone}`}>{cloudUser.email}</div>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={isCloudBusy}
-                        onClick={onPushLocalToCloud}
-                        {...btnProps('primary', 'sm', 'disabled:opacity-50')}
-                      >
-                        {isCloudBusy ? 'Syncing...' : 'Sync Now'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isCloudBusy}
-                        onClick={onCloudSignOut}
-                        {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
-                      >
-                        Sign Out
-                      </button>
-                    </div>
-                  </div>
-
-                  {(activeIncomingInvites.length > 0 || !isWorkspaceOwner) && (
-                    <div className="space-y-2">
-                      <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                        Workspaces
-                      </div>
-                      <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                        <div className="px-4 py-3 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold truncate">My Teams</div>
-                            <div className={`text-xs truncate ${rowMetaTone}`}>Your own workspace</div>
-                          </div>
-                          {isWorkspaceOwner ? (
-                            <span
-                              className="text-xs font-bold shrink-0"
-                              style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                            >
-                              Active
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isCloudBusy}
-                              onClick={() => onSwitchWorkspace(cloudUser.uid)}
-                              {...btnProps('secondary', 'sm', 'shrink-0 disabled:opacity-50')}
-                            >
-                              Switch
-                            </button>
-                          )}
-                        </div>
-
-                        {activeIncomingInvites.map((inv) => {
-                          const isCurrent = effectiveWorkspaceOwnerId === inv.workspaceOwnerId;
-                          const isPending = inv.status === 'pending';
-                          const isRequested = inv.status === 'requested';
-                          return (
-                            <div key={inv.id} className="px-4 py-3 flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <span className="text-sm font-bold truncate">{inv.ownerName}</span>
-                                  {(isPending || isRequested) && (
-                                    <span
-                                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
-                                        isDarkMode
-                                          ? 'bg-amber-500/20 text-amber-300'
-                                          : 'bg-amber-100 text-amber-800'
-                                      }`}
-                                    >
-                                      <Clock className="w-2.5 h-2.5" />
-                                      {isRequested ? 'Waiting' : 'Pending'}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className={`text-xs truncate ${rowMetaTone}`}>
-                                  {isRequested
-                                    ? `Waiting for ${inv.ownerName} to approve`
-                                    : isPending
-                                      ? 'Tap Accept to confirm co-coach access'
-                                      : 'Shared co-coach teams'}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                {isRequested ? (
-                                  <button
-                                    type="button"
-                                    disabled={isCloudBusy}
-                                    onClick={() => onDeclineCoachInvite(inv)}
-                                    {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
-                                  >
-                                    Cancel
-                                  </button>
-                                ) : isPending ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={isCloudBusy}
-                                      onClick={() => onAcceptCoachInvite(inv)}
-                                      {...btnProps('primary', 'sm', 'disabled:opacity-50')}
-                                    >
-                                      Accept
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={isCloudBusy}
-                                      onClick={() => onDeclineCoachInvite(inv)}
-                                      {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
-                                    >
-                                      Decline
-                                    </button>
-                                  </>
-                                ) : (
-                                  <>
-                                    {isCurrent ? (
-                                      <span
-                                        className="text-xs font-bold px-1.5"
-                                        style={{ color: isDarkMode ? theme.accent400 : '#047857' }}
-                                      >
-                                        Active
-                                      </span>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        disabled={isCloudBusy}
-                                        onClick={() => onSwitchWorkspace(inv.workspaceOwnerId)}
-                                        {...btnProps('primary', 'sm', 'disabled:opacity-50')}
-                                      >
-                                        Open
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      disabled={isCloudBusy}
-                                      onClick={() => onLeaveSharedWorkspace(inv)}
-                                      {...btnProps('destructive', 'sm', 'disabled:opacity-50')}
-                                    >
-                                      Leave
-                                    </button>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {isWorkspaceOwner ? (
-                    <div className="space-y-2">
-                      <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                        Share With Co-Coaches
-                      </div>
-                      <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
-                        <p className={`text-xs leading-snug ${rowMetaTone}`}>
-                          Text a single-use invite link to your co-coach&apos;s phone. Once they sign in with Google and request access, tap Approve below.
-                        </p>
-                        <div className="space-y-2">
-                          <input
-                            type="text"
-                            aria-label="Co-coach name"
-                            value={newCoachName}
-                            onChange={(e) => setNewCoachName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && newCoachName.trim()) onCreateTextCoCoachInvite();
-                            }}
-                            placeholder="Co-coach name (e.g. Coach Alex)"
-                            className={`w-full px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
-                          />
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="tel"
-                              inputMode="tel"
-                              aria-label="Co-coach phone number"
-                              value={newCoachPhone}
-                              onChange={(e) => setNewCoachPhone(e.target.value)}
-                              onBlur={() => setNewCoachPhone(formatPhoneInput(newCoachPhone))}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && newCoachName.trim()) onCreateTextCoCoachInvite();
-                              }}
-                              placeholder="(555) 123-4567"
-                              className={`flex-1 min-w-0 px-3 py-2.5 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
-                            />
-                            <button
-                              type="button"
-                              disabled={isCloudBusy || !newCoachName.trim()}
-                              onClick={onCreateTextCoCoachInvite}
-                              {...btnProps('primary', 'md', 'shrink-0 disabled:opacity-50')}
-                            >
-                              <MessageSquare className="w-4 h-4 shrink-0" />
-                              <span>Text Invite</span>
-                            </button>
-                          </div>
-                        </div>
-                        {sortedOutgoingInvites.length > 0 && (
-                          <div
-                            className={`rounded-2xl overflow-hidden divide-y border ${
-                              isDarkMode ? 'border-slate-800 divide-slate-800' : 'border-slate-200/80 divide-slate-200/70'
-                            }`}
-                          >
-                            {sortedOutgoingInvites.map((inv) => {
-                              const isRequested = inv.status === 'requested';
-                              const isAccepted = inv.status === 'accepted';
-                              const isDeclined = inv.status === 'declined';
-                              const isPending = inv.status === 'pending';
-                              const savedPhone = invitePhonesMap[inv.id] || '';
-                              const displayName =
-                                inv.coachName || inv.inviteeName || inv.coachEmail || 'Co-Coach';
-                              const subtitle = isRequested
-                                ? inv.inviteeName && inv.coachName && inv.inviteeName !== inv.coachName
-                                  ? `${inv.coachEmail} · Invited as ${inv.inviteeName}`
-                                  : inv.coachEmail
-                                : isAccepted
-                                  ? inv.coachEmail
-                                  : isPending
-                                    ? savedPhone ||
-                                      (inv.inviteMode === 'link'
-                                        ? 'Waiting for co-coach to tap link'
-                                        : inv.coachEmail)
-                                    : inv.coachEmail || savedPhone;
-
-                              return (
-                                <div
-                                  key={inv.id}
-                                  className={`px-3.5 py-3 space-y-2 ${
-                                    isRequested
-                                      ? isDarkMode
-                                        ? 'bg-amber-500/10'
-                                        : 'bg-amber-50/80'
-                                      : ''
-                                  }`}
-                                >
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                        <span className="text-sm font-bold truncate">{displayName}</span>
-                                        <span
-                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
-                                            isRequested
-                                              ? isDarkMode
-                                                ? 'bg-amber-400/20 text-amber-200'
-                                                : 'bg-amber-200/90 text-amber-950'
-                                              : isAccepted
-                                                ? isDarkMode
-                                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                                  : 'bg-emerald-100 text-emerald-800'
-                                                : isDeclined
-                                                  ? isDarkMode
-                                                    ? 'bg-rose-500/15 text-rose-300'
-                                                    : 'bg-rose-100 text-rose-700'
-                                                  : isDarkMode
-                                                    ? 'bg-slate-800 text-slate-300'
-                                                    : 'bg-slate-200/80 text-slate-700'
-                                          }`}
-                                        >
-                                          {isAccepted && <Check className="w-2.5 h-2.5" />}
-                                          {(isPending || isRequested) && <Clock className="w-2.5 h-2.5" />}
-                                          {isRequested
-                                            ? 'Needs Approval'
-                                            : isAccepted
-                                              ? 'Confirmed'
-                                              : isDeclined
-                                                ? 'Declined'
-                                                : 'Pending'}
-                                        </span>
-                                      </div>
-                                      {subtitle && subtitle !== displayName && (
-                                        <div className={`text-xs truncate mt-0.5 ${rowMetaTone}`}>{subtitle}</div>
-                                      )}
-                                    </div>
-                                    {!isRequested && (
-                                      <div className="flex items-center gap-1.5 shrink-0">
-                                        {isPending && (
-                                          <>
-                                            <button
-                                              type="button"
-                                              onClick={() => onTextCoCoachInvite(inv)}
-                                              aria-label={`Text invite link to ${displayName}`}
-                                              {...btnProps('secondary', 'sm', 'shrink-0')}
-                                            >
-                                              <MessageSquare className="w-3.5 h-3.5" />
-                                              <span>Text</span>
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => onShareCoCoachInvite(inv)}
-                                              aria-label={`Share invite link with ${displayName}`}
-                                              {...btnProps('secondary', 'icon', 'shrink-0')}
-                                            >
-                                              <Share className="w-3.5 h-3.5" />
-                                            </button>
-                                          </>
-                                        )}
-                                        {isDeclined && inv.inviteMode !== 'link' && inv.coachEmail && (
-                                          <button
-                                            type="button"
-                                            disabled={isCloudBusy}
-                                            onClick={() => onResendCoCoachInvite(inv)}
-                                            aria-label={`Resend invite to ${displayName}`}
-                                            {...btnProps('secondary', 'sm', 'shrink-0 disabled:opacity-50')}
-                                          >
-                                            <RefreshCw className="w-3.5 h-3.5" />
-                                            <span>Resend</span>
-                                          </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          disabled={isCloudBusy}
-                                          onClick={() => onRemoveCoCoach(inv)}
-                                          {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
-                                        >
-                                          Remove
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                  {isRequested && (
-                                    <div className="flex items-center gap-2 pt-0.5">
-                                      <button
-                                        type="button"
-                                        disabled={isCloudBusy}
-                                        onClick={() => onApproveCoCoachRequest(inv)}
-                                        {...btnProps('primary', 'sm', 'flex-1 disabled:opacity-50')}
-                                      >
-                                        <Check className="w-3.5 h-3.5 shrink-0" />
-                                        <span>Approve</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={isCloudBusy}
-                                        onClick={() => onDeclineCoCoachRequest(inv)}
-                                        {...btnProps('destructive', 'sm', 'shrink-0 disabled:opacity-50')}
-                                      >
-                                        Decline
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className={`rounded-2xl p-4 text-xs leading-relaxed ${groupCardBg} ${rowMetaTone}`}>
-                      Shared teams from{' '}
-                      <strong className="font-bold">{activeSharedOwnerName || 'your co-coach'}</strong>. Changes sync live across devices.
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
-                  <div>
-                    <div className="text-sm font-extrabold">Cloud Sync</div>
-                    <p className={`text-xs leading-relaxed mt-1 ${rowMetaTone}`}>
-                      Sign in with Google to sync teams, lineups, scores, and co-coaches across devices.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!isAuthReady || isCloudBusy}
-                    onClick={onCloudSignIn}
-                    {...btnProps('primary', 'md', 'w-full disabled:opacity-50')}
-                  >
-                    <GoogleG className="w-4 h-4 shrink-0" />
-                    <span>{isCloudBusy ? 'Signing in...' : 'Sign in with Google'}</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            <SettingsSyncSection
+              cloudUser={cloudUser}
+              isAuthReady={isAuthReady}
+              isCloudBusy={isCloudBusy}
+              isWorkspaceOwner={isWorkspaceOwner}
+              effectiveWorkspaceOwnerId={effectiveWorkspaceOwnerId}
+              activeSharedOwnerName={activeSharedOwnerName}
+              activeIncomingInvites={activeIncomingInvites}
+              sortedOutgoingInvites={sortedOutgoingInvites}
+              invitePhonesMap={invitePhonesMap}
+              newCoachName={newCoachName}
+              setNewCoachName={setNewCoachName}
+              newCoachPhone={newCoachPhone}
+              setNewCoachPhone={setNewCoachPhone}
+              onCloudSignIn={onCloudSignIn}
+              onCloudSignOut={onCloudSignOut}
+              onPushLocalToCloud={onPushLocalToCloud}
+              onCreateTextCoCoachInvite={onCreateTextCoCoachInvite}
+              onTextCoCoachInvite={onTextCoCoachInvite}
+              onShareCoCoachInvite={onShareCoCoachInvite}
+              onApproveCoCoachRequest={onApproveCoCoachRequest}
+              onDeclineCoCoachRequest={onDeclineCoCoachRequest}
+              onResendCoCoachInvite={onResendCoCoachInvite}
+              onRemoveCoCoach={onRemoveCoCoach}
+              onAcceptCoachInvite={onAcceptCoachInvite}
+              onDeclineCoachInvite={onDeclineCoachInvite}
+              onLeaveSharedWorkspace={onLeaveSharedWorkspace}
+              onSwitchWorkspace={onSwitchWorkspace}
+              isDarkMode={isDarkMode}
+              theme={theme}
+              ui={ui}
+              groupCardBg={groupCardBg}
+              groupDivide={groupDivide}
+              rowMetaTone={rowMetaTone}
+            />
           )}
 
           {/* 5. BACKUPS & RESTORE DETAIL VIEW (Backup File) */}
           {settingsTab === 'backup' && (
-            <div className="p-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
-              <div className="space-y-2">
-                <div className={`px-1 text-xs font-bold uppercase tracking-wider ${rowMetaTone}`}>
-                  Backup File (.json)
-                </div>
-                <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
-                  <p className={`text-xs leading-relaxed ${rowMetaTone}`}>
-                    Save a backup of your teams, rosters, templates, and history—or restore one here.
-                  </p>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button type="button" onClick={downloadBackupJson} {...btnProps('secondary', 'md', 'w-full')}>
-                      <Download className="w-4 h-4 shrink-0" />
-                      <span>Save Backup</span>
-                    </button>
-                    <label
-                      tabIndex={0}
-                      role="button"
-                      onKeyDown={handleFileLabelKeyDown}
-                      {...btnProps('primary', 'md', 'w-full cursor-pointer text-center')}
-                    >
-                      <Upload className="w-4 h-4 shrink-0" />
-                      <span>Load Backup</span>
-                      <input
-                        type="file"
-                        accept=".json,application/json"
-                        onChange={handleJsonBackupUpload}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {settingsFileError && (
-                  <div
-                    role="alert"
-                    className="rounded-2xl bg-rose-500/15 border border-rose-500/30 px-3.5 py-2.5 text-sm text-rose-500 flex items-center justify-between gap-2"
-                  >
-                    <span>{settingsFileError}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSettingsFileError('')}
-                      aria-label="Dismiss error"
-                      {...btnProps('destructive', 'icon')}
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
+            <SettingsBackupSection
+              downloadBackupJson={downloadBackupJson}
+              handleJsonBackupUpload={handleJsonBackupUpload}
+              handleFileLabelKeyDown={handleFileLabelKeyDown}
+              settingsFileError={settingsFileError}
+              setSettingsFileError={setSettingsFileError}
+              ui={ui}
+              groupCardBg={groupCardBg}
+              rowMetaTone={rowMetaTone}
+            />
           )}
 
           {/* 6. MATCH HISTORY DETAIL VIEW */}
@@ -1848,6 +1317,7 @@ export function SettingsModal({
               activeTeam={activeTeam}
               updateActiveTeam={updateActiveTeam}
               selectTeam={selectTeam}
+              isWorkspaceOwner={isWorkspaceOwner}
               isViewOnlyMode={isViewOnlyMode}
               onUpdateMatch={onUpdateLoggedMatch}
               onDeleteMatch={onDeleteLoggedMatch}

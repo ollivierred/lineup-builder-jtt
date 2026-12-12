@@ -23,6 +23,32 @@ export interface OcrParsedMatch {
   courts: OcrParsedCourt[];
 }
 
+export interface OcrBbox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface OcrRawWord {
+  text?: string | null;
+  bbox: OcrBbox;
+}
+
+export interface OcrRawLine {
+  text?: string | null;
+  bbox: OcrBbox;
+  words?: OcrRawWord[] | null;
+}
+
+export interface OcrRawParagraph {
+  lines?: OcrRawLine[] | null;
+}
+
+export interface OcrRawBlock {
+  paragraphs?: OcrRawParagraph[] | null;
+}
+
 interface OcrWord {
   text: string;
   x0: number;
@@ -97,7 +123,7 @@ function distinctiveTokens(name: string): string[] {
   return filtered.length > 0 ? filtered : all;
 }
 
-function teamSimilarityScore(a: string, b: string): number {
+export function teamSimilarityScore(a: string, b: string): number {
   const normA = normalizeAlpha(a);
   const normB = normalizeAlpha(b);
   if (!normA || !normB) return 0;
@@ -135,7 +161,7 @@ function cleanTeamHeaderName(raw: string): string {
     .trim();
 }
 
-function toIsoDate(raw: string): string {
+export function toIsoDate(raw: string): string {
   const m = String(raw || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
   if (!m) return '';
   const mon = parseInt(m[1], 10);
@@ -202,7 +228,7 @@ function groupPlayerRows(words: OcrWord[], yTolerance = 12): string[] {
     );
 }
 
-function parseScoreTotals(
+export function parseScoreTotals(
   scoreText: string
 ): { winGames: number; loseGames: number; cleanText: string } | null {
   const normalized = scoreText.replace(/[—–]/g, '-');
@@ -242,22 +268,17 @@ function countRosterHits(playerLines: string[], rosterNames: string[]): number {
   return hits;
 }
 
-export async function parseTennisLinkScreenshotOcr(
-  imageBuffer: Buffer,
+export function parseTennisLinkOcrData(
+  fullText: string,
+  blocks: OcrRawBlock[],
   teamName: string,
   rosterNames: string[] = []
-): Promise<OcrParsedMatch> {
-  return runSerializedOcr(async () => {
-    const worker = await getOcrWorker();
-    const recognized = await worker.recognize(imageBuffer, {}, { blocks: true, text: true });
-    const fullText = recognized.data.text || '';
-    const blocks = recognized.data.blocks || [];
+): OcrParsedMatch {
+  const lines: OcrLine[] = [];
+  const allWords: OcrWord[] = [];
+  let maxX = 1;
 
-    const lines: OcrLine[] = [];
-    const allWords: OcrWord[] = [];
-    let maxX = 1;
-
-    for (const block of blocks) {
+  for (const block of blocks) {
       for (const para of block.paragraphs || []) {
         for (const line of para.lines || []) {
           const lineWords: OcrWord[] = [];
@@ -359,12 +380,17 @@ export async function parseTennisLinkScreenshotOcr(
     const scoreColStartX = winningWord ? winningWord.x0 : maxX * 0.76;
     const resultColStartX = resultWord ? resultWord.x0 : maxX * 0.89;
 
+    const headerAnchorWords = headerWords.filter((w) =>
+      /^(winner|assign|winning|result|sports|award|score)$/i.test(w.text)
+    );
     const tableDataTopY =
       courtHeaders.length > 0
         ? courtHeaders[0].y1
-        : headerWords.length > 0
-          ? Math.max(...headerWords.map((w) => w.y1)) + 2
-          : vsLineY1 + 80;
+        : headerAnchorWords.length > 0
+          ? Math.max(...headerAnchorWords.map((w) => w.y1)) + 2
+          : headerWords.length > 0
+            ? Math.max(...headerWords.map((w) => w.y1)) + 2
+            : vsLineY1 + 80;
 
     // 5. Find EVERY court row anchor using the Score / Result columns!
     // Even if dark-blue court banners are skipped by OCR, every court row has a score (e.g. "8-7")
@@ -579,15 +605,28 @@ export async function parseTennisLinkScreenshotOcr(
       }
     }
 
-    return {
-      date,
-      homeTeam,
-      awayTeam,
-      ourTeamSide,
-      opponent,
-      ourTotalGames,
-      oppTotalGames,
-      courts
-    };
+  return {
+    date,
+    homeTeam,
+    awayTeam,
+    ourTeamSide,
+    opponent,
+    ourTotalGames,
+    oppTotalGames,
+    courts
+  };
+}
+
+export async function parseTennisLinkScreenshotOcr(
+  imageBuffer: Buffer,
+  teamName: string,
+  rosterNames: string[] = []
+): Promise<OcrParsedMatch> {
+  return runSerializedOcr(async () => {
+    const worker = await getOcrWorker();
+    const recognized = await worker.recognize(imageBuffer, {}, { blocks: true, text: true });
+    const fullText = recognized.data.text || '';
+    const blocks = recognized.data.blocks || [];
+    return parseTennisLinkOcrData(fullText, blocks, teamName, rosterNames);
   });
 }

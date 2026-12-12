@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import type { AppTheme, Team, UiStyles } from '../types';
 import {
@@ -150,6 +150,46 @@ export function TennisLinkImportScreen({
   const [isDragging, setIsDragging] = useState(false);
   const [progressLabel, setProgressLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSignedIn, setIsSignedIn] = useState<boolean | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    Promise.all([import('../firebase'), import('firebase/auth')])
+      .then(([fb, authMod]) => {
+        if (!active) return;
+        setIsSignedIn(Boolean(fb.auth.currentUser));
+        unsubscribe = authMod.onAuthStateChanged(fb.auth, (user) => {
+          if (active) setIsSignedIn(Boolean(user));
+        });
+      })
+      .catch(() => {
+        if (active) setIsSignedIn(false);
+      });
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, []);
+
+  const handleSignInForScreenshots = async () => {
+    setIsSigningIn(true);
+    setErrorMsg(null);
+    try {
+      const fb = await import('../firebase');
+      await fb.signInWithGoogle();
+      setIsSignedIn(true);
+      showToast('Signed in — ready to scan screenshots');
+    } catch (err) {
+      const code = typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setErrorMsg('Could not complete Google sign-in. You can also use the Paste Text tab offline.');
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
 
   const selectedCount = previews.filter((p) => p.selected).length;
 
@@ -177,6 +217,15 @@ export function TennisLinkImportScreen({
     const rosterNames = activeTeam.players.map((p) => p.name);
 
     try {
+      const fb = await import('../firebase');
+      const currentUser = fb.auth.currentUser;
+      if (!currentUser) {
+        setIsSignedIn(false);
+        setErrorMsg('Please sign in with Google to scan screenshots, or switch to the Paste Text tab.');
+        return;
+      }
+      let idToken = await currentUser.getIdToken();
+
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
         setProgressLabel(
@@ -187,16 +236,33 @@ export function TennisLinkImportScreen({
 
         try {
           const payload = await prepareImagePayload(file);
-          const response = await fetch('/api/parse-tennislink', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              imageBase64: payload.imageBase64,
-              mimeType: payload.mimeType,
-              teamName: activeTeam.name,
-              rosterNames
-            })
+          const requestBody = JSON.stringify({
+            imageBase64: payload.imageBase64,
+            mimeType: payload.mimeType,
+            teamName: activeTeam.name,
+            rosterNames
           });
+
+          let response = await fetch('/api/parse-tennislink', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`
+            },
+            body: requestBody
+          });
+
+          if (response.status === 401 && fb.auth.currentUser) {
+            idToken = await fb.auth.currentUser.getIdToken(true);
+            response = await fetch('/api/parse-tennislink', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`
+              },
+              body: requestBody
+            });
+          }
 
           const data = (await response.json().catch(() => ({}))) as {
             match?: ParsedTennisLinkMatch;
@@ -427,32 +493,59 @@ export function TennisLinkImportScreen({
               </p>
             </div>
 
-            <label
-              {...btnProps(
-                'primary',
-                'md',
-                `w-full cursor-pointer select-none ${
-                  isReading || isViewOnlyMode ? 'opacity-50 pointer-events-none' : ''
-                }`
-              )}
-            >
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                disabled={isReading || isViewOnlyMode}
-                onChange={handleFilesSelected}
-                className="sr-only"
-              />
-              <Upload className="w-4 h-4" />
-              <span>
-                {isReading
-                  ? progressLabel || 'Reading screenshots...'
-                  : previews.length > 0
-                    ? 'Add More Screenshots'
-                    : 'Choose Screenshots'}
-              </span>
-            </label>
+            {isSignedIn === false ? (
+              <div className={`rounded-xl p-3 border space-y-2.5 ${mutedSurface} ${dividerClass}`}>
+                <p className={`text-xs leading-relaxed ${rowMetaTone}`}>
+                  Sign in with Google to scan TennisLink screenshots, or use the{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('text');
+                      setErrorMsg(null);
+                    }}
+                    className="underline font-bold"
+                  >
+                    Paste Text
+                  </button>{' '}
+                  tab anytime without signing in.
+                </p>
+                <button
+                  type="button"
+                  disabled={isSigningIn || isViewOnlyMode}
+                  onClick={() => void handleSignInForScreenshots()}
+                  {...btnProps('primary', 'md', 'w-full disabled:opacity-50')}
+                >
+                  {isSigningIn ? 'Signing in...' : 'Sign in with Google to Scan'}
+                </button>
+              </div>
+            ) : (
+              <label
+                {...btnProps(
+                  'primary',
+                  'md',
+                  `w-full cursor-pointer select-none ${
+                    isReading || isViewOnlyMode ? 'opacity-50 pointer-events-none' : ''
+                  }`
+                )}
+              >
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={isReading || isViewOnlyMode}
+                  onChange={handleFilesSelected}
+                  className="sr-only"
+                />
+                <Upload className="w-4 h-4" />
+                <span>
+                  {isReading
+                    ? progressLabel || 'Reading screenshots...'
+                    : previews.length > 0
+                      ? 'Add More Screenshots'
+                      : 'Choose Screenshots'}
+                </span>
+              </label>
+            )}
           </div>
         ) : (
           <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>

@@ -163,8 +163,8 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       input: {
-        main: resolve(__dirname, 'index.html'),
-        rsvp: resolve(__dirname, 'rsvp/index.html')
+        main: resolve(import.meta.dirname, 'index.html'),
+        rsvp: resolve(import.meta.dirname, 'rsvp/index.html')
       },
       output: {
         codeSplitting: {

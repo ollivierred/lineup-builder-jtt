@@ -1,14 +1,30 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { extractBearerToken, verifyFirebaseIdToken } from './server/firebaseIdToken.ts';
 import { parseTennisLinkScreenshotOcr } from './server/tennisLinkOcr.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const distDir = path.join(__dirname, 'dist');
 const isProd = process.env.NODE_ENV === 'production';
+
+let firebaseProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
+if (!firebaseProjectId) {
+  try {
+    const rawCfg = fs.readFileSync(path.join(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsedCfg = JSON.parse(rawCfg) as { projectId?: unknown };
+    if (typeof parsedCfg.projectId === 'string') {
+      firebaseProjectId = parsedCfg.projectId.trim();
+    }
+  } catch {
+    firebaseProjectId = '';
+  }
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
@@ -300,13 +316,39 @@ async function startServer() {
     next();
   });
 
-  // Server-side TennisLink scorecard screenshot parser (Gemini multimodal)
+  // Server-side TennisLink scorecard screenshot parser (Gemini multimodal + OCR fallback)
   app.post(
     '/api/parse-tennislink',
     express.json({ limit: '10mb' }),
     async (req: Request, res: Response) => {
-      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-      if (!checkRateLimit(clientIp)) {
+      const idToken = extractBearerToken(req.headers.authorization);
+      if (!idToken) {
+        res.status(401).json({
+          error: 'Please sign in with Google to scan TennisLink screenshots.',
+          code: 'AUTH_REQUIRED'
+        });
+        return;
+      }
+
+      if (!firebaseProjectId) {
+        res.status(503).json({ error: 'Authentication verification is unavailable.' });
+        return;
+      }
+
+      let verifiedUid = '';
+      try {
+        const decoded = await verifyFirebaseIdToken(idToken, firebaseProjectId);
+        verifiedUid = decoded.uid;
+      } catch {
+        res.status(401).json({
+          error: 'Your sign-in session expired. Please sign in with Google and try again.',
+          code: 'AUTH_REQUIRED'
+        });
+        return;
+      }
+
+      const rateLimitKey = verifiedUid || req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkRateLimit(rateLimitKey)) {
         res.status(429).json({ error: 'Too many scorecard uploads right now. Please wait a few minutes and try again.' });
         return;
       }
@@ -432,15 +474,18 @@ async function startServer() {
     res.status(404).json({ error: 'Not found' });
   });
 
+  let vite: Awaited<ReturnType<typeof import('vite')['createServer']>> | null = null;
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
+    vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa'
     });
+    const activeVite = vite;
     app.get('/@vite/client', async (_req: Request, res: Response, next: NextFunction) => {
       try {
-        const result = await vite.transformRequest('/@vite/client');
+        const result = await activeVite.transformRequest('/@vite/client');
         if (!result?.code) {
           next();
           return;
@@ -455,7 +500,7 @@ async function startServer() {
         next(err);
       }
     });
-    app.use(vite.middlewares);
+    app.use(activeVite.middlewares);
   } else {
     // Long-term caching for hashed Vite assets; revalidate HTML and service worker
     app.use(
@@ -501,9 +546,58 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, HOST, () => {
+  const server = http.createServer(app);
+  let listenAttempts = 0;
+  const MAX_LISTEN_RETRIES = 8;
+  const LISTEN_RETRY_DELAY_MS = 350;
+
+  const startListening = () => {
+    server.listen(PORT, HOST);
+  };
+
+  server.on('listening', () => {
     console.log(`Server running at http://${HOST}:${PORT}`);
   });
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE' && listenAttempts < MAX_LISTEN_RETRIES) {
+      listenAttempts += 1;
+      console.warn(
+        `Port ${PORT} busy during restart (attempt ${listenAttempts}/${MAX_LISTEN_RETRIES}); retrying...`
+      );
+      setTimeout(() => {
+        startListening();
+      }, LISTEN_RETRY_DELAY_MS);
+      return;
+    }
+    console.error(`Server failed to listen on ${HOST}:${PORT}:`, err.message);
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceExitTimer = setTimeout(() => process.exit(0), 2000);
+    forceExitTimer.unref();
+
+    server.close(async () => {
+      try {
+        if (vite) await vite.close();
+      } catch {
+        // Ignore Vite shutdown errors
+      } finally {
+        clearTimeout(forceExitTimer);
+        process.exit(0);
+      }
+    });
+    server.closeAllConnections?.();
+  };
+
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+
+  startListening();
 }
 
 startServer().catch((err) => {

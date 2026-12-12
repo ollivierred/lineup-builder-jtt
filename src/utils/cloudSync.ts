@@ -318,26 +318,17 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, workspacePath);
     }
-  } else if (forceAll || nextWorkspaceSig !== options.lastSyncedWorkspaceSig) {
+  } else if (isOwner && (forceAll || nextWorkspaceSig !== options.lastSyncedWorkspaceSig)) {
     try {
-      if (isOwner) {
-        await updateDoc(workspaceRef, {
-          activeTeamId: clean.activeTeamId,
-          syncCode: clean.syncCode,
-          templates: clean.templates,
-          coachContacts: clean.coachContacts || [],
-          editorEmails: cleanEditors,
-          updatedByUid: actorUid,
-          updatedAt: serverTimestamp()
-        });
-      } else {
-        await updateDoc(workspaceRef, {
-          templates: clean.templates,
-          coachContacts: clean.coachContacts || [],
-          updatedByUid: actorUid,
-          updatedAt: serverTimestamp()
-        });
-      }
+      await updateDoc(workspaceRef, {
+        activeTeamId: clean.activeTeamId,
+        syncCode: clean.syncCode,
+        templates: clean.templates,
+        coachContacts: clean.coachContacts || [],
+        editorEmails: cleanEditors,
+        updatedByUid: actorUid,
+        updatedAt: serverTimestamp()
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, workspacePath);
     }
@@ -373,15 +364,10 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
             });
           } else {
             await updateDoc(teamRef, {
-              name: team.name,
-              order: idx,
               matchInfo: team.matchInfo,
               players: team.players,
               courts: team.courts,
               history: team.history,
-              deletedHistory: team.deletedHistory || [],
-              schedule: team.schedule || [],
-              rsvpPollId: team.rsvpPollId || '',
               updatedByUid: actorUid,
               updatedAt: serverTimestamp()
             });
@@ -391,7 +377,7 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
           handleFirestoreError(error, OperationType.UPDATE, teamPath);
         }
       }
-    } else {
+    } else if (isOwner) {
       try {
         await setDoc(teamRef, {
           id: team.id,

@@ -4,7 +4,7 @@ import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, Ti
 import { formatPlayerHistorySummary } from '../utils/teamHelpers';
 import { ArrowLeftRight, History, Lock, MessageSquare, MoreHorizontal, Sparkles, Unlock } from './Icons';
 import { JttHelpTip } from './JttHelpTip';
-import { PlayerHistoryModal } from './Modals';
+import { PlayerHistoryModal } from './PlayerHistoryModal';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
 export type LineupDragSource =
