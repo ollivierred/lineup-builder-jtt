@@ -11,6 +11,7 @@ interface BottomDockProps {
   activeTeam: Team;
   selectTeam: (teamId: string) => void;
   sessionLoggedTeamIds: Set<string>;
+  isWorkspaceOwner?: boolean;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -71,6 +72,7 @@ export function BottomDock({
   activeTeam,
   selectTeam,
   sessionLoggedTeamIds,
+  isWorkspaceOwner = true,
   isDarkMode,
   theme,
   ui
@@ -144,12 +146,13 @@ export function BottomDock({
     setIsTeamMenuOpen((prev) => !prev);
   };
 
-  const navItems: Array<{ id: StepId; label: string; Icon: typeof Home }> = [
+  const allNavItems: Array<{ id: StepId; label: string; Icon: typeof Home }> = [
     { id: 0, label: 'Home', Icon: Home },
     { id: 1, label: 'Check-In', Icon: Users },
     { id: 2, label: 'Lineup', Icon: LayoutGrid },
     { id: 3, label: 'Matchday', Icon: Send }
   ];
+  const navItems = isWorkspaceOwner ? allNavItems : allNavItems.filter((item) => item.id !== 1);
 
   return (
     <nav
@@ -288,7 +291,9 @@ export function BottomDock({
         )}
 
         <div
-          className={`pointer-events-auto flex-1 min-w-0 p-1.5 rounded-full border shadow-[0_12px_32px_-8px_rgba(11,25,44,0.22)] backdrop-blur-xl grid grid-cols-4 gap-1 ${
+          className={`pointer-events-auto flex-1 min-w-0 p-1.5 rounded-full border shadow-[0_12px_32px_-8px_rgba(11,25,44,0.22)] backdrop-blur-xl grid ${
+            navItems.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
+          } gap-1 ${
             isDarkMode
               ? 'bg-[#0F1B2E]/92 border-slate-700/70'
               : 'bg-white/94 border-slate-200/90'

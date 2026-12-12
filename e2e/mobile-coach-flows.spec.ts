@@ -389,8 +389,16 @@ test.describe('Mobile Coach & Parent Flows (390×844)', () => {
     await expect(nav.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
 
-    // Switch to Team 2 (starts 0/4 open) -> Matches pill opens Lineup
+    // Tapping the new Scorecard icon button on the tile navigates directly to Matchday Scorecard
     await page.evaluate(() => window.scrollTo(0, 0));
+    const scorecardTileBtn = page.getByRole('button', { name: /Open scorecard for/i }).first();
+    await expect(scorecardTileBtn).toBeVisible();
+    await scorecardTileBtn.click();
+    await expect(nav.getByRole('button', { name: 'Matchday' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('tab', { name: 'Scorecard' }).first()).toHaveAttribute('aria-selected', 'true');
+
+    // Switch to Team 2 (starts 0/4 open) -> Matches pill opens Lineup
+    await nav.getByRole('button', { name: 'Home' }).click();
     await page.getByRole('button', { name: /Switch to 12's/i }).click();
     const openMatchesBtn = page.getByRole('button', { name: /Edit lineup for 12's/i }).first();
     await expect(openMatchesBtn).toBeVisible();
@@ -410,6 +418,80 @@ test.describe('Mobile Coach & Parent Flows (390×844)', () => {
     await activeTile.locator('h4').click();
     await expect(nav.getByRole('button', { name: 'Matchday' })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('tab', { name: 'Scorecard' }).first()).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('Match-Day Mode toggle previews Match-Day Coach view and exits cleanly back to Head Coach', async ({ page }) => {
+    await waitForAppReady(page);
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+
+    // Starts in Head Coach view with 4 tabs including Check-In
+    await expect(nav.getByRole('button', { name: 'Check-In' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reset' }).first()).toBeVisible();
+
+    // Open Settings and turn ON Match-Day Mode
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const settingsDialog = page.getByRole('dialog');
+    await expect(settingsDialog).toBeVisible();
+    await expect(settingsDialog.getByRole('button', { name: /Roster & Contacts/i })).toBeVisible();
+    await expect(settingsDialog.getByRole('button', { name: /Message Templates/i })).toBeVisible();
+
+    const matchDaySwitch = settingsDialog.getByRole('switch', { name: 'Toggle Match-Day Mode' });
+    await expect(matchDaySwitch).toHaveAttribute('aria-checked', 'false');
+    await matchDaySwitch.click();
+    await expect(matchDaySwitch).toHaveAttribute('aria-checked', 'true');
+
+    // Admin-only Settings rows hide immediately while Match-Day Mode toggle stays visible
+    await expect(settingsDialog.getByRole('button', { name: /Roster & Contacts/i })).toHaveCount(0);
+    await expect(settingsDialog.getByRole('button', { name: /^Teams$/i })).toHaveCount(0);
+    await expect(settingsDialog.getByRole('button', { name: /Message Templates/i })).toHaveCount(0);
+    await expect(settingsDialog.getByRole('button', { name: /Backups & Restore/i })).toHaveCount(0);
+    await expect(settingsDialog.getByRole('button', { name: /Match History/i })).toBeVisible();
+
+    // Close Settings and check streamlined Home + 3-tab bottom dock
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog).toBeHidden();
+    await expect(nav.getByRole('button', { name: 'Check-In' })).toHaveCount(0);
+    await expect(nav.getByRole('button', { name: 'Home' })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Lineup' })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Matchday' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+    await assertNoHorizontalOverflow(page);
+
+    // Tapping the Calendar button on the Home tile opens the read-only Match Info sheet
+    await page.getByRole('button', { name: /Match details for/i }).first().click();
+    const infoSheet = page.getByRole('dialog', { name: /Match Info/i });
+    await expect(infoSheet).toBeVisible();
+    await expect(infoSheet.getByText('Squad Availability', { exact: true })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.keyboard.press('Escape');
+    await expect(infoSheet).toBeHidden();
+
+    // Lineup hides Auto-Fill and + Add Doubles / + Add Singles, while keeping Lock/Unlock & Player History
+    await nav.getByRole('button', { name: 'Lineup' }).click();
+    await expect(page.getByRole('button', { name: /Auto-Fill/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Lock lineup|Unlock lineup/i }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Lineup options' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Player History' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /\+ Add Doubles/i })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await assertNoHorizontalOverflow(page);
+
+    // Matchday shows Scorecard + History only (no Messages tab), and History hides Add Past
+    await nav.getByRole('button', { name: 'Matchday' }).click();
+    await expect(page.getByRole('tab', { name: 'Messages' })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: 'Scorecard' }).first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'History' }).first()).toBeVisible();
+    await page.getByRole('tab', { name: 'History' }).first().click();
+    await expect(page.getByRole('button', { name: /Add Past/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Log Current/i })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // Exit Match-Day Mode via the header pill and confirm Head Coach view returns
+    const exitPill = page.getByRole('button', { name: /Match-Day Mode preview/i }).first();
+    await expect(exitPill).toBeVisible();
+    await exitPill.click();
+    await expect(nav.getByRole('button', { name: 'Check-In' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Messages' }).first()).toBeVisible();
   });
 });
 

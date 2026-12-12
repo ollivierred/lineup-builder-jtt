@@ -72,6 +72,7 @@ interface UseAppNotificationsParams {
   setIsSettingsOpen: Dispatch<SetStateAction<boolean>>;
   openSettingsModal: (tab?: SettingsTab) => void;
   setDismissedInviteModal: Dispatch<SetStateAction<boolean>>;
+  onOpenMatchDayInfo?: () => void;
 }
 
 export function useAppNotifications({
@@ -98,7 +99,8 @@ export function useAppNotifications({
   setSettingsTab,
   setIsSettingsOpen,
   openSettingsModal,
-  setDismissedInviteModal
+  setDismissedInviteModal,
+  onOpenMatchDayInfo
 }: UseAppNotificationsParams) {
   const isOnline = useOnlineStatus();
   const {
@@ -335,7 +337,7 @@ export function useAppNotifications({
       badge: 'Offline'
     });
   }
-  if (requestedOutgoingInvites.length > 0) {
+  if (isWorkspaceOwner && requestedOutgoingInvites.length > 0) {
     const firstReq = requestedOutgoingInvites[0];
     const who = firstReq.coachName || firstReq.inviteeName || firstReq.coachEmail;
     appNotifications.push({
@@ -421,12 +423,16 @@ export function useAppNotifications({
           : `${teamList} don't have enough available players to cover all matches.`,
       tone: 'amber',
       badge: 'Short',
-      actionLabel: 'Open Check-In',
+      actionLabel: isWorkspaceOwner ? 'Open Check-In' : 'View Roster',
       onAction: () => {
         setIsNotificationsOpen(false);
         selectTeam(firstShort.team.id);
-        setCheckInSubTab('players');
-        navigateStep(1);
+        if (isWorkspaceOwner) {
+          setCheckInSubTab('players');
+          navigateStep(1);
+        } else {
+          onOpenMatchDayInfo?.();
+        }
       }
     });
   }
@@ -459,7 +465,7 @@ export function useAppNotifications({
       }
     });
   }
-  if (urgentPendingTeams.length > 0) {
+  if (isWorkspaceOwner && urgentPendingTeams.length > 0) {
     const first = urgentPendingTeams[0];
     const urgentPending = urgentPendingTeams.reduce((sum, s) => sum + s.pendingCount, 0);
     const badge = formatUrgencyBadge(first.daysUntil);
@@ -539,7 +545,7 @@ export function useAppNotifications({
       }
     });
   }
-  if (quietPendingTeams.length > 0) {
+  if (isWorkspaceOwner && quietPendingTeams.length > 0) {
     const firstPending = quietPendingTeams[0];
     const quietPendingCount = quietPendingTeams.reduce((sum, s) => sum + s.pendingCount, 0);
     const teamList = formatTeamNames(quietPendingTeams.map((s) => s.team.name));
@@ -597,7 +603,7 @@ export function useAppNotifications({
       }
     });
   }
-  if (hasLocalOnlyBackupNeed) {
+  if (isWorkspaceOwner && hasLocalOnlyBackupNeed) {
     appNotifications.push({
       id: 'local-backup-nudge',
       group: 'reminder',
@@ -622,7 +628,7 @@ export function useAppNotifications({
     (unloggedTeamStats.length > 0 && !seenNotificationIds.has('unlogged-matches')) ||
     (shortfallTeamStats.length > 0 && !seenNotificationIds.has('roster-shortfall')) ||
     (urgentOpenSpotTeams.length > 0 && !seenNotificationIds.has('urgent-open-lineup')) ||
-    (urgentPendingTeams.length > 0 && !seenNotificationIds.has('urgent-pending-rsvps')) ||
+    (isWorkspaceOwner && urgentPendingTeams.length > 0 && !seenNotificationIds.has('urgent-pending-rsvps')) ||
     (isWorkspaceOwner && pastDueTeams.length > 0 && !seenNotificationIds.has('past-due-match'));
 
   const openNotificationsModal = () => {
@@ -742,7 +748,7 @@ export function useAppNotifications({
       body: 'Alerts for RSVPs, lineup drops, and notes will appear here.',
       tag: 'jtt-test-alert',
       teamId: activeTeam.id,
-      step: 1,
+      step: isWorkspaceOwner ? 1 : 0,
       checkInSubTab: 'players'
     });
     showToast(sent ? 'Test alert sent' : 'Could not send alert — check browser permissions');
@@ -752,6 +758,10 @@ export function useAppNotifications({
     setIsNotificationsOpen(false);
     if (appState.teams.some((t) => t.id === item.teamId)) {
       selectTeam(item.teamId);
+    }
+    if (!isWorkspaceOwner && item.targetStep === 1) {
+      onOpenMatchDayInfo?.();
+      return;
     }
     if (item.checkInSubTab) {
       setCheckInSubTab(item.checkInSubTab);
@@ -821,7 +831,7 @@ export function useAppNotifications({
         step: 2 as StepId
       };
     }
-    if (urgentPendingTeams.length > 0) {
+    if (isWorkspaceOwner && urgentPendingTeams.length > 0) {
       const first = urgentPendingTeams[0];
       const when =
         first.daysUntil === 0

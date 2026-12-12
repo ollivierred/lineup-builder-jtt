@@ -7,8 +7,6 @@ export interface SettingsTemplatesSectionProps {
   settingsTemplateTab: TemplateKey;
   setSettingsTemplateTab: (tab: TemplateKey) => void;
   resetTemplateToDefault: (key: TemplateKey) => void;
-  isViewOnlyMode: boolean;
-  showToast: (msg: string) => void;
   isDarkMode: boolean;
   ui: UiStyles;
   groupCardBg: string;
@@ -42,8 +40,6 @@ export function SettingsTemplatesSection({
   settingsTemplateTab,
   setSettingsTemplateTab,
   resetTemplateToDefault,
-  isViewOnlyMode,
-  showToast,
   isDarkMode,
   ui,
   groupCardBg,
@@ -106,10 +102,8 @@ export function SettingsTemplatesSection({
         <div className="p-3 flex-1 min-h-0 flex flex-col">
           <textarea
             aria-label="Message template editor"
-            readOnly={isViewOnlyMode}
             value={appState.templates[settingsTemplateTab] || ''}
             onChange={(e) => {
-              if (isViewOnlyMode) return showToast('View-Only Mode is active');
               const val = e.target.value;
               setAppState((prev) => ({
                 ...prev,
@@ -134,7 +128,6 @@ export function SettingsTemplatesSection({
                 key={tag}
                 type="button"
                 onClick={() => {
-                  if (isViewOnlyMode) return showToast('View-Only Mode is active');
                   setAppState((prev) => {
                     const cur = prev.templates[settingsTemplateTab] || '';
                     const sep = cur && !/\s$/.test(cur) ? ' ' : '';

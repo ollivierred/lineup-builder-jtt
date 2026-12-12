@@ -44,7 +44,6 @@ interface UseCoachInvitesParams {
   setIsCloudBusy: Dispatch<SetStateAction<boolean>>;
   isWorkspaceOwner: boolean;
   canUseOwnWorkspace?: boolean;
-  isViewOnlyMode: boolean;
   isSettingsOpen: boolean;
   setIsSettingsOpen: Dispatch<SetStateAction<boolean>>;
   setSettingsTab: Dispatch<SetStateAction<SettingsTab>>;
@@ -65,7 +64,6 @@ export function useCoachInvites({
   setIsCloudBusy,
   isWorkspaceOwner,
   canUseOwnWorkspace = true,
-  isViewOnlyMode,
   isSettingsOpen,
   setIsSettingsOpen,
   setSettingsTab,
@@ -434,7 +432,6 @@ export function useCoachInvites({
   };
 
   const handleCreateTextCoCoachInvite = async () => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
     if (isCloudBusy) return;
 
@@ -507,7 +504,6 @@ export function useCoachInvites({
   };
 
   const handleApproveCoCoachRequest = async (invite: CoachInviteRecord) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
     if (isCloudBusy) return;
     setIsCloudBusy(true);
@@ -538,7 +534,6 @@ export function useCoachInvites({
   };
 
   const handleDeclineCoCoachRequest = async (invite: CoachInviteRecord) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
     if (isCloudBusy) return;
     setIsCloudBusy(true);
@@ -554,7 +549,6 @@ export function useCoachInvites({
   };
 
   const handleResendCoCoachInvite = async (invite: CoachInviteRecord) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
     if (isCloudBusy) return;
     setIsCloudBusy(true);
@@ -660,7 +654,6 @@ export function useCoachInvites({
   };
 
   const handleRemoveCoCoach = async (invite: CoachInviteRecord) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !isWorkspaceOwner) return;
     if (isCloudBusy) return;
     setIsCloudBusy(true);

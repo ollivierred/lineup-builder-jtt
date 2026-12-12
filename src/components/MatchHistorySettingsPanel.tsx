@@ -40,7 +40,6 @@ interface MatchHistorySettingsPanelProps {
   updateActiveTeam: (updater: (t: Team) => Team) => void;
   selectTeam: (teamId: string) => void;
   isWorkspaceOwner?: boolean;
-  isViewOnlyMode: boolean;
   onUpdateMatch: (updated: MatchHistoryEntry) => void;
   onDeleteMatch: (matchId: string) => void;
   onRestoreDeletedMatch: (matchId: string) => void;
@@ -71,7 +70,6 @@ export function MatchHistorySettingsPanel({
   updateActiveTeam,
   selectTeam,
   isWorkspaceOwner = true,
-  isViewOnlyMode,
   onUpdateMatch,
   onDeleteMatch,
   onRestoreDeletedMatch,
@@ -82,7 +80,7 @@ export function MatchHistorySettingsPanel({
   theme,
   ui
 }: MatchHistorySettingsPanelProps) {
-  const canEditHistory = isWorkspaceOwner && !isViewOnlyMode;
+  const canEditHistory = isWorkspaceOwner;
   const {
     cardSurface,
     subtleText,
@@ -475,7 +473,6 @@ export function MatchHistorySettingsPanel({
 
   const openEditDetails = (match: MatchHistoryEntry) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     setDraftDate(match.date || '');
     setDraftOpponent(match.opponent || '');
     setDraftHomeAway(match.homeAway || 'Home');
@@ -487,7 +484,6 @@ export function MatchHistorySettingsPanel({
 
   const openEditLineup = (match: MatchHistoryEntry) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const nextSlots: DraftSlot[] = (match.entries || []).map((entry, idx) => ({
       key: `${entry.playerId}-${idx}-${uid('s')}`,
       playerId: entry.playerId,
@@ -515,7 +511,6 @@ export function MatchHistorySettingsPanel({
 
   const handleSaveDetails = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!activeMatch || screen.type !== 'edit-details') return;
 
     onUpdateMatch({
@@ -531,7 +526,6 @@ export function MatchHistorySettingsPanel({
 
   const handleSaveLineup = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!activeMatch || screen.type !== 'edit-lineup') return;
 
     const cleanedEntries: MatchHistoryPlayerEntry[] = draftSlots.map((s) => {
@@ -559,7 +553,6 @@ export function MatchHistorySettingsPanel({
 
   const handleSaveInlinePlayerEdit = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!inlinePlayerEdit) return;
     const targetMatch = activeTeam.history.find((m) => m.id === inlinePlayerEdit.matchId);
     if (!targetMatch) {
@@ -588,7 +581,6 @@ export function MatchHistorySettingsPanel({
 
   const moveMatch = (matchId: string, direction: -1 | 1) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const idx = activeTeam.history.findIndex((m) => m.id === matchId);
     const targetIdx = idx + direction;
     if (idx < 0 || targetIdx < 0 || targetIdx >= activeTeam.history.length) return;
@@ -623,7 +615,6 @@ export function MatchHistorySettingsPanel({
 
   const handleBulkRemoveSelected = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const idSet = new Set(selectedMatchIds);
     const removedMatches = activeTeam.history.filter((m) => idSet.has(m.id));
     if (removedMatches.length === 0) {
@@ -841,8 +832,6 @@ export function MatchHistorySettingsPanel({
           setScreen({ type: 'overview' });
         }}
         isWorkspaceOwner={isWorkspaceOwner}
-        isViewOnlyMode={isViewOnlyMode}
-        showToast={showToast}
         isDarkMode={isDarkMode}
         ui={ui}
         groupCardBg={groupCardBg}
@@ -883,9 +872,7 @@ export function MatchHistorySettingsPanel({
           setScreen({ type: 'overview' });
         }}
         isWorkspaceOwner={isWorkspaceOwner}
-        isViewOnlyMode={isViewOnlyMode}
         canEditHistory={canEditHistory}
-        showToast={showToast}
         isDarkMode={isDarkMode}
         theme={theme}
         ui={ui}
@@ -904,7 +891,6 @@ export function MatchHistorySettingsPanel({
       <TennisLinkImportScreen
         activeTeam={activeTeam}
         updateActiveTeam={updateActiveTeam}
-        isViewOnlyMode={isViewOnlyMode}
         onBack={() => setScreen({ type: 'overview' })}
         showToast={showToast}
         isDarkMode={isDarkMode}
@@ -1210,38 +1196,25 @@ export function MatchHistorySettingsPanel({
               </div>
             )}
 
-            {/* Quiet Actions Card: Import TennisLink + Recently Deleted */}
-            {!isSelectingMatches && (
+            {/* Quiet Actions Card: Import TennisLink + Recently Deleted (Head Coach only) */}
+            {isWorkspaceOwner && !isSelectingMatches && (
               <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
                 <button
                   type="button"
-                  aria-disabled={!isWorkspaceOwner}
-                  onClick={() => {
-                    if (!isWorkspaceOwner) return showToast('Head Coach only');
-                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                    setScreen({ type: 'import' });
-                  }}
-                  className={`w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left transition ${
-                    isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-                  }`}
+                  onClick={() => setScreen({ type: 'import' })}
+                  className={`w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left transition ${rowInteractive}`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Upload className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                     <span className="text-sm font-semibold truncate">Import TennisLink</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {isWorkspaceOwner ? (
-                      <>
-                        <span className={`text-xs font-medium ${rowMetaTone}`}>Screenshots or text</span>
-                        <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />
-                      </>
-                    ) : (
-                      <span className={`text-xs font-semibold ${rowMetaTone}`}>Head Coach</span>
-                    )}
+                    <span className={`text-xs font-medium ${rowMetaTone}`}>Screenshots or text</span>
+                    <ChevronRight className={`w-4 h-4 ${rowMetaTone}`} />
                   </div>
                 </button>
 
-                {isWorkspaceOwner && deletedMatches.length > 0 && (
+                {deletedMatches.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setScreen({ type: 'trash' })}

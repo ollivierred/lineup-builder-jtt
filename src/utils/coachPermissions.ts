@@ -9,7 +9,6 @@ export const OWNER_ONLY_SETTINGS_TABS: readonly SettingsTab[] = [
 
 export const MATCH_DAY_CLOUD_TEAM_KEYS = [
   'matchInfo',
-  'players',
   'courts',
   'history',
   'updatedByUid',
@@ -42,26 +41,20 @@ export function canAccessSettingsTab(tab: SettingsTab, isWorkspaceOwner: boolean
 
 export function isMatchDetailsLocked(options: {
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
   detailsLocked?: boolean;
 }): boolean {
-  return options.isViewOnlyMode || !options.isWorkspaceOwner || Boolean(options.detailsLocked);
+  return !options.isWorkspaceOwner || Boolean(options.detailsLocked);
 }
 
 export function canEditMatchDetails(options: {
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
   detailsLocked?: boolean;
 }): boolean {
   return !isMatchDetailsLocked(options);
 }
 
-export function canManageSeasonAdmin(isWorkspaceOwner: boolean, isViewOnlyMode: boolean): boolean {
-  return isWorkspaceOwner && !isViewOnlyMode;
-}
-
-export function canPerformMatchDayAction(isViewOnlyMode: boolean): boolean {
-  return !isViewOnlyMode;
+export function canManageSeasonAdmin(isWorkspaceOwner: boolean): boolean {
+  return isWorkspaceOwner;
 }
 
 export function getAllowedCloudTeamUpdateKeys(isWorkspaceOwner: boolean): readonly string[] {

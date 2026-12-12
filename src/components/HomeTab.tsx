@@ -21,13 +21,12 @@ import {
   Calendar,
   Check,
   ChevronRight,
+  ClipboardList,
   Clock,
   Info,
   LayoutGrid,
   Lock,
-  MessageSquare,
-  RotateCcw,
-  Send
+  RotateCcw
 } from './Icons';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
@@ -55,6 +54,7 @@ interface HomeTabProps {
   setExportMessageMode: (mode: ExportMessageMode) => void;
   onOpenCourtSlotPicker: (courtId: string, slotIdx: number) => void;
   onOpenCourtScorecard: (courtId: string) => void;
+  onOpenMatchDayInfo?: () => void;
   isWorkspaceOwner?: boolean;
   isDarkMode: boolean;
   theme: AppTheme;
@@ -209,9 +209,9 @@ export function HomeTab({
   setCheckInSubTab,
   setCheckInTextMode,
   setExportSubTab,
-  setExportMessageMode,
   onOpenCourtSlotPicker,
   onOpenCourtScorecard,
+  onOpenMatchDayInfo,
   isWorkspaceOwner = true,
   isDarkMode,
   theme,
@@ -321,13 +321,26 @@ export function HomeTab({
         ? `${seasonRecord.total} logged`
         : '0-0';
 
+  const openMatchDayInfoForTeam = (teamId?: string) => {
+    if (teamId) selectTeam(teamId);
+    onOpenMatchDayInfo?.();
+  };
+
   const goCheckInPlayers = (teamId?: string) => {
+    if (!isWorkspaceOwner) {
+      openMatchDayInfoForTeam(teamId);
+      return;
+    }
     if (teamId) selectTeam(teamId);
     setCheckInSubTab('players');
     navigateStep(1);
   };
 
   const goMatchDetails = (teamId?: string) => {
+    if (!isWorkspaceOwner) {
+      openMatchDayInfoForTeam(teamId);
+      return;
+    }
     if (teamId) selectTeam(teamId);
     setCheckInSubTab('details');
     navigateStep(1);
@@ -355,13 +368,6 @@ export function HomeTab({
     }, 950);
   };
 
-  const goLineupMessages = (teamId?: string) => {
-    if (teamId) selectTeam(teamId);
-    setExportMessageMode('lineup');
-    setExportSubTab('messages');
-    navigateStep(3);
-  };
-
   const goSeasonHistory = () => {
     setExportSubTab('history');
     navigateStep(3);
@@ -373,13 +379,6 @@ export function HomeTab({
     navigateStep(3);
   };
 
-  const goTeamFollowUpMessages = (teamId: string) => {
-    selectTeam(teamId);
-    setCheckInSubTab('messages');
-    setCheckInTextMode('followup');
-    navigateStep(1);
-  };
-
   const getSmartNextStep = (s: TeamDashboardStatus) => {
     if (s.isLogged) {
       return {
@@ -387,10 +386,16 @@ export function HomeTab({
         run: () => goSeasonHistory()
       };
     }
-    if (s.isShortPlayers || s.pendingCount > 0) {
+    if (isWorkspaceOwner && (s.isShortPlayers || s.pendingCount > 0)) {
       return {
         label: 'Check-In',
         run: () => goCheckInPlayers(s.team.id)
+      };
+    }
+    if (!isWorkspaceOwner && s.isShortPlayers) {
+      return {
+        label: 'Match Info',
+        run: () => openMatchDayInfoForTeam(s.team.id)
       };
     }
     if (s.filledMatches < s.totalMatches || s.filledSlots < s.totalSlots) {
@@ -401,7 +406,7 @@ export function HomeTab({
     }
     if (!s.hasDetails) {
       return {
-        label: 'Match Details',
+        label: isWorkspaceOwner ? 'Match Details' : 'Match Info',
         run: () => goMatchDetails(s.team.id)
       };
     }
@@ -415,6 +420,10 @@ export function HomeTab({
     if (!homeNudge) return;
     if (homeNudge.logNow) {
       logActiveTeamFromScorecard();
+      return;
+    }
+    if (!isWorkspaceOwner && homeNudge.step === 1) {
+      openMatchDayInfoForTeam();
       return;
     }
     if (homeNudge.checkInTab) {
@@ -459,11 +468,11 @@ export function HomeTab({
             onClick: handleNudgeClick
           }
         : {
-            text: 'Lineup is full — ready to send messages',
-            cta: 'Messages',
-            icon: 'send' as const,
+            text: 'Lineup is full — ready to play',
+            cta: 'Scorecard',
+            icon: 'scorecard' as const,
             isDestructive: false,
-            onClick: () => goLineupMessages()
+            onClick: () => goScorecard()
           };
 
   const orderedCourts = [...doublesCourts, ...singlesCourts];
@@ -501,7 +510,7 @@ export function HomeTab({
       }
     >
       {primaryAction.icon === 'reset' && <RotateCcw className="w-3.5 h-3.5" />}
-      {primaryAction.icon === 'send' && <Send className="w-3.5 h-3.5" />}
+      {primaryAction.icon === 'scorecard' && <ClipboardList className="w-3.5 h-3.5" />}
       <span>{primaryAction.cta}</span>
       {primaryAction.icon === 'arrow' && <ArrowRight className="w-3.5 h-3.5" />}
     </button>
@@ -701,7 +710,11 @@ export function HomeTab({
           e.stopPropagation();
           onOpen();
         }}
-        aria-label={`Open roster check-in for ${team.name} (${inPlayers.length} IN of ${team.players.length})`}
+        aria-label={
+          isWorkspaceOwner
+            ? `Open roster check-in for ${team.name} (${inPlayers.length} IN of ${team.players.length})`
+            : `View match info and roster availability for ${team.name} (${inPlayers.length} IN of ${team.players.length})`
+        }
         className={`flex items-center -space-x-2 shrink-0 transition ${
           interactive ? 'hover:opacity-95 active:scale-95' : 'pointer-events-none'
         }`}
@@ -854,18 +867,16 @@ export function HomeTab({
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base font-extrabold tracking-tight">Your Teams</h3>
-            <button
-              type="button"
-              onClick={openResetConfirmModal}
-              aria-disabled={!isWorkspaceOwner || undefined}
-              title={!isWorkspaceOwner ? 'Head Coach only' : undefined}
-              className={`min-h-[44px] px-2 -mr-2 text-xs font-bold transition inline-flex items-center gap-1 ${subtleText} ${
-                isWorkspaceOwner ? 'hover:opacity-80' : 'opacity-45 cursor-not-allowed'
-              }`}
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset</span>
-            </button>
+            {isWorkspaceOwner && (
+              <button
+                type="button"
+                onClick={openResetConfirmModal}
+                className={`min-h-[44px] px-2 -mr-2 text-xs font-bold transition inline-flex items-center gap-1 hover:opacity-80 ${subtleText}`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
 
           <div
@@ -1070,18 +1081,10 @@ export function HomeTab({
                       onClick={(e) => {
                         if (!isSelected) return;
                         e.stopPropagation();
-                        if (s.isPendingBadge) {
-                          goTeamFollowUpMessages(s.team.id);
-                        } else {
-                          goLineupMessages(s.team.id);
-                        }
+                        goScorecard(s.team.id);
                       }}
-                      aria-label={
-                        s.isPendingBadge
-                          ? `Send follow-up messages for ${s.team.name}`
-                          : `Open lineup messages for ${s.team.name}`
-                      }
-                      className={`min-h-[42px] rounded-full pl-2 pr-3 py-1.5 flex items-center gap-2 shrink-0 shadow-sm transition ${
+                      aria-label={`Open scorecard for ${s.team.name}`}
+                      className={`min-h-[44px] rounded-full pl-2 pr-3 py-1.5 flex items-center gap-2 shrink-0 shadow-sm transition ${
                         isSelected ? 'hover:brightness-95 active:scale-95' : 'pointer-events-none opacity-80'
                       }`}
                       style={{ backgroundColor: theme.accent400, color: theme.accentText }}
@@ -1090,7 +1093,7 @@ export function HomeTab({
                         className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
                         style={{ backgroundColor: `${theme.dark900}1A` }}
                       >
-                        <MessageSquare className="w-4 h-4" />
+                        <ClipboardList className="w-4 h-4" />
                       </span>
                       <TripleChevron color={theme.accentText} />
                     </button>
@@ -1304,16 +1307,12 @@ export function HomeTab({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    activeStatus.isPendingBadge
-                      ? goTeamFollowUpMessages(activeTeam.id)
-                      : goLineupMessages()
-                  }
+                  onClick={() => goScorecard()}
                   className="h-10 pl-3 pr-3.5 rounded-full hover:brightness-95 text-xs font-extrabold inline-flex items-center gap-2 shadow-sm transition whitespace-nowrap"
                   style={{ backgroundColor: theme.accent400, color: theme.accentText }}
                 >
-                  <MessageSquare className="w-4 h-4" />
-                  <span>{activeStatus.isPendingBadge ? 'Follow Up' : 'Messages'}</span>
+                  <ClipboardList className="w-4 h-4" />
+                  <span>Scorecard</span>
                   <TripleChevron color={theme.accentText} />
                 </button>
               </div>
@@ -1357,21 +1356,17 @@ export function HomeTab({
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={openResetConfirmModal}
-                    aria-disabled={!isWorkspaceOwner || undefined}
-                    title={!isWorkspaceOwner ? 'Head Coach only' : undefined}
-                    aria-label="Reset and prepare next match"
-                    {...btnProps(
-                      'secondary',
-                      'sm',
-                      `whitespace-nowrap shrink-0${!isWorkspaceOwner ? ' opacity-45 cursor-not-allowed' : ''}`
-                    )}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset</span>
-                  </button>
+                  {isWorkspaceOwner && (
+                    <button
+                      type="button"
+                      onClick={openResetConfirmModal}
+                      aria-label="Reset and prepare next match"
+                      {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </aside>

@@ -161,7 +161,8 @@ describe('Head Coach vs. Match-Day Coach cloud sync & rules integration', () => 
     expect(coCoachKeys).not.toContain('rsvpPollId');
     expect(coCoachKeys).not.toContain('deletedHistory');
     expect(coCoachKeys).not.toContain('editorEmails');
-    expect(coCoachKeys).toContain('players');
+    expect(coCoachKeys).not.toContain('players');
+    expect(coCoachKeys).toContain('matchInfo');
     expect(coCoachKeys).toContain('courts');
     expect(coCoachKeys).toContain('history');
   });

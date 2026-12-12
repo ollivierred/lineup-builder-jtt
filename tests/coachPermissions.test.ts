@@ -9,7 +9,6 @@ import {
   canAccessSettingsTab,
   canEditMatchDetails,
   canManageSeasonAdmin,
-  canPerformMatchDayAction,
   getAllowedCloudTeamUpdateKeys,
   isMatchDetailsLocked,
   isOwnerOnlySettingsTab
@@ -63,34 +62,31 @@ describe('Match-Day Coach Mode permissions', () => {
     expect(canAccessSettingsTab('help', false)).toBe(true);
   });
 
-  it('locks match details and season admin for invited coaches and view-only mode', () => {
+  it('locks match details and season admin for Match-Day Coaches', () => {
     // Head Coach unlocked
     expect(
-      isMatchDetailsLocked({ isWorkspaceOwner: true, isViewOnlyMode: false, detailsLocked: false })
+      isMatchDetailsLocked({ isWorkspaceOwner: true, detailsLocked: false })
     ).toBe(false);
     expect(
-      canEditMatchDetails({ isWorkspaceOwner: true, isViewOnlyMode: false, detailsLocked: false })
+      canEditMatchDetails({ isWorkspaceOwner: true, detailsLocked: false })
     ).toBe(true);
 
     // Head Coach with manual lock enabled
     expect(
-      isMatchDetailsLocked({ isWorkspaceOwner: true, isViewOnlyMode: false, detailsLocked: true })
+      isMatchDetailsLocked({ isWorkspaceOwner: true, detailsLocked: true })
     ).toBe(true);
 
-    // Invited Match-Day Coach always has match details locked
+    // Match-Day Coach always has match details locked
     expect(
-      isMatchDetailsLocked({ isWorkspaceOwner: false, isViewOnlyMode: false, detailsLocked: false })
+      isMatchDetailsLocked({ isWorkspaceOwner: false, detailsLocked: false })
     ).toBe(true);
     expect(
-      canEditMatchDetails({ isWorkspaceOwner: false, isViewOnlyMode: false, detailsLocked: false })
+      canEditMatchDetails({ isWorkspaceOwner: false, detailsLocked: false })
     ).toBe(false);
 
-    // View-Only mode blocks both admin and match-day edits
-    expect(canManageSeasonAdmin(true, false)).toBe(true);
-    expect(canManageSeasonAdmin(false, false)).toBe(false);
-    expect(canManageSeasonAdmin(true, true)).toBe(false);
-    expect(canPerformMatchDayAction(false)).toBe(true);
-    expect(canPerformMatchDayAction(true)).toBe(false);
+    // Season admin is Head Coach only
+    expect(canManageSeasonAdmin(true)).toBe(true);
+    expect(canManageSeasonAdmin(false)).toBe(false);
   });
 
   it('scopes cloud team update keys for Match-Day Coaches vs Head Coaches', () => {
@@ -100,6 +96,7 @@ describe('Match-Day Coach Mode permissions', () => {
     const coCoachKeys = getAllowedCloudTeamUpdateKeys(false);
     expect(coCoachKeys).not.toContain('name');
     expect(coCoachKeys).not.toContain('order');
+    expect(coCoachKeys).not.toContain('players');
     expect(coCoachKeys).not.toContain('schedule');
     expect(coCoachKeys).not.toContain('rsvpPollId');
     expect(coCoachKeys).not.toContain('deletedHistory');

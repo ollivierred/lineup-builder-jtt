@@ -13,7 +13,6 @@ import { Check, ChevronDown, ChevronLeft, Upload } from './Icons';
 interface TennisLinkImportScreenProps {
   activeTeam: Team;
   updateActiveTeam: (updater: (t: Team) => Team) => void;
-  isViewOnlyMode: boolean;
   onBack: () => void;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -122,7 +121,6 @@ function formatScoreTone(
 export function TennisLinkImportScreen({
   activeTeam,
   updateActiveTeam,
-  isViewOnlyMode,
   onBack,
   showToast,
   isDarkMode,
@@ -205,10 +203,6 @@ export function TennisLinkImportScreen({
 
   const processScreenshotFiles = async (fileList: File[]) => {
     if (fileList.length === 0) return;
-    if (isViewOnlyMode) {
-      showToast('View-Only Mode is active');
-      return;
-    }
 
     setIsReading(true);
     setErrorMsg(null);
@@ -315,7 +309,7 @@ export function TennisLinkImportScreen({
   const handleDropFiles = async (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    if (isReading || isViewOnlyMode) return;
+    if (isReading) return;
     const files = Array.from(e.dataTransfer.files || []).filter(
       (f) => !f.type || f.type.startsWith('image/')
     );
@@ -376,7 +370,6 @@ export function TennisLinkImportScreen({
   };
 
   const handleConfirmImport = () => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (selectedCount === 0) return;
 
     let summary = { updatedCount: 0, addedCount: 0 };
@@ -437,12 +430,6 @@ export function TennisLinkImportScreen({
 
       {/* Body */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4">
-        {isViewOnlyMode && (
-          <div className={`rounded-2xl px-4 py-3 text-xs font-semibold ${groupCardBg} ${rowMetaTone}`}>
-            View-Only Mode is active. Turn off View-Only Mode in Settings to import matches.
-          </div>
-        )}
-
         {/* Input Mode Switcher */}
         <div className={`p-1 rounded-xl grid grid-cols-2 gap-1 ${segmentedTrack}`}>
           <button
@@ -472,7 +459,7 @@ export function TennisLinkImportScreen({
           <div
             onDragOver={(e) => {
               e.preventDefault();
-              if (!isReading && !isViewOnlyMode) setIsDragging(true);
+              if (!isReading) setIsDragging(true);
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDropFiles}
@@ -511,7 +498,7 @@ export function TennisLinkImportScreen({
                 </p>
                 <button
                   type="button"
-                  disabled={isSigningIn || isViewOnlyMode}
+                  disabled={isSigningIn}
                   onClick={() => void handleSignInForScreenshots()}
                   {...btnProps('primary', 'md', 'w-full disabled:opacity-50')}
                 >
@@ -524,7 +511,7 @@ export function TennisLinkImportScreen({
                   'primary',
                   'md',
                   `w-full cursor-pointer select-none ${
-                    isReading || isViewOnlyMode ? 'opacity-50 pointer-events-none' : ''
+                    isReading ? 'opacity-50 pointer-events-none' : ''
                   }`
                 )}
               >
@@ -532,7 +519,7 @@ export function TennisLinkImportScreen({
                   type="file"
                   accept="image/*"
                   multiple
-                  disabled={isReading || isViewOnlyMode}
+                  disabled={isReading}
                   onChange={handleFilesSelected}
                   className="sr-only"
                 />
@@ -560,14 +547,13 @@ export function TennisLinkImportScreen({
               rows={5}
               value={pastedText}
               onChange={(e) => setPastedText(e.target.value)}
-              disabled={isViewOnlyMode}
               placeholder="Paste match header, court results, and total team score..."
               className={`w-full p-3 rounded-xl border text-xs leading-relaxed resize-y ${inputSurface}`}
             />
 
             <button
               type="button"
-              disabled={isViewOnlyMode || !pastedText.trim()}
+              disabled={!pastedText.trim()}
               onClick={handleParseText}
               {...btnProps('primary', 'md', 'w-full disabled:opacity-50')}
             >
@@ -757,7 +743,7 @@ export function TennisLinkImportScreen({
           </button>
           <button
             type="button"
-            disabled={selectedCount === 0 || isViewOnlyMode}
+            disabled={selectedCount === 0}
             onClick={handleConfirmImport}
             {...btnProps('primary', 'md', 'flex-[2] disabled:opacity-50')}
           >

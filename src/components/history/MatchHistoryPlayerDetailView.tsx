@@ -33,9 +33,7 @@ export interface MatchHistoryPlayerDetailViewProps {
   onSaveInlinePlayerEdit: () => void;
   onBack: () => void;
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
   canEditHistory: boolean;
-  showToast: (msg: string) => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -53,9 +51,7 @@ export function MatchHistoryPlayerDetailView({
   onSaveInlinePlayerEdit,
   onBack,
   isWorkspaceOwner,
-  isViewOnlyMode,
   canEditHistory,
-  showToast,
   isDarkMode,
   theme,
   ui,
@@ -289,7 +285,6 @@ export function MatchHistoryPlayerDetailView({
                   key={rowKey}
                   type="button"
                   onClick={() => {
-                    if (isViewOnlyMode) return showToast('View-Only Mode is active');
                     setInlinePlayerEdit({
                       matchId: match.id,
                       entryIndex,

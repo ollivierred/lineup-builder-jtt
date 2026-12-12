@@ -53,7 +53,6 @@ interface UseCloudSyncParams {
   appState: AppState;
   appStateRef: MutableRefObject<AppState>;
   setAppState: Dispatch<SetStateAction<AppState>>;
-  isViewOnlyMode: boolean;
   canSyncCloud?: boolean;
   canBootstrapOwnWorkspace?: boolean;
   showToast: (msg: string, action?: ToastAction) => void;
@@ -65,7 +64,6 @@ export function useCloudSync({
   appState,
   appStateRef,
   setAppState,
-  isViewOnlyMode,
   canSyncCloud = true,
   canBootstrapOwnWorkspace = true,
   showToast,
@@ -466,7 +464,6 @@ export function useCloudSync({
   };
 
   const handlePushLocalToCloud = async () => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !effectiveWorkspaceOwnerId) {
       return showToast('Sign in with Google first');
     }

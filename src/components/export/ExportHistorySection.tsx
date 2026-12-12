@@ -30,7 +30,6 @@ interface ExportHistorySectionProps {
   onDismissDeletedMatch: () => void;
   updateLoggedMatch: (updated: MatchHistoryEntry) => void;
   addPastMatch: (entry: MatchHistoryEntry, position?: 'top' | 'bottom') => void;
-  isViewOnlyMode: boolean;
   isWorkspaceOwner: boolean;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -56,9 +55,7 @@ export function ExportHistorySection({
   onDismissDeletedMatch,
   updateLoggedMatch,
   addPastMatch,
-  isViewOnlyMode,
   isWorkspaceOwner,
-  showToast,
   isDarkMode,
   theme,
   ui
@@ -103,31 +100,26 @@ export function ExportHistorySection({
                 <h2 className="text-base md:text-lg font-black tracking-tight">Match Log</h2>
                 <p className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
                   {activeTeam.history.length} match{activeTeam.history.length === 1 ? '' : 'es'} recorded
-                  {activeTeam.history.length > 0 && isWorkspaceOwner && !isViewOnlyMode
+                  {activeTeam.history.length > 0 && isWorkspaceOwner
                     ? ' · Tap to edit · Swipe to delete'
                     : ''}
                 </p>
               </div>
               {!isLogTeamPickerOpen && (
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    aria-disabled={!isWorkspaceOwner || undefined}
-                    title={!isWorkspaceOwner ? 'Head Coach only' : undefined}
-                    onClick={() => {
-                      if (!isWorkspaceOwner) return showToast('Head Coach only');
-                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                      setIsAddingPastMatch(true);
-                    }}
-                    {...btnProps('secondary', 'sm', !isWorkspaceOwner ? 'opacity-45 cursor-not-allowed' : '')}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Past</span>
-                  </button>
+                  {isWorkspaceOwner && (
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingPastMatch(true)}
+                      {...btnProps('secondary', 'sm')}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Past</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
-                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
                       setSelectedLogTeamIds(new Set([activeTeam.id]));
                       setIsLogTeamPickerOpen(true);
                     }}
@@ -228,9 +220,7 @@ export function ExportHistorySection({
                     onClose={() => setOpenSwipeMatchId(null)}
                     onEdit={(target) => setEditingMatchId(target.id)}
                     onDelete={deleteLoggedMatch}
-                    isViewOnlyMode={isViewOnlyMode}
                     isWorkspaceOwner={isWorkspaceOwner}
-                    showToast={showToast}
                     isDarkMode={isDarkMode}
                   />
                 ))
@@ -314,7 +304,6 @@ export function ExportHistorySection({
                             <button
                               type="button"
                               onClick={() => {
-                                if (isViewOnlyMode) return showToast('View-Only Mode is active');
                                 if (isConfirming) {
                                   setConfirmDeleteTrashId(null);
                                   permanentlyDeleteMatch(item.id);
@@ -336,7 +325,6 @@ export function ExportHistorySection({
                         <button
                           type="button"
                           onClick={() => {
-                            if (isViewOnlyMode) return showToast('View-Only Mode is active');
                             if (confirmEmptyTrash) {
                               setConfirmEmptyTrash(false);
                               emptyDeletedMatches();

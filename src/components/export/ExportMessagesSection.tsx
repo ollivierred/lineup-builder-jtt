@@ -38,7 +38,6 @@ interface ExportMessagesSectionProps {
   isLineupLocked: boolean;
   onOpenMatchDetails: () => void;
   onOpenLineup: () => void;
-  isViewOnlyMode: boolean;
   isWorkspaceOwner: boolean;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -64,7 +63,6 @@ export function ExportMessagesSection({
   isLineupLocked,
   onOpenMatchDetails,
   onOpenLineup,
-  isViewOnlyMode,
   isWorkspaceOwner,
   showToast,
   isDarkMode,
@@ -174,7 +172,6 @@ export function ExportMessagesSection({
 
   const openAddCoachForm = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     setEditingCoachId(null);
     setCoachNameDraft('');
     setCoachTeamDraft((m.opponent || '').trim());
@@ -184,7 +181,6 @@ export function ExportMessagesSection({
 
   const openEditCoachForm = (c: CoachContact) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     setEditingCoachId(c.id);
     setCoachNameDraft(c.name);
     setCoachTeamDraft(c.team || '');

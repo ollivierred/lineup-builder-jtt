@@ -365,7 +365,6 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
           } else {
             await updateDoc(teamRef, {
               matchInfo: team.matchInfo,
-              players: team.players,
               courts: team.courts,
               history: team.history,
               updatedByUid: actorUid,

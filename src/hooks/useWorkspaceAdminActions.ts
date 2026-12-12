@@ -18,7 +18,6 @@ export interface UseWorkspaceAdminActionsParams {
   updateActiveTeam: (updater: (t: Team) => Team) => void;
   cloudUser: User | null;
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
   requestImmediateCloudPush: () => void;
   setSessionLoggedTeamIds: Dispatch<SetStateAction<Set<string>>>;
   setSwapSource: Dispatch<SetStateAction<SlotRef | null>>;
@@ -36,7 +35,6 @@ export function useWorkspaceAdminActions({
   updateActiveTeam,
   cloudUser,
   isWorkspaceOwner,
-  isViewOnlyMode,
   requestImmediateCloudPush,
   setSessionLoggedTeamIds,
   setSwapSource,
@@ -49,10 +47,6 @@ export function useWorkspaceAdminActions({
   const importRosterCsvText = (csvText: string): boolean => {
     if (!isWorkspaceOwner) {
       showToast('Head Coach only');
-      return false;
-    }
-    if (isViewOnlyMode) {
-      showToast('View-Only Mode is active');
       return false;
     }
     const entries = parseRosterCsv(csvText);
@@ -129,10 +123,6 @@ export function useWorkspaceAdminActions({
       e.target.value = '';
       return showToast('Head Coach only');
     }
-    if (isViewOnlyMode) {
-      e.target.value = '';
-      return showToast('View-Only Mode is active');
-    }
     const reader = new FileReader();
     reader.onload = () => {
       importRosterCsvText(String(reader.result || ''));
@@ -143,7 +133,6 @@ export function useWorkspaceAdminActions({
 
   const resetTemplateToDefault = (key: TemplateKey) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const defaults: Record<TemplateKey, string> = {
       availability: DEFAULT_AVAILABILITY_TEMPLATE,
       followup: DEFAULT_FOLLOWUP_TEMPLATE,
@@ -158,7 +147,6 @@ export function useWorkspaceAdminActions({
 
   const addCoachContact = (contact: Omit<CoachContact, 'id'>) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const name = contact.name.trim();
     const team = (contact.team || '').trim();
     const phone = formatPhoneInput(contact.phone);
@@ -182,7 +170,6 @@ export function useWorkspaceAdminActions({
 
   const updateCoachContact = (updated: CoachContact) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const name = updated.name.trim();
     const team = (updated.team || '').trim();
     const phone = formatPhoneInput(updated.phone);
@@ -201,7 +188,6 @@ export function useWorkspaceAdminActions({
 
   const deleteCoachContact = (id: string) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     setAppState((prev) => ({
       ...prev,
       coachContacts: (prev.coachContacts || []).filter((c) => c.id !== id)
@@ -226,10 +212,6 @@ export function useWorkspaceAdminActions({
     if (!isWorkspaceOwner) {
       e.target.value = '';
       return showToast('Head Coach only');
-    }
-    if (isViewOnlyMode) {
-      e.target.value = '';
-      return showToast('View-Only Mode is active');
     }
     const reader = new FileReader();
     reader.onload = () => {

@@ -3,7 +3,7 @@ import type { AppTheme } from './types';
 export const STORAGE_KEY = 'jtt_lineup_builder_v1';
 export const SCORECARD_DRAFTS_KEY = 'jtt_scorecard_drafts_v1';
 export const DARK_MODE_KEY = 'jtt_lineup_dark_mode_v1';
-export const VIEW_ONLY_KEY = 'jtt_lineup_view_only_v1';
+export const MATCH_DAY_MODE_KEY = 'jtt_match_day_mode_v1';
 export const DETAILS_LOCK_KEY = 'jtt_lineup_details_lock_v1';
 export const ACTIVE_WORKSPACE_KEY = 'jtt_active_workspace_v1';
 export const APP_ACCESS_MODE_KEY = 'jtt_app_access_mode_v1';

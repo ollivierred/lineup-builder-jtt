@@ -11,8 +11,6 @@ export interface SettingsTeamsSectionProps {
   createTeam: () => void;
   deleteTeam: (teamId: string) => void;
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
-  showToast: (msg: string) => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
@@ -31,8 +29,6 @@ export function SettingsTeamsSection({
   createTeam,
   deleteTeam,
   isWorkspaceOwner,
-  isViewOnlyMode,
-  showToast,
   isDarkMode,
   theme,
   ui,
@@ -52,10 +48,8 @@ export function SettingsTeamsSection({
         <input
           id="active-team-name-input"
           type="text"
-          readOnly={isViewOnlyMode}
           value={activeTeam.name}
           onChange={(e) => {
-            if (isViewOnlyMode) return showToast('View-Only Mode is active');
             updateActiveTeam((t) => ({ ...t, name: e.target.value }));
           }}
           className={`w-full px-3 py-2.5 rounded-xl border text-base sm:text-sm font-bold ${inputSurface}`}
@@ -121,7 +115,6 @@ export function SettingsTeamsSection({
                       <button
                         type="button"
                         onClick={() => {
-                          if (isViewOnlyMode) return showToast('View-Only Mode is active');
                           setPendingDeleteTeamId(t.id);
                         }}
                         {...btnProps('destructive', 'sm')}

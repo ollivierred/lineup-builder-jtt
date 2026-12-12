@@ -30,7 +30,6 @@ export interface UseLineupMatchActionsParams {
   updateActiveTeam: (updater: (t: Team) => Team) => void;
   updateCourtById: (courtId: string, updater: (c: Court) => Court) => void;
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
   swapSource: SlotRef | null;
   setSwapSource: Dispatch<SetStateAction<SlotRef | null>>;
   setOpenCourtMenuId: Dispatch<SetStateAction<string | null>>;
@@ -52,7 +51,6 @@ export function useLineupMatchActions({
   updateActiveTeam,
   updateCourtById,
   isWorkspaceOwner,
-  isViewOnlyMode,
   swapSource,
   setSwapSource,
   setOpenCourtMenuId,
@@ -68,7 +66,6 @@ export function useLineupMatchActions({
 }: UseLineupMatchActionsParams) {
   const addScheduledMatches = (matches: ScheduledMatch[]) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (matches.length === 0) return;
     const existingCount = activeTeam.schedule?.length || 0;
     const room = Math.max(0, MAX_SCHEDULE - existingCount);
@@ -88,7 +85,6 @@ export function useLineupMatchActions({
 
   const updateScheduledMatch = (matchId: string, patch: Partial<ScheduledMatch>) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     updateActiveTeam((t) => ({
       ...t,
       schedule: (t.schedule || []).map((item) =>
@@ -99,7 +95,6 @@ export function useLineupMatchActions({
 
   const removeScheduledMatch = (matchId: string) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     updateActiveTeam((t) => ({
       ...t,
       schedule: (t.schedule || []).filter((m) => m.id !== matchId)
@@ -109,7 +104,6 @@ export function useLineupMatchActions({
 
   const loadScheduledMatch = (matchId: string) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const target = (activeTeam.schedule || []).find((m) => m.id === matchId);
     if (!target) return;
     const prevMatchInfo = { ...activeTeam.matchInfo };
@@ -137,14 +131,12 @@ export function useLineupMatchActions({
 
   const isActiveDetailsLocked = isMatchDetailsLocked({
     isWorkspaceOwner,
-    isViewOnlyMode,
     detailsLocked: activeTeam.matchInfo.locked
   });
-  const isActiveLineupLocked = isViewOnlyMode || Boolean(activeTeam.matchInfo.lineupLocked);
+  const isActiveLineupLocked = Boolean(activeTeam.matchInfo.lineupLocked);
 
   const toggleDetailsLock = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     updateActiveTeam((t) => ({
       ...t,
       matchInfo: { ...t.matchInfo, locked: !t.matchInfo.locked }
@@ -152,7 +144,6 @@ export function useLineupMatchActions({
   };
 
   const toggleLineupLock = () => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const nextLocked = !activeTeam.matchInfo.lineupLocked;
     updateActiveTeam((t) => ({
       ...t,
@@ -168,7 +159,6 @@ export function useLineupMatchActions({
 
   const updateMatchInfo = <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.locked) return showToast('Match details are locked');
     updateActiveTeam((t) => ({
       ...t,
@@ -178,7 +168,6 @@ export function useLineupMatchActions({
 
   const updateMatchDate = (nextDate: string, applyAll = false) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.locked) return showToast('Match details are locked');
     if (applyAll && appState.teams.length > 1) {
       const unlockedCount = appState.teams.filter((t) => !t.matchInfo.locked).length;
@@ -206,7 +195,7 @@ export function useLineupMatchActions({
   };
 
   const setPlayerStatus = (playerId: string, status: PlayerStatus) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     const nowMs = Date.now();
     updateActiveTeam((t) => ({
       ...t,
@@ -229,7 +218,7 @@ export function useLineupMatchActions({
   };
 
   const clearPlayerAvailabilityWindow = (playerId: string) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     const nowMs = Date.now();
     updateActiveTeam((t) => ({
       ...t,
@@ -243,7 +232,7 @@ export function useLineupMatchActions({
   };
 
   const clearPlayerRsvpNote = (playerId: string) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     const nowMs = Date.now();
     updateActiveTeam((t) => ({
       ...t,
@@ -257,7 +246,7 @@ export function useLineupMatchActions({
   };
 
   const markAllStatus = (status: PlayerStatus) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     const nowMs = Date.now();
     updateActiveTeam((t) => ({
       ...t,
@@ -277,7 +266,6 @@ export function useLineupMatchActions({
   };
 
   const assignPlayerToSlot = (courtId: string, slotIdx: number, playerId: string) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     updateActiveTeam((t) => {
       const targetCourt = t.courts.find((c) => c.id === courtId);
@@ -304,7 +292,6 @@ export function useLineupMatchActions({
   };
 
   const handleSwapTap = (courtId: string, slotIdx: number) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     if (!swapSource) {
       setSwapSource({ courtId, slotIdx });
@@ -345,7 +332,6 @@ export function useLineupMatchActions({
     source: { kind: 'slot'; courtId: string; slotIdx: number } | { kind: 'sub'; playerId: string },
     target: { kind: 'slot'; courtId: string; slotIdx: number } | { kind: 'subs' }
   ) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
 
     if (source.kind === 'sub' && target.kind === 'subs') return;
@@ -438,7 +424,7 @@ export function useLineupMatchActions({
   };
 
   const smartAutoFillLineup = () => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     const inCountNow = activeTeam.players.filter((p) => p.status === 'in').length;
     if (inCountNow === 0) {
@@ -471,7 +457,7 @@ export function useLineupMatchActions({
   };
 
   const addCourt = (type: CourtType = 'Doubles') => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     updateActiveTeam((t) => ({
       ...t,
@@ -480,7 +466,6 @@ export function useLineupMatchActions({
   };
 
   const moveCourtTimeSlot = (courtId: string, targetSlot: TimeSlot) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     const targetCourt = activeTeam.courts.find((c) => c.id === courtId);
     if (!targetCourt) return;
@@ -528,7 +513,6 @@ export function useLineupMatchActions({
   };
 
   const toggleCourtDefault = (courtId: string) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     const targetCourt = activeTeam.courts.find((c) => c.id === courtId);
     if (!targetCourt) return;
@@ -557,7 +541,7 @@ export function useLineupMatchActions({
   };
 
   const removeCourt = (courtId: string) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     if (activeTeam.courts.length <= 1) return showToast('Keep at least one court');
     const teamId = activeTeam.id;
@@ -585,7 +569,6 @@ export function useLineupMatchActions({
   };
 
   const handleQuickScoreInput = (courtId: string, side: 'our' | 'opp', value: string, flatIdx: number) => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const clean = String(value || '').replace(/[^0-9]/g, '').slice(0, 2);
     updateCourtById(courtId, (c) => ({ ...c, [side === 'our' ? 'ourScore' : 'oppScore']: clean }));
     if (clean.length >= 1 && quickScoreRefs.current[flatIdx + 1]) {
@@ -595,7 +578,6 @@ export function useLineupMatchActions({
   };
 
   const logActiveTeamFromScorecard = () => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (sessionLoggedTeamIds.has(activeTeam.id)) return;
     const record = buildMatchHistoryEntry(activeTeam);
     updateActiveTeam((t) => ({ ...t, history: [record, ...t.history] }));
@@ -604,7 +586,6 @@ export function useLineupMatchActions({
   };
 
   const confirmLogSelectedTeams = () => {
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const targetIds = appState.teams.filter((t) => selectedLogTeamIds.has(t.id)).map((t) => t.id);
     if (targetIds.length === 0) return;
     const idSet = new Set(targetIds);
@@ -644,7 +625,6 @@ export function useLineupMatchActions({
 
   const deleteLoggedMatch = (matchId: string) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const teamId = activeTeam.id;
     const removedIdx = activeTeam.history.findIndex((m) => m.id === matchId);
     const removedMatch = removedIdx >= 0 ? activeTeam.history[removedIdx] : null;
@@ -672,7 +652,6 @@ export function useLineupMatchActions({
 
   const restoreDeletedMatch = (matchId: string) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const trashed = (activeTeam.deletedHistory || []).find((m) => m.id === matchId);
     if (!trashed) return;
     const { deletedAt: _unusedDeletedAt, ...restoredEntry } = trashed;
@@ -690,7 +669,6 @@ export function useLineupMatchActions({
 
   const permanentlyDeleteMatch = (matchId: string) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     updateActiveTeam((t) => ({
       ...t,
       deletedHistory: (t.deletedHistory || []).filter((d) => d.id !== matchId)
@@ -701,7 +679,6 @@ export function useLineupMatchActions({
 
   const emptyDeletedMatches = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     const teamId = activeTeam.id;
     updateActiveTeam((t) => ({ ...t, deletedHistory: [] }));
     setLastDeletedMatch((curr) => (curr?.teamId === teamId ? null : curr));
@@ -710,7 +687,6 @@ export function useLineupMatchActions({
 
   const updateLoggedMatch = (updated: MatchHistoryEntry) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     updateActiveTeam((t) => ({
       ...t,
       history: t.history.map((m) => (m.id === updated.id ? updated : m))
@@ -720,7 +696,6 @@ export function useLineupMatchActions({
 
   const addPastMatch = (entry: MatchHistoryEntry, position: 'top' | 'bottom' = 'bottom') => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     updateActiveTeam((t) => ({
       ...t,
       history: position === 'top' ? [entry, ...t.history] : [...t.history, entry]

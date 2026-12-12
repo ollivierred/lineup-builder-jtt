@@ -24,7 +24,6 @@ interface UseRsvpPollsParams {
   cloudUser: User | null;
   effectiveWorkspaceOwnerId: string | null;
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
   activeTeam: Team;
   appStateRef: MutableRefObject<AppState>;
   setAppState: Dispatch<SetStateAction<AppState>>;
@@ -44,7 +43,6 @@ export function useRsvpPolls({
   cloudUser,
   effectiveWorkspaceOwnerId,
   isWorkspaceOwner,
-  isViewOnlyMode,
   activeTeam,
   appStateRef,
   setAppState,
@@ -345,7 +343,6 @@ export function useRsvpPolls({
       !activeTeamRsvpPollId ||
       !activeRsvpPoll ||
       activeRsvpPoll.id !== activeTeamRsvpPollId ||
-      isViewOnlyMode ||
       !isWorkspaceOwner
     ) {
       return;
@@ -384,13 +381,11 @@ export function useRsvpPolls({
     activeTeam,
     activeTeamRsvpPollId,
     cloudUser,
-    isViewOnlyMode,
     isWorkspaceOwner
   ]);
 
   const handleCreateRsvpLink = async () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !effectiveWorkspaceOwnerId) {
       openSettingsModal('sync');
       return showToast('Sign in with Google to create a live RSVP link');
@@ -438,7 +433,6 @@ export function useRsvpPolls({
 
   const handleToggleRsvpOpen = async () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
     if (!cloudUser || !cloudUser.emailVerified || !activeTeam.rsvpPollId || isRsvpBusy) return;
     const nextOpen = activeRsvpPoll ? !activeRsvpPoll.isOpen : false;
     setIsRsvpBusy(true);

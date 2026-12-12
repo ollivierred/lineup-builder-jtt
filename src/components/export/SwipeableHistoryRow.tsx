@@ -13,9 +13,7 @@ export interface SwipeableHistoryRowProps {
   onClose: () => void;
   onEdit: (match: MatchHistoryEntry) => void;
   onDelete: (matchId: string) => void;
-  isViewOnlyMode: boolean;
   isWorkspaceOwner?: boolean;
-  showToast: (msg: string) => void;
   isDarkMode: boolean;
 }
 
@@ -26,9 +24,7 @@ export function SwipeableHistoryRow({
   onClose,
   onEdit,
   onDelete,
-  isViewOnlyMode,
   isWorkspaceOwner = true,
-  showToast,
   isDarkMode
 }: SwipeableHistoryRowProps) {
   const rowRef = useRef<HTMLDivElement | null>(null);
@@ -79,11 +75,6 @@ export function SwipeableHistoryRow({
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
       if (Math.abs(dy) > Math.abs(dx)) {
         st.locked = 'y';
-        return;
-      }
-      if (isViewOnlyMode) {
-        dragRef.current = null;
-        showToast('View-Only Mode is active');
         return;
       }
       st.locked = 'x';
@@ -172,10 +163,8 @@ export function SwipeableHistoryRow({
       >
         <button
           type="button"
-          tabIndex={isViewOnlyMode ? -1 : 0}
-          disabled={isViewOnlyMode}
           onFocus={() => {
-            if (!isViewOnlyMode && !isOpen) onOpen(match.id);
+            if (!isOpen) onOpen(match.id);
           }}
           onBlur={(e) => {
             if (isOpen && !rowRef.current?.contains(e.relatedTarget as Node | null)) {
@@ -207,21 +196,13 @@ export function SwipeableHistoryRow({
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            if (isViewOnlyMode) {
-              showToast('View-Only Mode is active');
-            } else {
-              onEdit(match);
-            }
+            onEdit(match);
           }
         }}
         onClick={() => {
           if (didDragRef.current) return;
           if (isOpen) {
             onClose();
-            return;
-          }
-          if (isViewOnlyMode) {
-            showToast('View-Only Mode is active');
             return;
           }
           onEdit(match);

@@ -28,7 +28,7 @@ interface ExportScorecardSectionProps {
   setActiveScorecardCourtId: (courtId: string | null) => void;
   isTeamLogged: boolean;
   logActiveTeamFromScorecard: () => void;
-  isViewOnlyMode: boolean;
+  isWorkspaceOwner?: boolean;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
   theme: AppTheme;
@@ -50,7 +50,7 @@ export function ExportScorecardSection({
   setActiveScorecardCourtId,
   isTeamLogged,
   logActiveTeamFromScorecard,
-  isViewOnlyMode,
+  isWorkspaceOwner = true,
   showToast,
   isDarkMode,
   theme,
@@ -101,20 +101,32 @@ export function ExportScorecardSection({
           <div className="space-y-1">
             <h2 className="text-base font-extrabold">Scorecard Only for Home Matches</h2>
             <p className={`text-sm max-w-xs mx-auto leading-relaxed ${subtleText}`}>
-              Only Home captains record game scores. Log W/L/T in History or send Coach Text below.
+              {isWorkspaceOwner
+                ? 'Only Home captains record game scores. Log W/L/T in History or send Coach Text below.'
+                : 'Only Home captains record game scores. Log or view match results in History.'}
             </p>
           </div>
           <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setExportSubTab('messages');
-                setExportMessageMode('coach');
-              }}
-              {...btnProps('secondary', 'md')}
-            >
-              View Coach Text
-            </button>
+            {isWorkspaceOwner ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setExportSubTab('messages');
+                  setExportMessageMode('coach');
+                }}
+                {...btnProps('secondary', 'md')}
+              >
+                View Coach Text
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setExportSubTab('history')}
+                {...btnProps('secondary', 'md')}
+              >
+                View History
+              </button>
+            )}
           </div>
         </section>
       </div>
@@ -293,7 +305,6 @@ export function ExportScorecardSection({
                     const oppInputIdx = flatQuickScoreIdx++;
 
                     const openDrawer = () => {
-                      if (isViewOnlyMode) return showToast('View-Only Mode is active');
                       setActiveScorecardCourtId(c.id);
                     };
 
@@ -338,13 +349,9 @@ export function ExportScorecardSection({
                               type="text"
                               inputMode="numeric"
                               maxLength={2}
-                              readOnly={isViewOnlyMode}
                               placeholder="–"
                               aria-label={`${activeTeam.name} score for ${c.label}`}
                               value={c.ourScore}
-                              onClick={() => {
-                                if (isViewOnlyMode) showToast('View-Only Mode is active');
-                              }}
                               onChange={(e) => handleQuickScoreInput(c.id, 'our', e.target.value, ourInputIdx)}
                               className={`w-11 h-11 phone-landscape:w-9 phone-landscape:h-9 rounded-xl border text-center text-base phone-landscape:text-sm font-black tabular-nums ${
                                 weWon
@@ -360,13 +367,9 @@ export function ExportScorecardSection({
                               type="text"
                               inputMode="numeric"
                               maxLength={2}
-                              readOnly={isViewOnlyMode}
                               placeholder="–"
                               aria-label={`Opponent score for ${c.label}`}
                               value={c.oppScore}
-                              onClick={() => {
-                                if (isViewOnlyMode) showToast('View-Only Mode is active');
-                              }}
                               onChange={(e) => handleQuickScoreInput(c.id, 'opp', e.target.value, oppInputIdx)}
                               className={`w-11 h-11 phone-landscape:w-9 phone-landscape:h-9 rounded-xl border text-center text-base phone-landscape:text-sm font-black tabular-nums ${inputSurface}`}
                             />

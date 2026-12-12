@@ -95,6 +95,17 @@ service cloud.firestore {
         && (!('lineupLocked' in m) || m.lineupLocked is bool);
     }
 
+    function isMatchDayMatchInfoUpdateValid(inc, ext) {
+      return inc.date == ext.date
+        && inc.opponent == ext.opponent
+        && inc.location == ext.location
+        && inc.homeAway == ext.homeAway
+        && inc.checkInTime == ext.checkInTime
+        && inc.doublesTime == ext.doublesTime
+        && inc.singlesTime == ext.singlesTime
+        && inc.get('locked', false) == ext.get('locked', false);
+    }
+
     function isBoundedMapList(listVal, maxLen) {
       return listVal is list
         && listVal.size() <= maxLen
@@ -408,7 +419,7 @@ service cloud.firestore {
               && parentDoc().ownerId == request.auth.uid
               && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'updatedAt'])
             ) ||
-            // Tier 2 (Invited Co-Coach / Match-Day Coach Mode): Update match-day fields only (check-in, lineup, live scores, match log)
+            // Tier 2 (Invited Co-Coach / Match-Day Coach Mode): Update match-day fields only (lineup lock, slot swaps, time slots, court defaults, live scores, match log)
             (
               parentDoc().ownerId == userId
               && isListedEditor(parentDoc())
@@ -416,7 +427,10 @@ service cloud.firestore {
               && incoming().editorEmails == existing().editorEmails
               && incoming().name == existing().name
               && incoming().order == existing().order
-              && incoming().diff(existing()).affectedKeys().hasOnly(['matchInfo', 'players', 'courts', 'history', 'updatedByUid', 'updatedAt'])
+              && incoming().players == existing().players
+              && incoming().courts.size() == existing().courts.size()
+              && isMatchDayMatchInfoUpdateValid(incoming().matchInfo, existing().matchInfo)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['matchInfo', 'courts', 'history', 'updatedByUid', 'updatedAt'])
             )
           );
 

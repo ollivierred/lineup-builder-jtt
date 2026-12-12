@@ -20,8 +20,6 @@ export interface MatchHistoryDetailViewProps {
   onCancelRemove: () => void;
   onConfirmRemove: (matchId: string) => void;
   isWorkspaceOwner: boolean;
-  isViewOnlyMode: boolean;
-  showToast: (msg: string) => void;
   isDarkMode: boolean;
   ui: UiStyles;
   groupCardBg: string;
@@ -43,8 +41,6 @@ export function MatchHistoryDetailView({
   onCancelRemove,
   onConfirmRemove,
   isWorkspaceOwner,
-  isViewOnlyMode,
-  showToast,
   isDarkMode,
   ui,
   groupCardBg,
@@ -91,21 +87,16 @@ export function MatchHistoryDetailView({
             </div>
           </div>
 
-          <button
-            type="button"
-            aria-disabled={!isWorkspaceOwner}
-            onClick={() => onEditDetails(activeMatch)}
-            className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2 text-left transition ${
-              isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-            }`}
-          >
-            <span className="text-sm font-semibold">Edit Date, Score &amp; Order</span>
-            {isWorkspaceOwner ? (
+          {isWorkspaceOwner && (
+            <button
+              type="button"
+              onClick={() => onEditDetails(activeMatch)}
+              className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2 text-left transition ${rowInteractive}`}
+            >
+              <span className="text-sm font-semibold">Edit Date, Score &amp; Order</span>
               <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-            ) : (
-              <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-            )}
-          </button>
+            </button>
+          )}
         </div>
 
         {/* Lineup & Courts */}
@@ -148,68 +139,55 @@ export function MatchHistoryDetailView({
             </div>
           )}
 
-          <button
-            type="button"
-            aria-disabled={!isWorkspaceOwner}
-            onClick={() => onEditLineup(activeMatch)}
-            className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2 text-left transition ${
-              isWorkspaceOwner ? rowInteractive : 'opacity-45 cursor-not-allowed'
-            }`}
-          >
-            <span className="text-sm font-semibold">Edit Lineup &amp; Courts</span>
-            {isWorkspaceOwner ? (
-              <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-            ) : (
-              <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-            )}
-          </button>
-        </div>
-
-        {/* Remove Match */}
-        <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
-          {isConfirmingRemove ? (
-            <div className="px-4 py-3 flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-rose-500">Move match to Recently Deleted?</span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={onCancelRemove}
-                  {...btnProps('secondary', 'sm')}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onConfirmRemove(activeMatch.id)}
-                  {...btnProps('destructive', 'sm')}
-                >
-                  Remove
-                </button>
-              </div>
-            </div>
-          ) : (
+          {isWorkspaceOwner && (
             <button
               type="button"
-              aria-disabled={!isWorkspaceOwner}
-              onClick={() => {
-                if (!isWorkspaceOwner) return showToast('Head Coach only');
-                if (isViewOnlyMode) return showToast('View-Only Mode is active');
-                onRequestRemove(activeMatch.id);
-              }}
-              className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2.5 text-left transition ${
-                isWorkspaceOwner ? `text-rose-500 ${rowInteractive}` : 'opacity-45 cursor-not-allowed'
-              }`}
+              onClick={() => onEditLineup(activeMatch)}
+              className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2 text-left transition ${rowInteractive}`}
             >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Trash className="w-4 h-4 shrink-0" />
-                <span className="text-sm font-semibold">Remove Match</span>
-              </span>
-              {!isWorkspaceOwner && (
-                <span className={`text-xs font-semibold shrink-0 ${rowMetaTone}`}>Head Coach</span>
-              )}
+              <span className="text-sm font-semibold">Edit Lineup &amp; Courts</span>
+              <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
             </button>
           )}
         </div>
+
+        {/* Remove Match (Head Coach only) */}
+        {isWorkspaceOwner && (
+          <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
+            {isConfirmingRemove ? (
+              <div className="px-4 py-3 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-rose-500">Move match to Recently Deleted?</span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onCancelRemove}
+                    {...btnProps('secondary', 'sm')}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onConfirmRemove(activeMatch.id)}
+                    {...btnProps('destructive', 'sm')}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onRequestRemove(activeMatch.id)}
+                className={`w-full min-h-[50px] px-4 py-3 flex items-center justify-between gap-2.5 text-left transition text-rose-500 ${rowInteractive}`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Trash className="w-4 h-4 shrink-0" />
+                  <span className="text-sm font-semibold">Remove Match</span>
+                </span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

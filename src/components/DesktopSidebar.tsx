@@ -3,11 +3,11 @@ import { getTeamCoverageMetrics } from '../utils/teamHelpers';
 import {
   Bell,
   LayoutGrid,
-  Lock,
   Send,
   Settings,
   TennisBall,
-  Users
+  Users,
+  X
 } from './Icons';
 
 interface DesktopSidebarProps {
@@ -17,7 +17,9 @@ interface DesktopSidebarProps {
   navigateStep: (step: StepId) => void;
   selectTeam: (teamId: string) => void;
   sessionLoggedTeamIds: Set<string>;
-  isViewOnlyMode: boolean;
+  isWorkspaceOwner?: boolean;
+  isMatchDayPreview?: boolean;
+  onExitMatchDayMode?: () => void;
   hasUnreadNotificationDot: boolean;
   notificationsCount: number;
   openNotificationsModal: () => void;
@@ -33,7 +35,9 @@ export function DesktopSidebar({
   navigateStep,
   selectTeam,
   sessionLoggedTeamIds,
-  isViewOnlyMode,
+  isWorkspaceOwner = true,
+  isMatchDayPreview = false,
+  onExitMatchDayMode,
   hasUnreadNotificationDot,
   notificationsCount,
   openNotificationsModal,
@@ -41,12 +45,13 @@ export function DesktopSidebar({
   isDarkMode,
   theme
 }: DesktopSidebarProps) {
-  const navItems: Array<{ id: StepId; label: string; Icon: typeof TennisBall }> = [
+  const allNavItems: Array<{ id: StepId; label: string; Icon: typeof TennisBall }> = [
     { id: 0, label: 'Home', Icon: TennisBall },
     { id: 1, label: 'Check-In', Icon: Users },
     { id: 2, label: 'Lineup', Icon: LayoutGrid },
     { id: 3, label: 'Matchday', Icon: Send }
   ];
+  const navItems = isWorkspaceOwner ? allNavItems : allNavItems.filter((item) => item.id !== 1);
 
   const deskSurface = isDarkMode
     ? 'bg-[#09111E] border-slate-800/90 text-slate-100'
@@ -180,14 +185,18 @@ export function DesktopSidebar({
 
       {/* Bottom Utility Links */}
       <div className={`mt-auto px-3 py-3 border-t space-y-1 ${lineClass}`}>
-        {isViewOnlyMode && (
+        {isMatchDayPreview && onExitMatchDayMode && (
           <button
             type="button"
-            onClick={() => openSettingsModal('hub')}
-            className="w-full min-h-[38px] px-3 py-1.5 mb-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-600 dark:text-amber-300 text-xs font-extrabold flex items-center gap-2 transition"
+            onClick={onExitMatchDayMode}
+            className={`w-full min-h-[38px] px-3 py-1.5 mb-1 rounded-lg border text-xs font-extrabold flex items-center justify-between gap-2 transition ${
+              isDarkMode
+                ? 'bg-[#C4E62D]/15 hover:bg-[#C4E62D]/25 border-[#C4E62D]/35 text-[#C4E62D]'
+                : 'bg-lime-100 hover:bg-lime-200/80 border-lime-300 text-[#0B192C]'
+            }`}
           >
-            <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">View-Only Mode</span>
+            <span className="truncate">Match-Day Mode</span>
+            <X className="w-3.5 h-3.5 shrink-0 opacity-75" />
           </button>
         )}
         <button

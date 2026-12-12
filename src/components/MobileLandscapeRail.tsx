@@ -9,6 +9,7 @@ import {
 interface MobileLandscapeRailProps {
   currentStep: StepId;
   navigateStep: (step: StepId) => void;
+  isWorkspaceOwner?: boolean;
   isDarkMode: boolean;
   theme: AppTheme;
 }
@@ -16,15 +17,17 @@ interface MobileLandscapeRailProps {
 export function MobileLandscapeRail({
   currentStep,
   navigateStep,
+  isWorkspaceOwner = true,
   isDarkMode,
   theme
 }: MobileLandscapeRailProps) {
-  const navItems: Array<{ id: StepId; label: string; Icon: typeof TennisBall }> = [
+  const allNavItems: Array<{ id: StepId; label: string; Icon: typeof TennisBall }> = [
     { id: 0, label: 'Home', Icon: TennisBall },
     { id: 1, label: 'Check-In', Icon: Users },
     { id: 2, label: 'Lineup', Icon: LayoutGrid },
     { id: 3, label: 'Matchday', Icon: Send }
   ];
+  const navItems = isWorkspaceOwner ? allNavItems : allNavItems.filter((item) => item.id !== 1);
 
   const railSurface = isDarkMode
     ? 'bg-[#09111E] border-slate-800/90 text-slate-100'

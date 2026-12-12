@@ -4,7 +4,7 @@ import { AccessGateScreen } from './components/AccessGateScreen';
 import { BottomDock } from './components/BottomDock';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { HomeTab } from './components/HomeTab';
-import { Bell, Lock, Settings, TennisBall } from './components/Icons';
+import { Bell, Settings, TennisBall, X } from './components/Icons';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
 import type { WrapUpWeekOptions } from './components/Modals';
 import { OfflineIndicator } from './components/PWAControls';
@@ -43,13 +43,16 @@ const ScorecardCourtDrawer = lazy(() =>
 const CoCoachInviteModal = lazy(() =>
   import('./components/CoCoachInviteModal').then((m) => ({ default: m.CoCoachInviteModal }))
 );
+const MatchDayInfoSheet = lazy(() =>
+  import('./components/MatchDayInfoSheet').then((m) => ({ default: m.MatchDayInfoSheet }))
+);
 import {
   APPROVED_COACH_UIDS_KEY,
   DARK_MODE_KEY,
   DETAILS_LOCK_KEY,
+  MATCH_DAY_MODE_KEY,
   STORAGE_KEY,
-  THEME,
-  VIEW_ONLY_KEY
+  THEME
 } from './constants';
 import { useAppAccessMode } from './hooks/useAppAccessMode';
 import { useAppNotifications } from './hooks/useAppNotifications';
@@ -151,7 +154,8 @@ export default function App() {
     }
     return base;
   });
-  const [isViewOnlyMode, setIsViewOnlyMode] = useState<boolean>(() => readStorage<string>(VIEW_ONLY_KEY, '0') === '1');
+  const [isMatchDayMode, setIsMatchDayMode] = useState<boolean>(() => readStorage<string>(MATCH_DAY_MODE_KEY, '0') === '1');
+  const [isMatchDayInfoOpen, setIsMatchDayInfoOpen] = useState(false);
   const [currentStep, setCurrentStep] = useState<StepId>(0);
   const [checkInSubTab, setCheckInSubTab] = useState<CheckInSubTab>('details');
   const [exportSubTab, setExportSubTab] = useState<ExportSubTab>('messages');
@@ -191,6 +195,7 @@ export default function App() {
   const headerDidSwipeRef = useRef(false);
   const sharedNotificationPrefsRef = useRef<NotificationPrefs>(readNotificationPrefs());
   const resetBackgroundPushRef = useRef<() => void>(() => {});
+  const canManageAdminRef = useRef(true);
 
   const theme = THEME;
   const ui = getUiStyles(isDarkMode, theme);
@@ -241,13 +246,8 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
   useEffect(() => {
-    writeStorage(VIEW_ONLY_KEY, isViewOnlyMode ? '1' : '0');
-    if (isViewOnlyMode) {
-      setSwapSource(null);
-      setActiveSlotPicker(null);
-      setActiveScorecardCourtId(null);
-    }
-  }, [isViewOnlyMode]);
+    writeStorage(MATCH_DAY_MODE_KEY, isMatchDayMode ? '1' : '0');
+  }, [isMatchDayMode]);
 
   const showToast = (msg: string, action?: ToastAction) => {
     setToastMessage(msg);
@@ -308,6 +308,10 @@ export default function App() {
   }, [currentStep, checkInSubTab, exportSubTab]);
 
   const navigateStep = (step: StepId) => {
+    if (!canManageAdminRef.current && step === 1) {
+      setIsMatchDayInfoOpen(true);
+      return;
+    }
     setCurrentStep(step);
     setOpenCourtMenuId(null);
     setSwapSource(null);
@@ -375,7 +379,6 @@ export default function App() {
     appState,
     appStateRef,
     setAppState,
-    isViewOnlyMode,
     canSyncCloud: syncAuth.canSyncCloud,
     canBootstrapOwnWorkspace: syncAuth.canBootstrapOwnWorkspace,
     showToast,
@@ -405,9 +408,27 @@ export default function App() {
   });
 
   const canUseOwnWorkspace = isAppOwner || accessMode === 'open';
+  const isMatchDayPreview = isWorkspaceOwner && isMatchDayMode;
+  const canManageAdmin = isWorkspaceOwner && !isMatchDayMode;
+  canManageAdminRef.current = canManageAdmin;
+
+  const exitMatchDayMode = () => {
+    setIsMatchDayMode(false);
+    showToast('Switched back to Head Coach view');
+  };
+
+  useEffect(() => {
+    if (!canManageAdmin) {
+      if (currentStep === 1) setCurrentStep(0);
+      if (exportSubTab === 'messages') setExportSubTab('scorecard');
+      if (isSettingsOpen && !canAccessSettingsTab(settingsTab, false)) {
+        setSettingsTab('hub');
+      }
+    }
+  }, [canManageAdmin, currentStep, exportSubTab, isSettingsOpen, settingsTab]);
 
   const openSettingsModal = (tab: SettingsTab = 'hub') => {
-    if (!canAccessSettingsTab(tab, isWorkspaceOwner)) {
+    if (!canAccessSettingsTab(tab, canManageAdmin)) {
       showToast('Head Coach only');
       return;
     }
@@ -453,7 +474,6 @@ export default function App() {
     setIsCloudBusy,
     isWorkspaceOwner,
     canUseOwnWorkspace,
-    isViewOnlyMode,
     isSettingsOpen,
     setIsSettingsOpen,
     setSettingsTab,
@@ -553,7 +573,6 @@ export default function App() {
     cloudUser,
     effectiveWorkspaceOwnerId,
     isWorkspaceOwner,
-    isViewOnlyMode,
     activeTeam,
     appStateRef,
     setAppState,
@@ -600,7 +619,7 @@ export default function App() {
     cloudUser,
     isAuthReady,
     effectiveWorkspaceOwnerId,
-    isWorkspaceOwner,
+    isWorkspaceOwner: canManageAdmin,
     pendingIncomingInvites,
     requestedOutgoingInvites,
     rsvpActivity,
@@ -615,7 +634,8 @@ export default function App() {
     setSettingsTab,
     setIsSettingsOpen,
     openSettingsModal,
-    setDismissedInviteModal
+    setDismissedInviteModal,
+    onOpenMatchDayInfo: () => setIsMatchDayInfoOpen(true)
   });
 
   sharedNotificationPrefsRef.current = notificationPrefs;
@@ -627,6 +647,7 @@ export default function App() {
       isSettingsOpen ||
       isNotificationsOpen ||
       isResetModalOpen ||
+      isMatchDayInfoOpen ||
       isCoCoachInviteModalOpen ||
       Boolean(activeSlotPicker) ||
       Boolean(activeScorecardCourtId);
@@ -638,6 +659,7 @@ export default function App() {
     isSettingsOpen,
     isNotificationsOpen,
     isResetModalOpen,
+    isMatchDayInfoOpen,
     isCoCoachInviteModalOpen,
     activeSlotPicker,
     activeScorecardCourtId
@@ -655,8 +677,7 @@ export default function App() {
   }, [openCourtMenuId]);
 
   const deleteTeam = (teamId: string) => {
-    if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!canManageAdmin) return showToast('Head Coach only');
     if (appState.teams.length <= 1) return;
     setAppState((prev) => {
       const remaining = prev.teams.filter((tm) => tm.id !== teamId);
@@ -741,8 +762,7 @@ export default function App() {
   };
 
   const openResetConfirmModal = () => {
-    if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return showToast('View-Only Mode is active');
+    if (!canManageAdmin) return showToast('Head Coach only');
     setSelectedResetTeamIds(new Set([activeTeam.id]));
     setIsResetModalOpen(true);
   };
@@ -760,8 +780,7 @@ export default function App() {
   };
 
   const confirmFullReset = (options: WrapUpWeekOptions) => {
-    if (!isWorkspaceOwner) return showToast('Head Coach only');
-    if (isViewOnlyMode) return;
+    if (!canManageAdmin) return showToast('Head Coach only');
     const ids = new Set(selectedResetTeamIds.size > 0 ? selectedResetTeamIds : [activeTeam.id]);
     const targetTeams = appState.teams.filter((t) => ids.has(t.id));
     const pollsToClose = targetTeams
@@ -928,8 +947,7 @@ export default function App() {
     activeTeam,
     updateActiveTeam,
     updateCourtById,
-    isWorkspaceOwner,
-    isViewOnlyMode,
+    isWorkspaceOwner: canManageAdmin,
     swapSource,
     setSwapSource,
     setOpenCourtMenuId,
@@ -959,8 +977,7 @@ export default function App() {
     setAppState,
     updateActiveTeam,
     cloudUser,
-    isWorkspaceOwner,
-    isViewOnlyMode,
+    isWorkspaceOwner: canManageAdmin,
     requestImmediateCloudPush,
     setSessionLoggedTeamIds,
     setSwapSource,
@@ -995,7 +1012,7 @@ export default function App() {
   const hasActiveMatchPassed = hasMatchTimePassed(m, currentNow);
 
   let homeNudge: HomeNudge | null = null;
-  if (pendingCount > 0) {
+  if (canManageAdmin && pendingCount > 0) {
     homeNudge = {
       text: `${pendingCount} player${pendingCount === 1 ? '' : 's'} still marked ? — send follow-up.`,
       action: 'Check-In',
@@ -1107,7 +1124,9 @@ export default function App() {
         navigateStep={navigateStep}
         selectTeam={selectTeam}
         sessionLoggedTeamIds={sessionLoggedTeamIds}
-        isViewOnlyMode={isViewOnlyMode}
+        isWorkspaceOwner={canManageAdmin}
+        isMatchDayPreview={isMatchDayPreview}
+        onExitMatchDayMode={exitMatchDayMode}
         hasUnreadNotificationDot={hasUnreadNotificationDot}
         notificationsCount={appNotifications.length}
         openNotificationsModal={openNotificationsModal}
@@ -1118,6 +1137,7 @@ export default function App() {
       <MobileLandscapeRail
         currentStep={currentStep}
         navigateStep={navigateStep}
+        isWorkspaceOwner={canManageAdmin}
         isDarkMode={isDarkMode}
         theme={theme}
       />
@@ -1152,15 +1172,19 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {isViewOnlyMode && (
+              {isMatchDayPreview && (
                 <button
                   type="button"
-                  onClick={() => openSettingsModal('hub')}
-                  aria-label="View-Only Mode is active. Open Settings to unlock."
-                  className="min-h-[44px] px-3 py-1 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
+                  onClick={exitMatchDayMode}
+                  aria-label="Match-Day Mode preview is active. Tap to return to Head Coach view."
+                  className={`min-h-[44px] px-3 py-1 rounded-full border text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap transition active:scale-95 ${
+                    isDarkMode
+                      ? 'bg-[#C4E62D]/15 hover:bg-[#C4E62D]/25 border-[#C4E62D]/35 text-[#C4E62D]'
+                      : 'bg-lime-100 hover:bg-lime-200/80 border-lime-300 text-[#0B192C]'
+                  }`}
                 >
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">View-Only</span>
+                  <span>Match-Day</span>
+                  <X className="w-3.5 h-3.5 shrink-0 opacity-75" />
                 </button>
               )}
               <button
@@ -1239,15 +1263,19 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {isViewOnlyMode && (
+              {isMatchDayPreview && (
                 <button
                   type="button"
-                  onClick={() => openSettingsModal('hub')}
-                  aria-label="View-Only Mode is active. Open Settings to unlock."
-                  className="h-9 px-2.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition"
+                  onClick={exitMatchDayMode}
+                  aria-label="Match-Day Mode preview is active. Tap to return to Head Coach view."
+                  className={`h-9 px-2.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition active:scale-95 ${
+                    isDarkMode
+                      ? 'bg-[#C4E62D]/15 hover:bg-[#C4E62D]/25 border-[#C4E62D]/35 text-[#C4E62D]'
+                      : 'bg-lime-100 hover:bg-lime-200/80 border-lime-300 text-[#0B192C]'
+                  }`}
                 >
-                  <Lock className="w-3 h-3 shrink-0" />
-                  <span>View-Only</span>
+                  <span>Match-Day</span>
+                  <X className="w-3 h-3 shrink-0 opacity-75" />
                 </button>
               )}
               <button
@@ -1315,10 +1343,6 @@ export default function App() {
                 setExportSubTab={setExportSubTab}
                 setExportMessageMode={setExportMessageMode}
                 onOpenCourtSlotPicker={(courtId, slotIdx) => {
-                  if (isViewOnlyMode) {
-                    showToast('View-Only Mode is active');
-                    return;
-                  }
                   if (isActiveLineupLocked) {
                     showToast('Lineup is locked — unlock on the Lineup tab to edit');
                     return;
@@ -1326,7 +1350,8 @@ export default function App() {
                   setActiveSlotPicker({ courtId, slotIdx });
                 }}
                 onOpenCourtScorecard={(courtId) => setActiveScorecardCourtId(courtId)}
-                isWorkspaceOwner={isWorkspaceOwner}
+                onOpenMatchDayInfo={() => setIsMatchDayInfoOpen(true)}
+                isWorkspaceOwner={canManageAdmin}
                 isDarkMode={isDarkMode}
                 theme={theme}
                 ui={ui}
@@ -1390,7 +1415,7 @@ export default function App() {
                     activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId, playerIdOrIds) : ''
                   }
                   onOpenJttGuide={() => setIsJttGuideOpen(true)}
-                  isWorkspaceOwner={isWorkspaceOwner}
+                  isWorkspaceOwner={canManageAdmin}
                   showToast={showToast}
                   isDarkMode={isDarkMode}
                   theme={theme}
@@ -1407,7 +1432,7 @@ export default function App() {
                   setSwapSource={setSwapSource}
                   openCourtMenuId={openCourtMenuId}
                   setOpenCourtMenuId={setOpenCourtMenuId}
-                  isViewOnlyMode={isViewOnlyMode}
+                  isWorkspaceOwner={canManageAdmin}
                   isLineupLocked={isActiveLineupLocked}
                   onToggleLineupLock={toggleLineupLock}
                   showToast={showToast}
@@ -1474,12 +1499,15 @@ export default function App() {
                   isDetailsLocked={isActiveDetailsLocked}
                   isLineupLocked={isActiveLineupLocked}
                   onOpenMatchDetails={() => {
-                    setCheckInSubTab('details');
-                    navigateStep(1);
+                    if (canManageAdmin) {
+                      setCheckInSubTab('details');
+                      navigateStep(1);
+                    } else {
+                      setIsMatchDayInfoOpen(true);
+                    }
                   }}
                   onOpenLineup={() => navigateStep(2)}
-                  isViewOnlyMode={isViewOnlyMode}
-                  isWorkspaceOwner={isWorkspaceOwner}
+                  isWorkspaceOwner={canManageAdmin}
                   showToast={showToast}
                   isDarkMode={isDarkMode}
                   theme={theme}
@@ -1498,6 +1526,7 @@ export default function App() {
         activeTeam={activeTeam}
         selectTeam={selectTeam}
         sessionLoggedTeamIds={sessionLoggedTeamIds}
+        isWorkspaceOwner={canManageAdmin}
         isDarkMode={isDarkMode}
         theme={theme}
         ui={ui}
@@ -1601,6 +1630,7 @@ export default function App() {
             isAuthReady={isAuthReady}
             isCloudBusy={isCloudBusy}
             isWorkspaceOwner={isWorkspaceOwner}
+            canManageAdmin={canManageAdmin}
             isAppOwner={isAppOwner}
             accessMode={accessMode}
             isUpdatingAccessMode={isUpdatingAccessMode}
@@ -1653,8 +1683,8 @@ export default function App() {
             setPendingDeleteTeamId={setPendingDeleteTeamId}
             settingsFileError={settingsFileError}
             setSettingsFileError={setSettingsFileError}
-            isViewOnlyMode={isViewOnlyMode}
-            setIsViewOnlyMode={setIsViewOnlyMode}
+            isMatchDayMode={isMatchDayMode}
+            setIsMatchDayMode={setIsMatchDayMode}
             handleCsvRosterUpload={handleCsvRosterUpload}
             onImportRosterCsvText={importRosterCsvText}
             resetTemplateToDefault={resetTemplateToDefault}
@@ -1692,15 +1722,40 @@ export default function App() {
             activeTeam={activeTeam}
             isTeamLogged={isTeamLogged}
             onGoDetailsOrRsvp={(mode) => {
-              setCheckInSubTab(mode);
-              navigateStep(1);
+              if (canManageAdmin) {
+                setCheckInSubTab(mode);
+                navigateStep(1);
+              } else {
+                setIsMatchDayInfoOpen(true);
+              }
             }}
             onGoLineup={() => navigateStep(2)}
             onGoShareOrScore={(subTab) => {
-              setExportSubTab(subTab);
+              setExportSubTab(!canManageAdmin && subTab === 'messages' ? 'scorecard' : subTab);
               navigateStep(3);
             }}
-            onGoLogOrReset={openResetConfirmModal}
+            onGoLogOrReset={() => {
+              if (canManageAdmin) {
+                openResetConfirmModal();
+              } else {
+                setExportSubTab('scorecard');
+                navigateStep(3);
+              }
+            }}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
+        )}
+
+        {isMatchDayInfoOpen && (
+          <MatchDayInfoSheet
+            team={activeTeam}
+            onClose={() => setIsMatchDayInfoOpen(false)}
+            onOpenLineup={() => {
+              setIsMatchDayInfoOpen(false);
+              navigateStep(2);
+            }}
             isDarkMode={isDarkMode}
             theme={theme}
             ui={ui}
