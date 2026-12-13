@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type {
   AppState,
@@ -18,8 +18,11 @@ import {
   Trash,
   Upload
 } from './Icons';
-import { TennisLinkImportScreen } from './TennisLinkImportScreen';
 import { MatchHistoryDetailView } from './history/MatchHistoryDetailView';
+
+const TennisLinkImportScreen = lazy(() =>
+  import('./TennisLinkImportScreen').then((m) => ({ default: m.TennisLinkImportScreen }))
+);
 import { MatchHistoryEditDetailsView } from './history/MatchHistoryEditDetailsView';
 import { MatchHistoryEditLineupView } from './history/MatchHistoryEditLineupView';
 import type { HistoryDraftSlot } from './history/MatchHistoryEditLineupView';
@@ -888,15 +891,23 @@ export function MatchHistorySettingsPanel({
   // =========================================================================
   if (screen.type === 'import') {
     return (
-      <TennisLinkImportScreen
-        activeTeam={activeTeam}
-        updateActiveTeam={updateActiveTeam}
-        onBack={() => setScreen({ type: 'overview' })}
-        showToast={showToast}
-        isDarkMode={isDarkMode}
-        theme={theme}
-        ui={ui}
-      />
+      <Suspense
+        fallback={
+          <div className={`flex-1 flex items-center justify-center p-8 text-xs font-semibold ${rowMetaTone}`}>
+            Loading TennisLink importer…
+          </div>
+        }
+      >
+        <TennisLinkImportScreen
+          activeTeam={activeTeam}
+          updateActiveTeam={updateActiveTeam}
+          onBack={() => setScreen({ type: 'overview' })}
+          showToast={showToast}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+      </Suspense>
     );
   }
 

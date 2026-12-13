@@ -57,7 +57,7 @@
       background-color: #0B192C;
       background-image: radial-gradient(circle at 50% 42%, rgba(196, 230, 45, 0.13), transparent 58%);
       color: #FFFFFF;
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       opacity: 1;
       transform: scale(1);
       transition: opacity 280ms cubic-bezier(0.16, 1, 0.3, 1), transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -174,9 +174,7 @@
       <div class="app-splash__bar"></div>
     </div>
   </div>
-  <script>
-    window.__APP_BOOT_TS__ = typeof performance !== 'undefined' ? performance.now() : 0;
-  </script>
+  <script src="./boot.js"></script>
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>

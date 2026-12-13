@@ -34,6 +34,33 @@ const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 40;
 
+function matchesImageMagicBytes(buf: Buffer, mimeType: string): boolean {
+  if (mimeType === 'image/png') {
+    return (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    );
+  }
+  if (mimeType === 'image/jpeg') {
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
 const rateLimitStore = new Map<string, number[]>();
 
 function checkRateLimit(ip: string): boolean {
@@ -303,7 +330,9 @@ async function startServer() {
       'Content-Security-Policy',
       [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com",
+        isProd
+          ? "script-src 'self' https://apis.google.com https://www.gstatic.com"
+          : "script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com",
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
         "font-src 'self' https://fonts.gstatic.com data:",
         "img-src 'self' data: blob: https://*.googleusercontent.com",
@@ -338,6 +367,13 @@ async function startServer() {
       let verifiedUid = '';
       try {
         const decoded = await verifyFirebaseIdToken(idToken, firebaseProjectId);
+        if (!decoded.emailVerified) {
+          res.status(403).json({
+            error: 'Please sign in with a verified Google account to scan TennisLink screenshots.',
+            code: 'EMAIL_NOT_VERIFIED'
+          });
+          return;
+        }
         verifiedUid = decoded.uid;
       } catch {
         res.status(401).json({
@@ -377,6 +413,16 @@ async function startServer() {
         return;
       }
 
+      const imgBuffer = Buffer.from(rawBase64, 'base64');
+      if (imgBuffer.length === 0 || imgBuffer.length > MAX_IMAGE_BYTES) {
+        res.status(413).json({ error: 'Screenshot file is too large (max 6 MB).' });
+        return;
+      }
+      if (!matchesImageMagicBytes(imgBuffer, mimeType)) {
+        res.status(400).json({ error: 'File contents do not match a valid PNG, JPG, or WebP image.' });
+        return;
+      }
+
       const teamName = cleanStr(body.teamName, 120);
       const rosterNames = Array.isArray(body.rosterNames)
         ? body.rosterNames
@@ -393,7 +439,7 @@ async function startServer() {
         const prompt = [
           'Extract the USTA TennisLink Junior Team Tennis match scorecard from this screenshot.',
           teamName
-            ? `Our active team name in the app is: "${teamName}". Note that TennisLink may include a facility or club prefix (e.g. "Genesis Merriam ${teamName}").`
+            ? `Our active team name in the app is: "${teamName}". Note that TennisLink may include a facility or club prefix before the team name.`
             : 'Identify our team from the roster names below.',
           rosterNames.length > 0
             ? `Known players on our team roster: ${rosterNames.join(', ')}. Use these to confirm which column is our team and to preserve accurate spelling.`
@@ -447,7 +493,6 @@ async function startServer() {
 
       if (!parsedMatch) {
         try {
-          const imgBuffer = Buffer.from(rawBase64, 'base64');
           const ocrRaw = await parseTennisLinkScreenshotOcr(imgBuffer, teamName, rosterNames);
           const sanitized = sanitizeParsedMatch(ocrRaw);
           if (sanitized.courts.length > 0 || (sanitized.homeTeam && sanitized.awayTeam)) {

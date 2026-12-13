@@ -695,17 +695,20 @@ export function subscribeToCloudWorkspace(
 const INVITE_TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 
 export const generateCoachInviteToken = (): string => {
-  const bytes = new Uint8Array(24);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Secure random number generation is unavailable in this environment.');
   }
+  const alphabetLen = INVITE_TOKEN_ALPHABET.length;
+  const maxUnbiased = Math.floor(256 / alphabetLen) * alphabetLen;
+  const buf = new Uint8Array(48);
   let suffix = '';
-  for (let i = 0; i < bytes.length; i++) {
-    suffix += INVITE_TOKEN_ALPHABET[bytes[i] % INVITE_TOKEN_ALPHABET.length];
+  while (suffix.length < 24) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && suffix.length < 24; i++) {
+      if (buf[i] < maxUnbiased) {
+        suffix += INVITE_TOKEN_ALPHABET[buf[i] % alphabetLen];
+      }
+    }
   }
   return `cinv_${suffix}`;
 };

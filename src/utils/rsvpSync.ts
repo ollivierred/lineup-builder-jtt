@@ -27,17 +27,20 @@ export const isValidRsvpPollToken = (val: unknown): val is string =>
   typeof val === 'string' && POLL_TOKEN_RE.test(val);
 
 export const generateRsvpPollToken = (): string => {
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Secure random number generation is unavailable in this environment.');
   }
+  const alphabetLen = TOKEN_ALPHABET.length;
+  const maxUnbiased = Math.floor(256 / alphabetLen) * alphabetLen;
+  const buf = new Uint8Array(32);
   let token = '';
-  for (let i = 0; i < bytes.length; i++) {
-    token += TOKEN_ALPHABET[bytes[i] % TOKEN_ALPHABET.length];
+  while (token.length < 16) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && token.length < 16; i++) {
+      if (buf[i] < maxUnbiased) {
+        token += TOKEN_ALPHABET[buf[i] % alphabetLen];
+      }
+    }
   }
   return token;
 };
