@@ -149,10 +149,13 @@ describe('Match-Day Coach Mode permissions', () => {
     expect(teamsCreateMatch![0]).not.toContain('isListedEditor');
 
     // 3. Tier 2 team allow update must restrict affectedKeys to MATCH_DAY_CLOUD_TEAM_KEYS
+    // while allowing full lineup editing (including adding/removing courts) and keeping players/admin immutable
     const expectedKeysRule = `affectedKeys().hasOnly([${MATCH_DAY_CLOUD_TEAM_KEYS.map((k) => `'${k}'`).join(', ')}])`;
     expect(teamsSection).toContain(expectedKeysRule);
     expect(teamsSection).toContain('incoming().name == existing().name');
     expect(teamsSection).toContain('incoming().order == existing().order');
+    expect(teamsSection).toContain('incoming().players == existing().players');
+    expect(teamsSection).not.toContain('incoming().courts.size() == existing().courts.size()');
 
     // 4. /rsvpPolls/{pollId} create/update/delete must require isWorkspaceOwner
     const rsvpSectionMatch = rules.match(/match \/rsvpPolls\/\{pollId\}\s*\{[\s\S]*$/);

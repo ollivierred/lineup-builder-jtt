@@ -45,7 +45,6 @@ interface LineupTabProps {
   setSwapSource: (slot: SlotRef | null) => void;
   openCourtMenuId: string | null;
   setOpenCourtMenuId: React.Dispatch<React.SetStateAction<string | null>>;
-  isWorkspaceOwner?: boolean;
   isLineupLocked: boolean;
   onToggleLineupLock: () => void;
   showToast: (msg: string) => void;
@@ -71,7 +70,6 @@ export function LineupTab({
   setSwapSource,
   openCourtMenuId,
   setOpenCourtMenuId,
-  isWorkspaceOwner = true,
   isLineupLocked,
   onToggleLineupLock,
   showToast,
@@ -474,7 +472,7 @@ export function LineupTab({
                 <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>Lineup Locked</span>
               </div>
-            ) : isWorkspaceOwner ? (
+            ) : (
               <button
                 type="button"
                 onClick={smartAutoFillLineup}
@@ -483,11 +481,6 @@ export function LineupTab({
                 <Sparkles className="w-4 h-4" />
                 <span>Auto-Fill</span>
               </button>
-            ) : (
-              <div className={`text-xs font-extrabold tabular-nums px-1 ${subtleText}`}>
-                {filledCourtsCount}/{activeTeam.courts.length}{' '}
-                {activeTeam.courts.length === 1 ? 'Match' : 'Matches'} Filled
-              </div>
             )}
           </div>
 
@@ -509,7 +502,7 @@ export function LineupTab({
 
         {/* Right Actions: Lock / Unlock + Overflow Menu (Desktop also includes Auto-Fill) */}
         <div className="flex items-center gap-2 shrink-0">
-          {isWorkspaceOwner && !isLineupLocked && (
+          {!isLineupLocked && (
             <div className="hidden lg:block">
               <button
                 type="button"
@@ -571,7 +564,7 @@ export function LineupTab({
                   <History className="w-3.5 h-3.5 opacity-75 shrink-0" />
                   <span>Player History</span>
                 </button>
-                {isWorkspaceOwner && !isLineupLocked && (
+                {!isLineupLocked && (
                   <>
                     <div className={`my-1 border-t ${borderLineClass}`} />
                     <button
@@ -776,19 +769,15 @@ export function LineupTab({
                                   >
                                     {isDefaulted ? 'Clear Default' : 'Mark Defaulted'}
                                   </button>
-                                  {isWorkspaceOwner && (
-                                    <>
-                                      <div className={`my-1 border-t ${borderLineClass}`} />
-                                      <button
-                                        type="button"
-                                        role="menuitem"
-                                        onClick={() => removeCourt(court.id)}
-                                        className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
-                                      >
-                                        Remove Match
-                                      </button>
-                                    </>
-                                  )}
+                                  <div className={`my-1 border-t ${borderLineClass}`} />
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => removeCourt(court.id)}
+                                    className="w-full px-3.5 py-2.5 text-left text-sm font-semibold text-rose-500 hover:bg-rose-500/10"
+                                  >
+                                    Remove Match
+                                  </button>
                                 </div>
                               )}
                             </div>

@@ -424,7 +424,6 @@ export function useLineupMatchActions({
   };
 
   const smartAutoFillLineup = () => {
-    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     const inCountNow = activeTeam.players.filter((p) => p.status === 'in').length;
     if (inCountNow === 0) {
@@ -457,7 +456,6 @@ export function useLineupMatchActions({
   };
 
   const addCourt = (type: CourtType = 'Doubles') => {
-    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     updateActiveTeam((t) => ({
       ...t,
@@ -541,7 +539,6 @@ export function useLineupMatchActions({
   };
 
   const removeCourt = (courtId: string) => {
-    if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     if (activeTeam.courts.length <= 1) return showToast('Keep at least one court');
     const teamId = activeTeam.id;

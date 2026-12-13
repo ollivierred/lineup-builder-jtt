@@ -466,13 +466,14 @@ test.describe('Mobile Coach & Parent Flows (390×844)', () => {
     await page.keyboard.press('Escape');
     await expect(infoSheet).toBeHidden();
 
-    // Lineup hides Auto-Fill and + Add Doubles / + Add Singles, while keeping Lock/Unlock & Player History
+    // Lineup unlocks full controls (Auto-Fill, + Add Doubles / + Add Singles, Lock/Unlock, Player History)
     await nav.getByRole('button', { name: 'Lineup' }).click();
-    await expect(page.getByRole('button', { name: /Auto-Fill/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Auto-Fill/i }).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /Lock lineup|Unlock lineup/i }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Lineup options' }).click();
     await expect(page.getByRole('menuitem', { name: 'Player History' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: /\+ Add Doubles/i })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: /\+ Add Doubles/i })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /\+ Add Singles/i })).toBeVisible();
     await page.keyboard.press('Escape');
     await assertNoHorizontalOverflow(page);
 

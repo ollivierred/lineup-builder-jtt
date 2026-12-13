@@ -1432,7 +1432,6 @@ export default function App() {
                   setSwapSource={setSwapSource}
                   openCourtMenuId={openCourtMenuId}
                   setOpenCourtMenuId={setOpenCourtMenuId}
-                  isWorkspaceOwner={canManageAdmin}
                   isLineupLocked={isActiveLineupLocked}
                   onToggleLineupLock={toggleLineupLock}
                   showToast={showToast}

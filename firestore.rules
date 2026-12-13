@@ -377,7 +377,7 @@ service cloud.firestore {
               && parentDoc().ownerId == request.auth.uid
               && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'updatedAt'])
             ) ||
-            // Tier 2 (Invited Co-Coach / Match-Day Coach Mode): Update match-day fields only (lineup lock, slot swaps, time slots, court defaults, live scores, match log)
+            // Tier 2 (Invited Co-Coach / Match-Day Coach Mode): Update match-day fields only (full lineup editing, live scores, match log)
             (
               parentDoc().ownerId == userId
               && isListedEditor(parentDoc())
@@ -386,7 +386,6 @@ service cloud.firestore {
               && incoming().name == existing().name
               && incoming().order == existing().order
               && incoming().players == existing().players
-              && incoming().courts.size() == existing().courts.size()
               && isMatchDayMatchInfoUpdateValid(incoming().matchInfo, existing().matchInfo)
               && incoming().diff(existing()).affectedKeys().hasOnly(['matchInfo', 'courts', 'history', 'updatedByUid', 'updatedAt'])
             )
