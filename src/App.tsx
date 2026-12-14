@@ -1094,17 +1094,19 @@ export default function App() {
           ui={ui}
         />
         {toastMessage && (
-          <div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 border border-white/20 rounded-full text-sm font-extrabold shadow-2xl max-w-[calc(100vw-2rem)] flex items-center gap-3"
-            style={{
-              backgroundColor: theme.dark900,
-              color: theme.accent400
-            }}
-          >
-            <span className="truncate">{toastMessage}</span>
+          <div className="fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-[60] px-4 flex justify-center pointer-events-none">
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="pointer-events-auto px-4 py-2.5 border border-white/20 rounded-full text-sm font-extrabold shadow-2xl max-w-full flex items-center gap-3"
+              style={{
+                backgroundColor: theme.dark900,
+                color: theme.accent400
+              }}
+            >
+              <span className="truncate">{toastMessage}</span>
+            </div>
           </div>
         )}
       </>
@@ -1827,36 +1829,38 @@ export default function App() {
 
       {/* TOAST NOTIFICATION (WITH OPTIONAL UNDO) */}
       {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className={`fixed bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3 left-1/2 phone-landscape:left-[calc(50%+2rem)] lg:left-[calc(50%+7rem)] xl:left-[calc(50%+8rem)] -translate-x-1/2 z-[60] ${
-            toastAction ? 'pl-4 pr-2 py-1.5 border-2' : 'px-4 py-2.5 border border-white/20'
-          } rounded-full text-sm font-extrabold shadow-2xl max-w-[calc(100vw-2rem)] flex items-center gap-3`}
-          style={{
-            backgroundColor: theme.dark900,
-            color: theme.accent400,
-            ...(toastAction ? { borderColor: theme.accent400 } : {})
-          }}
-        >
-          <span className="truncate">{toastMessage}</span>
-          {toastAction && (
-            <button
-              type="button"
-              onClick={() => {
-                const action = toastAction;
-                if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-                setToastAction(null);
-                setToastMessage('');
-                action.onClick();
-              }}
-              className="min-h-[34px] px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-wide shrink-0 transition active:scale-95"
-              style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-            >
-              {toastAction.label}
-            </button>
-          )}
+        <div className="fixed inset-x-0 bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3 z-[60] px-4 flex justify-center pointer-events-none">
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className={`pointer-events-auto ${
+              toastAction ? 'pl-4 pr-2 py-1.5 border-2' : 'px-4 py-2.5 border border-white/20'
+            } rounded-full text-sm font-extrabold shadow-2xl max-w-full flex items-center gap-3`}
+            style={{
+              backgroundColor: theme.dark900,
+              color: theme.accent400,
+              ...(toastAction ? { borderColor: theme.accent400 } : {})
+            }}
+          >
+            <span className="truncate">{toastMessage}</span>
+            {toastAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  const action = toastAction;
+                  if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+                  setToastAction(null);
+                  setToastMessage('');
+                  action.onClick();
+                }}
+                className="min-h-[34px] px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-wide shrink-0 transition active:scale-95"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                {toastAction.label}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
