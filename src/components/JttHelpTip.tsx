@@ -98,7 +98,7 @@ export function JttHelpTip({
         }}
         aria-label={`Explain ${title}`}
         aria-expanded={open}
-        className={`w-8 h-8 -my-1.5 rounded-full inline-flex items-center justify-center transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
+        className={`w-8 h-8 -my-2 rounded-full inline-flex items-center justify-center transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
           open
             ? isDarkMode
               ? 'bg-slate-700 text-white'

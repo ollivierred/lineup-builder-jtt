@@ -18,6 +18,7 @@ import {
   subscribeToRsvpPollAndResponses,
   syncRsvpPollMetadata
 } from '../utils/rsvpSync';
+import { CLUB_PRACTICE_TEAM_ID } from '../utils/storage';
 import type { ToastAction } from './useCloudSync';
 
 interface UseRsvpPollsParams {
@@ -113,9 +114,15 @@ export function useRsvpPolls({
         const respByPlayer = new Map(responses.map((r) => [r.playerId, r]));
 
         // Compute activity events cleanly outside the React state updater (avoids StrictMode duplicates)
-        const currentTeam = appStateRef.current.teams.find(
-          (t) => t.id === activeTeamIdForRsvp && t.rsvpPollId === activeTeamRsvpPollId
-        );
+        const currentTeam =
+          activeTeamIdForRsvp === CLUB_PRACTICE_TEAM_ID
+            ? appStateRef.current.practiceSession &&
+              appStateRef.current.practiceSession.rsvpPollId === activeTeamRsvpPollId
+              ? appStateRef.current.practiceSession
+              : undefined
+            : appStateRef.current.teams.find(
+                (t) => t.id === activeTeamIdForRsvp && t.rsvpPollId === activeTeamRsvpPollId
+              );
         const newEvents: RsvpActivityItem[] = [];
         if (currentTeam) {
           const prevPendingCount = currentTeam.players.filter((p) => p.status === 'pending').length;
@@ -182,7 +189,7 @@ export function useRsvpPolls({
 
         setAppState((prev) => {
           let changed = false;
-          const nextTeams = prev.teams.map((t) => {
+          const applyResponsesToTeam = (t: Team): Team => {
             if (t.id !== activeTeamIdForRsvp || t.rsvpPollId !== activeTeamRsvpPollId) return t;
             const removedFromAll = new Set<string>();
             const restrictedWave = new Map<string, '1st Hr' | '2nd Hr'>();
@@ -235,8 +242,15 @@ export function useRsvpPolls({
                 : t.courts;
 
             return { ...t, players: nextPlayers, courts: nextCourts };
-          });
+          };
 
+          if (activeTeamIdForRsvp === CLUB_PRACTICE_TEAM_ID) {
+            if (!prev.practiceSession) return prev;
+            const nextPractice = applyResponsesToTeam(prev.practiceSession);
+            return changed ? { ...prev, practiceSession: nextPractice } : prev;
+          }
+
+          const nextTeams = prev.teams.map(applyResponsesToTeam);
           return changed ? { ...prev, teams: nextTeams } : prev;
         });
 

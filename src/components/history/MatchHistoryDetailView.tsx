@@ -1,9 +1,16 @@
 import type { MatchHistoryEntry, MatchHistoryPlayerEntry, UiStyles } from '../../types';
+import {
+  formatLoggedAttribution,
+  isLoggedByOtherCoach,
+  isRecentlyLoggedMatch
+} from '../../utils/teamHelpers';
 import { ChevronLeft, ChevronRight, Trash } from '../Icons';
 import { formatResultLong, formatResultText, formatSlotScoreText } from './matchHistoryHelpers';
 
 export interface MatchHistoryDetailViewProps {
   activeMatch: MatchHistoryEntry;
+  currentUserUid?: string | null;
+  isCurrentWeekMatch?: boolean;
   entries: MatchHistoryPlayerEntry[];
   playedCount: number;
   entriesByPlayer: Array<{
@@ -29,6 +36,8 @@ export interface MatchHistoryDetailViewProps {
 
 export function MatchHistoryDetailView({
   activeMatch,
+  currentUserUid,
+  isCurrentWeekMatch = false,
   entries,
   playedCount,
   entriesByPlayer,
@@ -49,12 +58,20 @@ export function MatchHistoryDetailView({
 }: MatchHistoryDetailViewProps) {
   const { dividerClass, btnProps } = ui;
   const res = formatResultText(activeMatch.result, activeMatch.scoreSummary, isDarkMode);
+  const isRecent = isCurrentWeekMatch || isRecentlyLoggedMatch(activeMatch);
+  const otherCoach = isLoggedByOtherCoach(activeMatch, currentUserUid);
+  const hasAttribution = Boolean(
+    activeMatch.loggedByName || activeMatch.loggedByUid || activeMatch.loggedAtMs
+  );
+  const attributionText = hasAttribution
+    ? formatLoggedAttribution(activeMatch, currentUserUid)
+    : '';
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div className="flex flex-col">
       <div
-        className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-          isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
+        className={`sticky top-[calc(3.5rem+env(safe-area-inset-top))] lg:top-0 phone-landscape:top-0 z-20 rounded-t-2xl backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
+          isDarkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200/80 bg-white/95'
         }`}
       >
         <button
@@ -69,14 +86,31 @@ export function MatchHistoryDetailView({
         <div className="w-16 shrink-0" />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))]">
+      <div className="px-3.5 py-4 space-y-4">
         {/* Summary & Details Action */}
         <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${dividerClass}`}>
           <div className="px-4 py-4 space-y-1">
             <div className="flex items-baseline justify-between gap-3">
-              <h3 className="text-base font-extrabold truncate">
-                vs {activeMatch.opponent || 'Opponent'}
-              </h3>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h3 className="text-base font-extrabold truncate">
+                  vs {activeMatch.opponent || 'Opponent'}
+                </h3>
+                {isRecent && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                      otherCoach
+                        ? isDarkMode
+                          ? 'bg-sky-500/15 text-sky-300'
+                          : 'bg-sky-50 text-sky-700'
+                        : isDarkMode
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    This week
+                  </span>
+                )}
+              </div>
               <span className={`text-sm font-extrabold tabular-nums shrink-0 ${res.className}`}>
                 {res.label}
               </span>
@@ -85,6 +119,23 @@ export function MatchHistoryDetailView({
               {activeMatch.date || 'Match Day'} · {activeMatch.homeAway || 'Home'} ·{' '}
               {formatResultLong(activeMatch.result)}
             </div>
+            {attributionText && (
+              <div
+                className={`text-xs font-semibold pt-0.5 tabular-nums ${
+                  otherCoach
+                    ? isDarkMode
+                      ? 'text-sky-300'
+                      : 'text-sky-700'
+                    : isRecent
+                      ? isDarkMode
+                        ? 'text-emerald-300/90'
+                        : 'text-emerald-700'
+                      : rowMetaTone
+                }`}
+              >
+                {attributionText}
+              </div>
+            )}
           </div>
 
           {isWorkspaceOwner && (

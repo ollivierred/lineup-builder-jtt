@@ -295,7 +295,7 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
                 2
               </span>
               <span>
-                Or open your browser menu and choose <strong>Install JTT Lineup Builder</strong> / <strong>Add to Home Screen</strong>.
+                Or open your browser menu and choose <strong>Install Court Captain</strong> / <strong>Add to Home Screen</strong>.
               </span>
             </li>
           </ol>

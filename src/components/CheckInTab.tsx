@@ -29,8 +29,10 @@ interface CheckInTabProps {
   activeCheckInTemplate: string;
   updateMatchInfo: <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => void;
   updateMatchDate: (nextDate: string, applyAll: boolean) => void;
+  updatePracticeRound3Time?: (nextTime: string) => void;
   isDetailsLocked: boolean;
   onToggleDetailsLock: () => void;
+  onLockDetails: () => void;
   setPlayerStatus: (playerId: string, status: PlayerStatus) => void;
   onClearPlayerWindow: (playerId: string) => void;
   onClearPlayerNote: (playerId: string) => void;
@@ -73,8 +75,10 @@ export function CheckInTab({
   activeCheckInTemplate,
   updateMatchInfo,
   updateMatchDate,
+  updatePracticeRound3Time,
   isDetailsLocked,
   onToggleDetailsLock,
+  onLockDetails,
   setPlayerStatus,
   onClearPlayerWindow,
   onClearPlayerNote,
@@ -206,6 +210,7 @@ export function CheckInTab({
           setCheckInSubTab={setCheckInSubTab}
           updateMatchInfo={updateMatchInfo}
           updateMatchDate={updateMatchDate}
+          updatePracticeRound3Time={updatePracticeRound3Time}
           isDetailsLocked={isDetailsLocked}
           onToggleDetailsLock={onToggleDetailsLock}
           onAddScheduledMatches={onAddScheduledMatches}
@@ -232,6 +237,7 @@ export function CheckInTab({
           activeCheckInMessage={activeCheckInMessage}
           activeCheckInTemplate={activeCheckInTemplate}
           isDetailsLocked={isDetailsLocked}
+          onLockDetails={onLockDetails}
           copyPlainText={copyPlainText}
           setSettingsTemplateTab={setSettingsTemplateTab}
           openSettingsModal={openSettingsModal}

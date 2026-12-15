@@ -7,6 +7,7 @@ import type {
   CheckInSubTab,
   CheckInTextMode,
   ExportSubTab,
+  MatchHistoryEntry,
   SettingsTab,
   StepId,
   Team
@@ -28,7 +29,10 @@ import {
 } from '../utils/notifications';
 import {
   computeScorecardTotals,
+  findRecentMatchLoggedByOtherCoach,
+  formatShortLoggedAge,
   getPlayerPhones,
+  getShortCoachName,
   getTeamCoverageMetrics
 } from '../utils/teamHelpers';
 import { useAppUpdate } from './useAppUpdate';
@@ -190,7 +194,16 @@ export function useAppNotifications({
 
   const currentNow = new Date(clockTickMs);
 
-  const teamNotificationStats = appState.teams.map((t) => {
+  const isPracticeMode = Boolean(appState.practiceMode);
+  const notificationTeams = isPracticeMode
+    ? appState.practiceSession
+      ? [appState.practiceSession]
+      : []
+    : appState.teams;
+
+  const teamNotificationStats = notificationTeams.map((t) => {
+    const isOffseason = t.seasonStatus === 'offseason';
+    const isPractice = t.seasonStatus === 'practice';
     const cov = getTeamCoverageMetrics(t);
     const tScoreTotals = computeScorecardTotals(t);
     const matchHasPassed = hasMatchTimePassed(t.matchInfo, currentNow);
@@ -199,20 +212,24 @@ export function useAppNotifications({
       cov.totalSlots > 0 &&
       cov.filledSlots === cov.totalSlots;
     const isUnlogged =
-      matchHasPassed && !sessionLoggedTeamIds.has(t.id) && (tScoreTotals.hasAnyScore || isAwayReady);
-    const isShortPlayers = cov.isRosterShortPotential;
-    const missingPhoneCount = t.players.filter(
-      (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
-    ).length;
+      !isOffseason &&
+      !isPractice &&
+      matchHasPassed &&
+      !sessionLoggedTeamIds.has(t.id) &&
+      (tScoreTotals.hasAnyScore || isAwayReady);
+    const isShortPlayers = !isOffseason && cov.isRosterShortPotential;
+    const missingPhoneCount = isOffseason
+      ? 0
+      : t.players.filter((p) => p.status !== 'out' && getPlayerPhones(p).length === 0).length;
 
     return {
       team: t,
       inCount: cov.inCount,
-      pendingCount: cov.pendingCount,
+      pendingCount: isOffseason ? 0 : cov.pendingCount,
       totalSlots: cov.totalSlots,
       playableMinPlayers: cov.playableMinPlayers,
       filledSlots: cov.filledSlots,
-      openSlots: cov.openSlots,
+      openSlots: isOffseason ? 0 : cov.openSlots,
       isUnlogged,
       isShortPlayers,
       missingPhoneCount
@@ -226,6 +243,21 @@ export function useAppNotifications({
   );
   const pendingCheckInTeamStats = teamNotificationStats.filter((s) => s.pendingCount > 0);
   const missingPhoneTeamStats = teamNotificationStats.filter((s) => s.missingPhoneCount > 0);
+  const otherCoachLoggedTeams = isPracticeMode
+    ? []
+    : appState.teams
+        .map((t) => {
+          const entry = findRecentMatchLoggedByOtherCoach(t, cloudUser?.uid, clockTickMs);
+          return entry ? { team: t, entry } : null;
+        })
+        .filter((item): item is { team: Team; entry: MatchHistoryEntry } => Boolean(item));
+  const otherCoachLoggedSeenId =
+    otherCoachLoggedTeams.length > 0
+      ? `coach-logged:${otherCoachLoggedTeams
+          .map((s) => `${s.team.id}:${s.entry.id}`)
+          .sort()
+          .join('|')}`
+      : '';
 
   useEffect(() => {
     setSeenNotificationIds((prev) => {
@@ -247,19 +279,27 @@ export function useAppNotifications({
         next.delete('roster-shortfall');
         changed = true;
       }
+      if (otherCoachLoggedTeams.length === 0) {
+        for (const id of Array.from(next)) {
+          if (id.startsWith('coach-logged:')) {
+            next.delete(id);
+            changed = true;
+          }
+        }
+      }
       return changed ? next : prev;
     });
   }, [
     requestedOutgoingInvites.length,
     pendingIncomingInvites.length,
     unloggedTeamStats.length,
-    shortfallTeamStats.length
+    shortfallTeamStats.length,
+    otherCoachLoggedTeams.length
   ]);
 
-  const totalDeletedMatches = appState.teams.reduce(
-    (sum, t) => sum + (t.deletedHistory?.length || 0),
-    0
-  );
+  const totalDeletedMatches = isPracticeMode
+    ? 0
+    : appState.teams.reduce((sum, t) => sum + (t.deletedHistory?.length || 0), 0);
   const totalMissingPhones = missingPhoneTeamStats.reduce((sum, s) => sum + s.missingPhoneCount, 0);
   const hasLocalOnlyBackupNeed =
     isAuthReady &&
@@ -291,7 +331,8 @@ export function useAppNotifications({
   const quietOpenSpotTeams = openSpotTeamStats.filter((s) => !urgentOpenSpotTeamIds.has(s.team.id));
 
   const unloggedTeamIds = new Set(unloggedTeamStats.map((s) => s.team.id));
-  const pastDueTeams = appState.teams
+  const pastDueTeams = (isPracticeMode ? [] : appState.teams)
+    .filter((t) => t.seasonStatus !== 'offseason' && t.seasonStatus !== 'practice')
     .map((t) => {
       const daysUntil = getDaysUntilMatch(t.matchInfo.date, currentNow);
       const matchPassed = hasMatchTimePassed(t.matchInfo, currentNow);
@@ -317,7 +358,7 @@ export function useAppNotifications({
       id: 'app-update',
       group: 'priority',
       title: 'App Update Available',
-      message: 'A newer version of JTT Lineup Builder is ready. Update now to load the latest changes.',
+      message: 'A newer version of Court Captain is ready. Update now to load the latest changes.',
       tone: 'accent',
       badge: 'New',
       actionLabel: isUpdatingApp ? 'Updating...' : 'Update Now',
@@ -403,6 +444,35 @@ export function useAppNotifications({
         setIsNotificationsOpen(false);
         selectTeam(firstUnlogged.team.id);
         setExportSubTab('scorecard');
+        navigateStep(3);
+      }
+    });
+  }
+  if (otherCoachLoggedTeams.length > 0) {
+    const firstLogged = otherCoachLoggedTeams[0];
+    const coachName = getShortCoachName(firstLogged.entry.loggedByName);
+    const age = formatShortLoggedAge(firstLogged.entry.loggedAtMs, clockTickMs);
+    const scoreTag = firstLogged.entry.result
+      ? ` (${firstLogged.entry.result}${firstLogged.entry.scoreSummary ? ` ${firstLogged.entry.scoreSummary}` : ''})`
+      : '';
+    appNotifications.push({
+      id: 'coach-logged-matches',
+      group: 'priority',
+      title:
+        otherCoachLoggedTeams.length === 1
+          ? `Match Logged by ${coachName}`
+          : `${otherCoachLoggedTeams.length} Matches Logged by Co-Coach`,
+      message:
+        otherCoachLoggedTeams.length === 1
+          ? `${firstLogged.team.name} vs ${firstLogged.entry.opponent || 'Opponent'}${scoreTag}${age ? ` · ${age}` : ''}.`
+          : `${formatTeamNames(otherCoachLoggedTeams.map((s) => s.team.name))} had results logged recently.`,
+      tone: 'accent',
+      badge: 'Logged',
+      actionLabel: 'View History',
+      onAction: () => {
+        setIsNotificationsOpen(false);
+        selectTeam(firstLogged.team.id);
+        setExportSubTab('history');
         navigateStep(3);
       }
     });
@@ -626,6 +696,7 @@ export function useAppNotifications({
     (!isOnline && !seenNotificationIds.has('offline-mode')) ||
     (pendingIncomingInvites.length > 0 && !seenNotificationIds.has('co-coach-invites')) ||
     (unloggedTeamStats.length > 0 && !seenNotificationIds.has('unlogged-matches')) ||
+    (otherCoachLoggedSeenId !== '' && !seenNotificationIds.has(otherCoachLoggedSeenId)) ||
     (shortfallTeamStats.length > 0 && !seenNotificationIds.has('roster-shortfall')) ||
     (urgentOpenSpotTeams.length > 0 && !seenNotificationIds.has('urgent-open-lineup')) ||
     (isWorkspaceOwner && urgentPendingTeams.length > 0 && !seenNotificationIds.has('urgent-pending-rsvps')) ||
@@ -642,6 +713,7 @@ export function useAppNotifications({
       if (!isOnline) next.add('offline-mode');
       if (pendingIncomingInvites.length > 0) next.add('co-coach-invites');
       if (unloggedTeamStats.length > 0) next.add('unlogged-matches');
+      if (otherCoachLoggedSeenId) next.add(otherCoachLoggedSeenId);
       if (shortfallTeamStats.length > 0) next.add('roster-shortfall');
       if (urgentOpenSpotTeams.length > 0) next.add('urgent-open-lineup');
       if (urgentPendingTeams.length > 0) next.add('urgent-pending-rsvps');
@@ -744,7 +816,7 @@ export function useAppNotifications({
 
   const handleSendTestNotification = async () => {
     const sent = await sendLocalPushNotification({
-      title: `JTT Lineup Alerts Active (${activeTeam.name})`,
+      title: `Court Captain Alerts Active (${activeTeam.name})`,
       body: 'Alerts for RSVPs, lineup drops, and notes will appear here.',
       tag: 'jtt-test-alert',
       teamId: activeTeam.id,

@@ -1,23 +1,44 @@
 import { describe, expect, it } from 'bun:test';
 import type { Court, MatchInfo, Player, Team } from '../src/types';
 import {
+  MAX_TEAM_COURTS,
   applyTemplateTags,
   attachRsvpLinkToMessage,
+  buildArchivedSeason,
   buildAutoFilledCourts,
+  buildClubPracticeSession,
   buildCoachTextMessage,
+  buildConfiguredCourts,
+  buildMatchHistoryEntry,
   buildPersonalizedCheckInMessage,
+  buildSeasonWrapUpText,
+  buildSuggestedPracticeSetup,
   computePlayerStats,
   computeScorecardTotals,
   computeSeasonRecord,
+  findLoggedMatchForCurrentWeek,
+  findRecentMatchLoggedByOtherCoach,
+  formatLoggedAttribution,
+  formatLoggedDateTime,
   formatPhoneInput,
+  formatShortLoggedAge,
   formatSiblingNames,
   getAvailabilityCounts,
+  getCourtSetupCounts,
+  getDefaultSeasonLabel,
+  getMergedArchivedSeasons,
   getTeamCoverageMetrics,
-  groupPlayersByHousehold
+  groupPlayersByHousehold,
+  isLoggedByOtherCoach,
+  isRecentlyLoggedMatch,
+  isTeamInOffseason,
+  isTeamInPracticeMode,
+  teamHasLoggableActivity
 } from '../src/utils/teamHelpers';
 import { parsePreselectedPlayerIds } from '../src/components/ParentRsvpPage';
-import { normalizeState } from '../src/utils/storage';
+import { CLUB_PRACTICE_TEAM_ID, normalizeState } from '../src/utils/storage';
 import { sanitizeStateForCloud } from '../src/utils/cloudSync';
+import { computeWorkspaceMetaSignature } from '../src/utils/syncSignatures';
 import {
   buildAppRootUrl,
   buildCoachInviteUrl,
@@ -28,6 +49,17 @@ import {
   isValidRsvpPollToken
 } from '../src/utils/rsvpSync';
 import { applyScheduledMatchToInfo, parseScheduleLines } from '../src/utils/scheduleHelpers';
+import {
+  PRACTICE_WARMUP_SUMMARY,
+  assignSuggestedPracticePools,
+  buildPracticePoolCourts,
+  computePracticeScorecardStats,
+  formatPracticeMatchplayMessage,
+  formatPracticeRoundStamp,
+  formatPracticeScheduleLine,
+  getPracticePoolByes,
+  getPracticeRoundTimes
+} from '../src/utils/practicePools';
 
 const baseMatchInfo: MatchInfo = {
   date: '2026-06-14',
@@ -569,4 +601,921 @@ describe('teamHelpers', () => {
     );
     expect(singleMsg).toContain('Is Alex available vs Oakridge Tennis?');
   });
+
+  it('stamps, preserves, and detects recently logged weekly matches and co-coach attribution', () => {
+    const nowMs = 1_750_000_000_000;
+    const tenMinAgo = nowMs - 10 * 60_000;
+    const nineDaysAgo = nowMs - 9 * 24 * 60 * 60 * 1000;
+
+    const courts = makeDefaultCourts();
+    courts[0].slots = ['p1', 'p2'];
+    courts[0].ourScore = '6';
+    courts[0].oppScore = '3';
+
+    const team = makeTeam({ courts });
+    const entry = buildMatchHistoryEntry(
+      team,
+      { uid: 'coach-2', name: 'Alex Morgan' },
+      tenMinAgo
+    );
+
+    expect(entry.loggedByUid).toBe('coach-2');
+    expect(entry.loggedByName).toBe('Alex Morgan');
+    expect(entry.loggedAtMs).toBe(tenMinAgo);
+
+    const teamWithHistory = makeTeam({
+      courts,
+      history: [entry]
+    });
+
+    // Preserved across storage normalization and cloud sanitization
+    const normalized = normalizeState({
+      teams: [teamWithHistory],
+      activeTeamId: teamWithHistory.id,
+      syncCode: 'TEST',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: []
+    });
+    expect(normalized.teams[0].history[0].loggedByUid).toBe('coach-2');
+    expect(normalized.teams[0].history[0].loggedByName).toBe('Alex Morgan');
+    expect(normalized.teams[0].history[0].loggedAtMs).toBe(tenMinAgo);
+
+    const sanitized = sanitizeStateForCloud(normalized);
+    expect(sanitized.teams[0].history[0].loggedByUid).toBe('coach-2');
+    expect(sanitized.teams[0].history[0].loggedByName).toBe('Alex Morgan');
+    expect(sanitized.teams[0].history[0].loggedAtMs).toBe(tenMinAgo);
+
+    // Current-week detection matches normalized date + opponent
+    const caseVariantTeam = makeTeam({
+      matchInfo: { ...baseMatchInfo, date: '  2026-06-14 ', opponent: 'oakridge   tennis' },
+      history: [entry]
+    });
+    expect(findLoggedMatchForCurrentWeek(caseVariantTeam, nowMs)?.id).toBe(entry.id);
+
+    // Different week does not match
+    const nextWeekTeam = makeTeam({
+      matchInfo: { ...baseMatchInfo, date: '2026-06-21', opponent: 'Lakeside Club' },
+      history: [entry]
+    });
+    expect(findLoggedMatchForCurrentWeek(nextWeekTeam, nowMs)).toBeNull();
+
+    // Recency, other-coach checks, and formatted attribution
+    expect(isRecentlyLoggedMatch(entry, nowMs)).toBe(true);
+    expect(isRecentlyLoggedMatch({ ...entry, loggedAtMs: nineDaysAgo }, nowMs)).toBe(false);
+    expect(isLoggedByOtherCoach(entry, 'coach-1')).toBe(true);
+    expect(isLoggedByOtherCoach(entry, 'coach-2')).toBe(false);
+    expect(formatShortLoggedAge(tenMinAgo, nowMs)).toBe('10m ago');
+    const expectedLoggedWhen = formatLoggedDateTime(tenMinAgo, nowMs);
+    expect(expectedLoggedWhen.length).toBeGreaterThan(0);
+    expect(formatLoggedAttribution(entry, 'coach-1', nowMs)).toBe(
+      `Logged by Alex · ${expectedLoggedWhen}`
+    );
+    expect(formatLoggedAttribution(entry, 'coach-2', nowMs)).toBe(
+      `Logged by you · ${expectedLoggedWhen}`
+    );
+    expect(
+      formatLoggedAttribution({ ...entry, loggedByName: undefined }, 'coach-1', nowMs)
+    ).toBe(`Logged by another coach · ${expectedLoggedWhen}`);
+    expect(
+      formatLoggedAttribution(
+        { ...entry, loggedByUid: undefined, loggedByName: undefined },
+        'coach-1',
+        nowMs
+      )
+    ).toBe(`Logged ${expectedLoggedWhen}`);
+
+    // Explicit local date/time formatting checks (same year, prior year, midnight/noon, invalid)
+    const sameYearRef = new Date(2026, 11, 20, 12, 0).getTime();
+    expect(formatLoggedDateTime(new Date(2026, 11, 14, 18, 15).getTime(), sameYearRef)).toBe(
+      'Dec 14, 6:15 PM'
+    );
+    expect(formatLoggedDateTime(new Date(2026, 0, 5, 0, 5).getTime(), sameYearRef)).toBe(
+      'Jan 5, 12:05 AM'
+    );
+    expect(formatLoggedDateTime(new Date(2026, 5, 1, 12, 0).getTime(), sameYearRef)).toBe(
+      'Jun 1, 12:00 PM'
+    );
+    expect(formatLoggedDateTime(new Date(2025, 10, 8, 9, 30).getTime(), sameYearRef)).toBe(
+      'Nov 8, 2025, 9:30 AM'
+    );
+    expect(formatLoggedDateTime(undefined, sameYearRef)).toBe('');
+
+    // Recent co-coach log lookup respects viewer uid and 7-day window
+    expect(findRecentMatchLoggedByOtherCoach(teamWithHistory, 'coach-1', nowMs)?.id).toBe(entry.id);
+    expect(findRecentMatchLoggedByOtherCoach(teamWithHistory, 'coach-2', nowMs)).toBeNull();
+    const staleOtherCoachTeam = makeTeam({
+      history: [{ ...entry, loggedAtMs: nineDaysAgo }]
+    });
+    expect(findRecentMatchLoggedByOtherCoach(staleOtherCoachTeam, 'coach-1', nowMs)).toBeNull();
+  });
+
+  it('archives completed seasons with snapshotted player stats, formats wrap-up recaps, and preserves off-season data across storage and cloud sync', () => {
+    expect(getDefaultSeasonLabel(new Date(2026, 2, 15))).toBe('Spring 2026');
+    expect(getDefaultSeasonLabel(new Date(2026, 6, 4))).toBe('Summer 2026');
+    expect(getDefaultSeasonLabel(new Date(2026, 9, 10))).toBe('Fall 2026');
+    expect(getDefaultSeasonLabel(new Date(2026, 11, 13))).toBe('Winter 2026');
+
+    const pastMatch = {
+      id: 'm1',
+      date: 'Sun, Nov 1',
+      opponent: 'Valley Aces',
+      homeAway: 'Home' as const,
+      result: 'W' as const,
+      scoreSummary: '20-12',
+      entries: [
+        { playerId: 'p1', format: 'Doubles' as const, ourScore: '6', oppScore: '2' },
+        { playerId: 'p2', format: 'Doubles' as const, ourScore: '6', oppScore: '2' },
+        { playerId: 'p-former', format: 'Singles' as const, ourScore: '6', oppScore: '4' }
+      ]
+    };
+
+    const courts = makeDefaultCourts();
+    courts[0].slots = ['p1', 'p3'];
+    courts[0].ourScore = '4';
+    courts[0].oppScore = '6';
+
+    const team = makeTeam({
+      courts,
+      history: [pastMatch]
+    });
+
+    const finalMatch = buildMatchHistoryEntry(team, { uid: 'coach-1', name: 'Head Coach' }, 1_750_000_000_000);
+    const archived = buildArchivedSeason(team, 'Fall 2026', finalMatch, '2026-12-13T18:00:00.000Z');
+
+    expect(archived.label).toBe('Fall 2026');
+    expect(archived.record).toEqual({ wins: 1, losses: 1, ties: 0, total: 2 });
+    expect(archived.matches).toHaveLength(2);
+
+    const p1Summary = archived.playerSummaries.find((s) => s.playerId === 'p1');
+    expect(p1Summary).toMatchObject({
+      name: 'Jordan Ellis',
+      totalPlayed: 2,
+      doubles: 2,
+      singles: 0,
+      timesOut: 0,
+      gamesWon: 10
+    });
+
+    const p4Summary = archived.playerSummaries.find((s) => s.playerId === 'p4');
+    expect(p4Summary).toMatchObject({
+      name: 'Harper Reid',
+      totalPlayed: 0,
+      timesOut: 2
+    });
+
+    const formerSummary = archived.playerSummaries.find((s) => s.playerId === 'p-former');
+    expect(formerSummary).toMatchObject({
+      name: 'Former Player',
+      totalPlayed: 1,
+      singles: 1,
+      gamesWon: 6
+    });
+
+    const recap = buildSeasonWrapUpText(team.name, archived);
+    expect(recap).toContain("14's - Baseline Club — Fall 2026 Season Wrap-Up");
+    expect(recap).toContain('Final Record: 1-1 (2 matches)');
+    expect(recap).toContain('Jordan Ellis: 2 played (2D / 0S) · 10 games won');
+
+    const offseasonTeam = makeTeam({
+      seasonStatus: 'offseason',
+      archivedSeasons: [archived],
+      history: []
+    });
+    expect(isTeamInOffseason(offseasonTeam)).toBe(true);
+    expect(isTeamInOffseason(team)).toBe(false);
+
+    const normalized = normalizeState({
+      teams: [offseasonTeam],
+      activeTeamId: offseasonTeam.id,
+      syncCode: 'TEST',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: []
+    });
+    expect(normalized.teams[0].seasonStatus).toBe('offseason');
+    expect(normalized.teams[0].archivedSeasons).toHaveLength(1);
+    expect(normalized.teams[0].archivedSeasons?.[0].label).toBe('Fall 2026');
+    expect(normalized.teams[0].archivedSeasons?.[0].record.wins).toBe(1);
+
+    const sanitized = sanitizeStateForCloud(normalized);
+    expect(sanitized.teams[0].seasonStatus).toBe('offseason');
+    expect(sanitized.teams[0].archivedSeasons).toHaveLength(1);
+    expect(sanitized.teams[0].archivedSeasons?.[0].playerSummaries[0].name).toBe('Jordan Ellis');
+  });
+
+  it('preserves workspace archivedSeasons and zero active teams after all teams are archived and removed', () => {
+    const teamA = makeTeam({
+      id: 'team_spring_14s',
+      name: "14's - Baseline Club",
+      history: [
+        {
+          id: 'm_1',
+          date: 'Sat, Apr 4',
+          opponent: 'Oakridge',
+          homeAway: 'Home',
+          result: 'W',
+          scoreSummary: '28-14',
+          entries: [{ playerId: 'p1', format: 'Doubles', ourScore: '6', oppScore: '2' }]
+        }
+      ]
+    });
+
+    const archived = buildArchivedSeason(teamA, 'Spring 2026', null, '2026-05-15T18:00:00.000Z');
+    expect(archived.teamId).toBe('team_spring_14s');
+    expect(archived.teamName).toBe("14's - Baseline Club");
+    expect(buildSeasonWrapUpText('Fallback Name', archived)).toContain(
+      "14's - Baseline Club — Spring 2026 Season Wrap-Up"
+    );
+
+    const normalizedEmpty = normalizeState({
+      teams: [],
+      activeTeamId: '',
+      syncCode: 'CLUB',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: [],
+      archivedSeasons: [archived]
+    });
+    expect(normalizedEmpty.teams).toHaveLength(0);
+    expect(normalizedEmpty.activeTeamId).toBe('');
+    expect(normalizedEmpty.archivedSeasons).toHaveLength(1);
+    expect(normalizedEmpty.archivedSeasons?.[0].teamName).toBe("14's - Baseline Club");
+
+    const sanitizedEmpty = sanitizeStateForCloud(normalizedEmpty);
+    expect(sanitizedEmpty.teams).toHaveLength(0);
+    expect(sanitizedEmpty.activeTeamId).toBe('');
+    expect(sanitizedEmpty.archivedSeasons).toHaveLength(1);
+    expect(sanitizedEmpty.archivedSeasons?.[0].teamId).toBe('team_spring_14s');
+
+    const sigBefore = computeWorkspaceMetaSignature(
+      { ...sanitizedEmpty, archivedSeasons: [] },
+      true
+    );
+    const sigAfter = computeWorkspaceMetaSignature(sanitizedEmpty, true);
+    expect(sigAfter).not.toBe(sigBefore);
+
+    const legacyArchive = {
+      ...archived,
+      id: 'season_legacy_1',
+      teamName: undefined,
+      archivedAt: '2025-11-10T18:00:00.000Z'
+    };
+    const merged = getMergedArchivedSeasons([archived], [
+      makeTeam({
+        id: 'team_legacy',
+        name: "12's - Legacy Squad",
+        archivedSeasons: [legacyArchive, archived]
+      })
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].id).toBe(archived.id);
+    expect(merged[1].id).toBe('season_legacy_1');
+    expect(merged[1].teamName).toBe("12's - Legacy Squad");
+
+    // normalizeState auto-lifts legacy team-level archives from ALL teams into workspace archivedSeasons
+    const legacyArchive2 = {
+      ...archived,
+      id: 'season_legacy_2',
+      teamName: undefined,
+      archivedAt: '2025-11-12T18:00:00.000Z'
+    };
+    const liftedState = normalizeState({
+      teams: [
+        makeTeam({ id: 't_one', name: "12's - Blue", archivedSeasons: [legacyArchive] }),
+        makeTeam({ id: 't_two', name: "14's - Gold", archivedSeasons: [legacyArchive2] })
+      ],
+      activeTeamId: 't_one',
+      syncCode: 'CLUB',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: []
+    });
+    expect(liftedState.archivedSeasons).toHaveLength(2);
+    expect(liftedState.archivedSeasons?.[0].teamName).toBe("14's - Gold");
+    expect(liftedState.archivedSeasons?.[1].teamName).toBe("12's - Blue");
+  });
+
+  it('combines all JTT teams into a unified club practice pool with subtle squad tags, protects JTT history logging, rotates pairings, and syncs cleanly', () => {
+    const teamA = makeTeam({
+      id: 'team-a',
+      name: "14's - Baseline Club",
+      players: [
+        { id: 'p1', name: 'Alex Morgan', gender: 'M', status: 'in', available: true, parentPhones: ['(555) 111-1111'] },
+        { id: 'p2', name: 'Blake Chen', gender: 'M', status: 'out', available: false },
+        { id: 'p3', name: 'Casey Kim', gender: 'F', status: 'in', available: true, availabilityWindow: '1st Hr' }
+      ]
+    });
+    const teamB = makeTeam({
+      id: 'team-b',
+      name: "14's - Green Aces",
+      players: [
+        // Shared player across both squads (different phone + different casing)
+        { id: 'p1b', name: 'alex   morgan', gender: 'M', status: 'pending', available: false, parentPhones: ['(555) 222-2222'] },
+        { id: 'p4', name: 'Devon Patel', gender: 'F', status: 'in', available: true },
+        { id: 'p5', name: 'Ellis Brooks', gender: 'M', status: 'in', available: true, availabilityWindow: '2nd Hr' },
+        { id: 'p6', name: 'Finley Hayes', gender: 'F', status: 'in', available: true }
+      ]
+    });
+
+    const initialPool = buildClubPracticeSession([teamA, teamB]);
+    expect(initialPool.id).toBe(CLUB_PRACTICE_TEAM_ID);
+    expect(initialPool.name).toBe('Club Practice');
+    expect(isTeamInPracticeMode(initialPool)).toBe(true);
+    expect(isTeamInOffseason(initialPool)).toBe(false);
+    expect(initialPool.players).toHaveLength(6);
+
+    const alex = initialPool.players.find((p) => p.name === 'Alex Morgan');
+    expect(alex?.squadTag).toBe("14's - Baseline Club · 14's - Green Aces");
+    expect(alex?.parentPhones).toEqual(['(555) 111-1111', '(555) 222-2222']);
+    expect(initialPool.players.find((p) => p.name === 'Devon Patel')?.squadTag).toBe("14's - Green Aces");
+    // Fresh practice pool starts everyone Pending so coaches run a fresh practice roll call
+    expect(initialPool.players.every((p) => p.status === 'pending')).toBe(true);
+
+    // Re-syncing preserves existing practice statuses, courts, and guest players added only to practice
+    const withExistingProgress: Team = {
+      ...initialPool,
+      matchInfo: { ...baseMatchInfo, opponent: '' },
+      players: [
+        ...initialPool.players.map((p) => ({
+          ...p,
+          status: 'in' as const,
+          available: true,
+          ...(p.name === 'Casey Kim' ? { availabilityWindow: '1st Hr' as const } : {}),
+          ...(p.name === 'Ellis Brooks' ? { availabilityWindow: '2nd Hr' as const } : {})
+        })),
+        { id: 'guest-1', name: 'Guest Junior', gender: 'F', status: 'in', available: true }
+      ],
+      courts: [
+        { id: 'c1', type: 'Doubles', label: 'Doubles 1', timeSlot: '1st Hr', slots: [initialPool.players[0].id, initialPool.players[1].id], oppNames: ['', ''], ourScore: '6', oppScore: '4', ourTb: '', oppTb: '', showTb: false },
+        { id: 'c2', type: 'Doubles', label: 'Doubles 2', timeSlot: '1st Hr', slots: [initialPool.players[2].id, initialPool.players[3].id], oppNames: ['', ''], ourScore: '', oppScore: '', ourTb: '', oppTb: '', showTb: false },
+        { id: 'c3', type: 'Singles', label: 'Singles 1', timeSlot: '2nd Hr', slots: [initialPool.players[4].id], oppNames: [''], ourScore: '', oppScore: '', ourTb: '', oppTb: '', showTb: false },
+        { id: 'c4', type: 'Singles', label: 'Singles 2', timeSlot: '2nd Hr', slots: [initialPool.players[5].id], oppNames: [''], ourScore: '', oppScore: '', ourTb: '', oppTb: '', showTb: false }
+      ]
+    };
+
+    const resynced = buildClubPracticeSession([teamA, teamB], withExistingProgress);
+    expect(resynced.players).toHaveLength(7);
+    expect(resynced.players.find((p) => p.id === 'guest-1')?.name).toBe('Guest Junior');
+    expect(resynced.players.find((p) => p.name === 'Alex Morgan')?.status).toBe('in');
+    expect(resynced.courts[0].ourScore).toBe('6');
+    // Head-to-head practice courts automatically upgrade legacy 2-slot Doubles / 1-slot Singles to 4 / 2
+    expect(resynced.courts[0].slots).toHaveLength(4);
+    expect(resynced.courts[0].slots.slice(0, 2)).toEqual([
+      initialPool.players[0].id,
+      initialPool.players[1].id
+    ]);
+    expect(resynced.courts[2].slots).toHaveLength(2);
+
+    // Practice scrimmages never trigger official JTT history logging
+    expect(teamHasLoggableActivity(resynced)).toBe(false);
+
+    // Storage normalization & cloud sanitization preserve practiceMode, practiceSession, and squadTag,
+    // while keeping club_practice out of regular teams and stripping legacy per-team 'practice' status.
+    const normalized = normalizeState({
+      teams: [{ ...teamA, seasonStatus: 'practice' }, teamB, resynced],
+      activeTeamId: teamA.id,
+      practiceMode: true,
+      practiceSession: resynced,
+      syncCode: 'PRAC',
+      templates: { availability: '', followup: '', lineup: '' },
+      coachContacts: []
+    });
+    expect(normalized.practiceMode).toBe(true);
+    expect(normalized.teams.map((t) => t.id)).toEqual(['team-a', 'team-b']);
+    expect(normalized.teams[0].seasonStatus).toBeUndefined();
+    expect(normalized.practiceSession?.id).toBe(CLUB_PRACTICE_TEAM_ID);
+    expect(normalized.practiceSession?.seasonStatus).toBe('practice');
+    expect(normalized.practiceSession?.players.find((p) => p.name === 'Alex Morgan')?.squadTag).toBe(
+      "14's - Baseline Club · 14's - Green Aces"
+    );
+
+    const sanitized = sanitizeStateForCloud(normalized);
+    expect(sanitized.practiceMode).toBe(true);
+    expect(sanitized.practiceSession?.id).toBe(CLUB_PRACTICE_TEAM_ID);
+    expect(sanitized.practiceSession?.players.find((p) => p.name === 'Devon Patel')?.squadTag).toBe(
+      "14's - Green Aces"
+    );
+
+    // Workspace meta signature reflects practiceMode toggle for Head Coach (owner)
+    expect(computeWorkspaceMetaSignature(normalized, true)).not.toBe(
+      computeWorkspaceMetaSignature({ ...normalized, practiceMode: false }, true)
+    );
+    expect(computeWorkspaceMetaSignature(normalized, false)).toBe('editor');
+
+    // Templates & coach text adapt cleanly when opponent is blank vs custom and show Side A vs Side B
+    expect(applyTemplateTags('Match: [Opponent] on [Date]', withExistingProgress)).toBe(
+      'Match: Practice Match Play on 2026-06-14'
+    );
+    const coachText = buildCoachTextMessage(resynced);
+    expect(coachText).toContain('Practice Lineup for 2026-06-14');
+    expect(coachText).toContain(' vs ');
+    const scrimmageTeam: Team = {
+      ...withExistingProgress,
+      matchInfo: { ...baseMatchInfo, opponent: 'Intra-Squad Blue' }
+    };
+    expect(applyTemplateTags('Match: [Opponent]', scrimmageTeam)).toBe('Match: Intra-Squad Blue');
+
+    // Mix Pairings rotates partners away from previous head-to-head doubles pairs while obeying availability windows
+    let seed = 42;
+    const seededRng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const sixPlayers = withExistingProgress.players.slice(0, 6);
+    const sixPlayerPractice: Team = {
+      ...withExistingProgress,
+      players: sixPlayers,
+      courts: [
+        {
+          id: 'c1',
+          type: 'Doubles',
+          label: 'Doubles #1',
+          timeSlot: '1st Hr',
+          slots: [sixPlayers[0].id, sixPlayers[1].id, sixPlayers[2].id, sixPlayers[3].id],
+          oppNames: ['', ''],
+          ourScore: '',
+          oppScore: '',
+          ourTb: '',
+          oppTb: '',
+          showTb: false
+        },
+        {
+          id: 'c2',
+          type: 'Singles',
+          label: 'Singles #1',
+          timeSlot: '2nd Hr',
+          slots: [sixPlayers[4].id, sixPlayers[5].id],
+          oppNames: [''],
+          ourScore: '',
+          oppScore: '',
+          ourTb: '',
+          oppTb: '',
+          showTb: false
+        }
+      ]
+    };
+    const mixed = buildAutoFilledCourts(sixPlayerPractice, { shufflePairings: true, rng: seededRng });
+    expect(mixed.filledSlots).toBe(6);
+    expect(mixed.distinctPlayersScheduled).toBe(6);
+
+    const wave1Courts = mixed.courts.filter((c) => c.timeSlot === '1st Hr');
+    const wave2Courts = mixed.courts.filter((c) => c.timeSlot === '2nd Hr');
+    const wave1Ids = wave1Courts.flatMap((c) => c.slots);
+    const wave2Ids = wave2Courts.flatMap((c) => c.slots);
+
+    expect(new Set(wave1Ids).size).toBe(wave1Ids.length);
+    expect(new Set(wave2Ids).size).toBe(wave2Ids.length);
+    const caseyId = sixPlayerPractice.players.find((p) => p.name === 'Casey Kim')!.id;
+    const ellisId = sixPlayerPractice.players.find((p) => p.name === 'Ellis Brooks')!.id;
+    expect(wave2Ids).not.toContain(caseyId);
+    expect(wave1Ids).not.toContain(ellisId);
+
+    const prevPair1 = [sixPlayers[0].id, sixPlayers[1].id].sort().join('|');
+    const prevPair2 = [sixPlayers[2].id, sixPlayers[3].id].sort().join('|');
+    const nextSideA = [wave1Courts[0].slots[0], wave1Courts[0].slots[1]].sort().join('|');
+    const nextSideB = [wave1Courts[0].slots[2], wave1Courts[0].slots[3]].sort().join('|');
+    expect([nextSideA, nextSideB]).not.toContain(prevPair1);
+    expect([nextSideA, nextSideB]).not.toContain(prevPair2);
+  });
+
+  it('programs head-to-head practice match counts for 20+ players (4 per Doubles, 2 per Singles)', () => {
+    expect(buildSuggestedPracticeSetup(24, 'doubles', true)).toEqual({
+      firstHrDoubles: 6,
+      firstHrSingles: 0,
+      secondHrDoubles: 6,
+      secondHrSingles: 0
+    });
+
+    expect(buildSuggestedPracticeSetup(22, 'doubles', true)).toEqual({
+      firstHrDoubles: 5,
+      firstHrSingles: 1,
+      secondHrDoubles: 5,
+      secondHrSingles: 1
+    });
+
+    const mixed20 = buildSuggestedPracticeSetup(20, 'mixed', true);
+    expect(mixed20).toEqual({
+      firstHrDoubles: 5,
+      firstHrSingles: 0,
+      secondHrDoubles: 0,
+      secondHrSingles: 10
+    });
+
+    const existing: Court[] = [
+      {
+        id: 'keep-d1',
+        label: 'Doubles #1',
+        type: 'Doubles',
+        timeSlot: '1st Hr',
+        slots: ['p1', 'p2'],
+        oppNames: ['', ''],
+        ourScore: '6',
+        oppScore: '4',
+        ourTb: '',
+        oppTb: '',
+        showTb: false
+      },
+      {
+        id: 'keep-s1',
+        label: 'Singles #1',
+        type: 'Singles',
+        timeSlot: '2nd Hr',
+        slots: ['p3'],
+        oppNames: [''],
+        ourScore: '',
+        oppScore: '',
+        ourTb: '',
+        oppTb: '',
+        showTb: false
+      }
+    ];
+
+    const expanded = buildConfiguredCourts(
+      existing,
+      {
+        firstHrDoubles: 6,
+        firstHrSingles: 0,
+        secondHrDoubles: 6,
+        secondHrSingles: 0
+      },
+      true
+    );
+
+    expect(expanded).toHaveLength(12);
+    expect(getCourtSetupCounts(expanded)).toEqual({
+      firstHrDoubles: 6,
+      firstHrSingles: 0,
+      secondHrDoubles: 6,
+      secondHrSingles: 0
+    });
+    expect(expanded[0].id).toBe('keep-d1');
+    expect(expanded[0].slots).toEqual(['p1', 'p2', '', '']);
+    expect(expanded[0].ourScore).toBe('6');
+    expect(expanded[0].label).toBe('Doubles #1');
+    expect(expanded[11].label).toBe('Doubles #12');
+    expect(expanded[11].slots).toHaveLength(4);
+    expect(expanded[11].timeSlot).toBe('2nd Hr');
+
+    const capped = buildConfiguredCourts(
+      existing,
+      {
+        firstHrDoubles: 20,
+        firstHrSingles: 5,
+        secondHrDoubles: 20,
+        secondHrSingles: 5
+      },
+      true
+    );
+    expect(capped).toHaveLength(MAX_TEAM_COURTS);
+
+    const players: Player[] = Array.from({ length: 24 }, (_, idx) => ({
+      id: `p${idx + 1}`,
+      name: `Player ${idx + 1}`,
+      gender: idx % 2 === 0 ? 'M' : 'F',
+      status: 'in',
+      available: true,
+      parentPhone: ''
+    }));
+
+    const practiceTeam: Team = {
+      id: CLUB_PRACTICE_TEAM_ID,
+      name: 'Club Practice',
+      matchInfo: { ...baseMatchInfo },
+      players,
+      courts: expanded,
+      history: []
+    };
+
+    const filled = buildAutoFilledCourts(practiceTeam, { shufflePairings: true });
+    expect(filled.courts).toHaveLength(12);
+    expect(filled.distinctPlayersScheduled).toBe(24);
+
+    const firstWaveIds = filled.courts
+      .filter((c) => c.timeSlot === '1st Hr')
+      .flatMap((c) => c.slots);
+    const secondWaveIds = filled.courts
+      .filter((c) => c.timeSlot === '2nd Hr')
+      .flatMap((c) => c.slots);
+    expect(firstWaveIds).toHaveLength(24);
+    expect(secondWaveIds).toHaveLength(24);
+    expect(new Set(firstWaveIds).size).toBe(24);
+    expect(new Set(secondWaveIds).size).toBe(24);
+  });
 });
+
+describe('practicePools (3-round matchplay)', () => {
+  const makePracticeTeam = (players: Player[], overrides: Partial<Team> = {}): Team => ({
+    id: CLUB_PRACTICE_TEAM_ID,
+    name: 'Club Practice',
+    mode: 'practice',
+    matchInfo: {
+      date: 'Sun, Nov 22',
+      opponent: '',
+      location: 'Club Courts',
+      homeAway: 'Home',
+      checkInTime: '3:00 PM',
+      doublesTime: '3:30 PM',
+      singlesTime: '4:00 PM',
+      locked: false,
+      lineupLocked: false
+    },
+    players,
+    courts: [],
+    history: [],
+    deletedHistory: [],
+    ...overrides
+  });
+
+  it('computes 3:00 / 3:30 / 4:00 / 4:30 -> 5:00 PM round schedule by default', () => {
+    const team = makePracticeTeam([]);
+    const times = getPracticeRoundTimes(team);
+    expect(times.warmup).toBe('3:00 PM');
+    expect(times.r1).toBe('3:30 PM');
+    expect(times.r2).toBe('4:00 PM');
+    expect(times.r3).toBe('4:30 PM');
+    expect(times.end).toBe('5:00 PM');
+  });
+
+  it('builds a 4-player Doubles pool with 3 unique partners and 0 sit-outs across 3 rounds', () => {
+    const players = [
+      { ...makePlayer('p1', 'Alex One', 'in'), practicePool: 'Pool A' },
+      { ...makePlayer('p2', 'Blake Two', 'in'), practicePool: 'Pool A' },
+      { ...makePlayer('p3', 'Casey Three', 'in'), practicePool: 'Pool A' },
+      { ...makePlayer('p4', 'Drew Four', 'in'), practicePool: 'Pool A' }
+    ];
+    const team = makePracticeTeam(players);
+    const { courts } = buildPracticePoolCourts(team);
+
+    expect(courts).toHaveLength(3);
+    expect(courts.map((c) => c.timeSlot)).toEqual(['1st Hr', '2nd Hr', '3rd Hr']);
+    expect(courts.map((c) => c.roundTime)).toEqual(['3:30 PM', '4:00 PM', '4:30 PM']);
+    expect(courts.every((c) => c.poolName === 'Pool A' && c.type === 'Doubles')).toBe(true);
+
+    const partnerPairs = new Set<string>();
+    courts.forEach((c) => {
+      const [a, b, cId, d] = c.slots;
+      expect(new Set(c.slots).size).toBe(4);
+      partnerPairs.add([a, b].sort().join('::'));
+      partnerPairs.add([cId, d].sort().join('::'));
+    });
+    // 3 rounds x 2 pairs = 6 distinct pairs (every pair of 4 players partners exactly once)
+    expect(partnerPairs.size).toBe(6);
+  });
+
+  it('builds a 5-player Doubles pool with 1 rotating bye per round and 0 repeat partners', () => {
+    const players = ['p1', 'p2', 'p3', 'p4', 'p5'].map((id, i) => ({
+      ...makePlayer(id, `Player ${i + 1}`, 'in'),
+      practicePool: 'Pool A'
+    }));
+    const team = makePracticeTeam(players);
+    const built = buildPracticePoolCourts(team);
+    const updatedTeam: Team = { ...team, players: built.players, courts: built.courts };
+
+    expect(built.courts).toHaveLength(3);
+    const byeIds = new Set<string>();
+    const partnerPairs = new Set<string>();
+
+    for (const slot of ['1st Hr', '2nd Hr', '3rd Hr'] as const) {
+      const byes = getPracticePoolByes(updatedTeam, 'Pool A', slot);
+      expect(byes).toHaveLength(1);
+      byeIds.add(byes[0].id);
+      const court = built.courts.find((c) => c.timeSlot === slot)!;
+      partnerPairs.add([court.slots[0], court.slots[1]].sort().join('::'));
+      partnerPairs.add([court.slots[2], court.slots[3]].sort().join('::'));
+    }
+
+    expect(byeIds.size).toBe(3); // 3 different players rotate through the bye
+    expect(partnerPairs.size).toBe(6); // 0 repeated partner pairs
+  });
+
+  it('builds a 6-player pool with 1 Doubles + 1 Singles per round so all 6 play all 3 rounds', () => {
+    const players = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'].map((id, i) => ({
+      ...makePlayer(id, `Player ${i + 1}`, 'in'),
+      practicePool: 'Pool A'
+    }));
+    const team = makePracticeTeam(players);
+    const built = buildPracticePoolCourts(team);
+    const updatedTeam: Team = { ...team, players: built.players, courts: built.courts };
+
+    expect(built.courts).toHaveLength(6); // 2 courts x 3 rounds
+    for (const slot of ['1st Hr', '2nd Hr', '3rd Hr'] as const) {
+      const roundCourts = built.courts.filter((c) => c.timeSlot === slot);
+      expect(roundCourts).toHaveLength(2);
+      expect(roundCourts.filter((c) => c.type === 'Doubles')).toHaveLength(1);
+      expect(roundCourts.filter((c) => c.type === 'Singles')).toHaveLength(1);
+      const activeIds = roundCourts.flatMap((c) => c.slots);
+      expect(new Set(activeIds).size).toBe(6);
+      expect(getPracticePoolByes(updatedTeam, 'Pool A', slot)).toHaveLength(0);
+    }
+  });
+
+  it('supports a 4-player Singles pool where every player faces every other player once', () => {
+    const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
+      ...makePlayer(id, `Singles ${i + 1}`, 'in'),
+      practicePool: 'Pool A'
+    }));
+    const team = makePracticeTeam(players);
+    const built = buildPracticePoolCourts(team, { poolFormats: { 'Pool A': 'Singles' } });
+
+    expect(built.courts).toHaveLength(6); // 2 singles courts x 3 rounds
+    expect(built.courts.every((c) => c.type === 'Singles')).toBe(true);
+    const matchups = new Set(built.courts.map((c) => [...c.slots].sort().join('::')));
+    expect(matchups.size).toBe(6);
+  });
+
+  it('groups by JTT squad into competitive pools and tracks live pool standings', () => {
+    const players: Player[] = [
+      { ...makePlayer('a1', 'Liam A', 'in'), squadTag: '14U' },
+      { ...makePlayer('a2', 'Noah A', 'in'), squadTag: '14U' },
+      { ...makePlayer('a3', 'Emma A', 'in'), squadTag: '14U' },
+      { ...makePlayer('a4', 'Mia A', 'in'), squadTag: '14U' },
+      { ...makePlayer('b1', 'Leo B', 'in'), squadTag: '18U' },
+      { ...makePlayer('b2', 'Zoe B', 'in'), squadTag: '18U' },
+      { ...makePlayer('b3', 'Eli B', 'in'), squadTag: '18U' },
+      { ...makePlayer('b4', 'Ava B', 'in'), squadTag: '18U' }
+    ];
+    const assigned = assignSuggestedPracticePools(players, 'by-squad');
+    const poolAIds = assigned.filter((p) => p.practicePool === 'Pool A').map((p) => p.id);
+    const poolBIds = assigned.filter((p) => p.practicePool === 'Pool B').map((p) => p.id);
+    expect(poolAIds).toEqual(['a1', 'a2', 'a3', 'a4']);
+    expect(poolBIds).toEqual(['b1', 'b2', 'b3', 'b4']);
+
+    const team = makePracticeTeam(assigned);
+    const built = buildPracticePoolCourts(team);
+    const scoredCourts = built.courts.map((c) => {
+      if (c.poolName === 'Pool A' && c.timeSlot === '1st Hr') {
+        return { ...c, ourScore: '4', oppScore: '2' };
+      }
+      if (c.poolName === 'Pool A' && c.timeSlot === '2nd Hr') {
+        return { ...c, ourScore: '4', oppScore: '1' };
+      }
+      return c;
+    });
+
+    const stats = computePracticeScorecardStats({
+      ...team,
+      players: built.players,
+      courts: scoredCourts
+    });
+
+    expect(stats.totalMatches).toBe(6);
+    expect(stats.completedMatches).toBe(2);
+    expect(stats.roundStats).toHaveLength(3);
+    expect(stats.roundStats[0].completed).toBe(1);
+    expect(stats.roundStats[1].completed).toBe(1);
+    expect(stats.roundStats[2].completed).toBe(0);
+
+    const poolAStats = stats.pools.find((p) => p.poolName === 'Pool A')!;
+    // a1 won both R1 (4-2) and R2 (4-1) -> 8 games won, 2 wins -> #1 in Pool A
+    expect(poolAStats.standings[0].playerId).toBe('a1');
+    expect(poolAStats.standings[0].gamesWon).toBe(8);
+    expect(poolAStats.standings[0].matchesCompleted).toBe(2);
+    expect(poolAStats.standings[0].scheduledMatches).toBe(3);
+  });
+
+  it('formats Practice Matchplay message without JTT wording in ordered pool-first format with warmup summary', () => {
+    const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
+      ...makePlayer(id, `Player ${i + 1}`, 'in'),
+      practicePool: 'Pool A'
+    }));
+    const team = makePracticeTeam(players);
+    const built = buildPracticePoolCourts(team);
+    const readyTeam: Team = { ...team, players: built.players, courts: built.courts };
+
+    expect(formatPracticeScheduleLine(readyTeam)).toBe(
+      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+    );
+
+    const poolMsg = formatPracticeMatchplayMessage(readyTeam, 'pool');
+    expect(poolMsg).not.toContain('JTT Lineup');
+    expect(poolMsg).not.toContain('Opponent:');
+    expect(poolMsg).toContain('Schedule: 3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3');
+    expect(poolMsg).not.toContain(PRACTICE_WARMUP_SUMMARY);
+    expect(poolMsg).toContain('POOL A (Court 1)');
+    expect(poolMsg).toContain('3:30PM R1:');
+    expect(poolMsg).toContain('4:00PM R2:');
+    expect(poolMsg).toContain('4:30PM R3:');
+
+    const roundMsg = formatPracticeMatchplayMessage(readyTeam, 'round');
+    expect(roundMsg).toContain('3:30PM R1');
+    expect(roundMsg).toContain('4:00PM R2');
+    expect(roundMsg).toContain('4:30PM R3');
+  });
+
+  it('auto-upgrades legacy JTT/2:45 PM times on existing Practice sessions while preserving custom edits', () => {
+    const legacyPractice: Team = {
+      ...makePracticeTeam([]),
+      matchInfo: {
+        ...baseMatchInfo,
+        checkInTime: '3:45 PM',
+        doublesTime: '4:00 PM',
+        singlesTime: '5:00 PM'
+      }
+    };
+    expect(formatPracticeScheduleLine(legacyPractice)).toBe(
+      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+    );
+    expect(getPracticeRoundTimes(legacyPractice)).toMatchObject({
+      warmup: '3:00 PM',
+      r1: '3:30 PM',
+      r2: '4:00 PM',
+      r3: '4:30 PM'
+    });
+
+    const stale245Practice: Team = {
+      ...makePracticeTeam([]),
+      matchInfo: {
+        ...baseMatchInfo,
+        checkInTime: '2:45 PM',
+        doublesTime: '3:00 PM',
+        singlesTime: '4:00 PM'
+      }
+    };
+    expect(formatPracticeScheduleLine(stale245Practice)).toBe(
+      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+    );
+    const healed = normalizeState({
+      activeTeamId: 'team-1',
+      teams: [makeTeam()],
+      practiceSession: stale245Practice
+    });
+    expect(healed.practiceSession?.matchInfo.checkInTime).toBe('3:00 PM');
+    expect(healed.practiceSession?.matchInfo.doublesTime).toBe('3:30 PM');
+    expect(healed.practiceSession?.matchInfo.singlesTime).toBe('4:00 PM');
+
+    // Stale court.roundTime values (e.g. 4:00 PM / 5:00 PM / 6:00 PM) from an earlier build
+    // must never contradict the active 3:30 / 4:00 / 4:30 schedule
+    const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
+      ...makePlayer(id, `Player ${i + 1}`, 'in'),
+      practicePool: 'Pool A'
+    }));
+    const built = buildPracticePoolCourts(makePracticeTeam(players));
+    const staleCourtsTeam: Team = {
+      ...makePracticeTeam(built.players),
+      matchInfo: {
+        ...baseMatchInfo,
+        checkInTime: '2:45 PM',
+        doublesTime: '3:30 PM',
+        singlesTime: '4:00 PM'
+      },
+      courts: built.courts.map((c) => ({
+        ...c,
+        roundTime: c.timeSlot === '1st Hr' ? '4:00 PM' : c.timeSlot === '2nd Hr' ? '5:00 PM' : '6:00 PM'
+      }))
+    };
+    expect(formatPracticeScheduleLine(staleCourtsTeam)).toBe(
+      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+    );
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '1st Hr', staleCourtsTeam.courts[0])).toBe('3:30PM R1');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '2nd Hr', staleCourtsTeam.courts[1])).toBe('4:00PM R2');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '3rd Hr', staleCourtsTeam.courts[2])).toBe('4:30PM R3');
+
+    const healedStale = normalizeState({
+      activeTeamId: 'team-1',
+      teams: [makeTeam()],
+      practiceSession: staleCourtsTeam
+    });
+    expect(healedStale.practiceSession?.courts[0].roundTime).toBe('3:30 PM');
+    expect(healedStale.practiceSession?.courts[1].roundTime).toBe('4:00 PM');
+    expect(healedStale.practiceSession?.courts[2].roundTime).toBe('4:30 PM');
+
+    const customPractice: Team = {
+      ...makePracticeTeam([]),
+      matchInfo: {
+        ...baseMatchInfo,
+        checkInTime: '2:00 PM',
+        doublesTime: '2:30 PM',
+        singlesTime: '3:00 PM'
+      }
+    };
+    expect(formatPracticeScheduleLine(customPractice)).toBe(
+      '2-2:30PM Warmup, 2:30PM R1, 3:00PM R2, 3:30PM R3'
+    );
+  });
+
+  it('preserves practicePool, 3rd Hr, poolName, and roundTime through normalizeState and cloud sanitization', () => {
+    const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
+      ...makePlayer(id, `Player ${i + 1}`, 'in'),
+      practicePool: 'Pool A'
+    }));
+    const team = makePracticeTeam(players);
+    const built = buildPracticePoolCourts(team);
+    const practiceSession: Team = { ...team, players: built.players, courts: built.courts };
+
+    const normalized = normalizeState({
+      activeTeamId: 'team-1',
+      teams: [makeTeam()],
+      practiceSession
+    });
+    expect(normalized.practiceSession?.players[0].practicePool).toBe('Pool A');
+    expect(normalized.practiceSession?.courts[2].timeSlot).toBe('3rd Hr');
+    expect(normalized.practiceSession?.courts[2].poolName).toBe('Pool A');
+    expect(normalized.practiceSession?.courts[2].roundTime).toBe('4:30 PM');
+
+    const sanitized = sanitizeStateForCloud(normalized);
+    expect(sanitized.practiceSession?.players[0].practicePool).toBe('Pool A');
+    expect(sanitized.practiceSession?.courts[2].timeSlot).toBe('3rd Hr');
+    expect(sanitized.practiceSession?.courts[2].poolName).toBe('Pool A');
+    expect(sanitized.practiceSession?.courts[2].roundTime).toBe('4:30 PM');
+  });
+});
+
+
+

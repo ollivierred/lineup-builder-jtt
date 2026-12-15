@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppTheme, Court, PlayerStats, SlotRef, Team, UiStyles } from '../types';
-import { computeScorecardTotals, getPlayerName } from '../utils/teamHelpers';
+import type { AppTheme, Court, MatchHistoryEntry, PlayerStats, SlotRef, Team, UiStyles } from '../types';
+import {
+  computeScorecardTotals,
+  formatCourtMatchup,
+  formatLoggedAttribution,
+  getShortCoachName,
+  isLoggedByOtherCoach,
+  isTeamInPracticeMode,
+  splitCourtSides,
+  teamHasLoggableActivity
+} from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { Check, MessageSquare, X } from './Icons';
+import { ArrowLeftRight, Check, MessageSquare, X } from './Icons';
 
 export interface WrapUpWeekOptions {
   logBeforeReset: boolean;
@@ -15,6 +24,8 @@ interface ResetWeekModalProps {
   setSelectedResetTeamIds: (ids: Set<string>) => void;
   toggleResetTeamSelection: (teamId: string) => void;
   sessionLoggedTeamIds: Set<string>;
+  loggedMatchByTeamId?: Record<string, MatchHistoryEntry>;
+  currentUserUid?: string | null;
   confirmFullReset: (options: WrapUpWeekOptions) => void;
   onClose: () => void;
   isDarkMode: boolean;
@@ -22,12 +33,6 @@ interface ResetWeekModalProps {
   ui: UiStyles;
 }
 
-const teamHasLoggableActivity = (team: Team): boolean => {
-  const scores = computeScorecardTotals(team);
-  if (scores.hasAnyScore) return true;
-  if (team.courts.some((c) => c.slots.some(Boolean))) return true;
-  return Boolean(team.matchInfo.opponent.trim());
-};
 
 export function ResetWeekModal({
   teams,
@@ -35,6 +40,8 @@ export function ResetWeekModal({
   setSelectedResetTeamIds,
   toggleResetTeamSelection,
   sessionLoggedTeamIds,
+  loggedMatchByTeamId,
+  currentUserUid,
   confirmFullReset,
   onClose,
   isDarkMode,
@@ -47,13 +54,47 @@ export function ResetWeekModal({
   const [loadNextScheduled, setLoadNextScheduled] = useState(true);
 
   const selectedTeams = teams.filter((t) => selectedResetTeamIds.has(t.id));
+  const practiceTeams = selectedTeams.filter((t) => isTeamInPracticeMode(t));
+  const allSelectedPractice =
+    selectedTeams.length > 0 && practiceTeams.length === selectedTeams.length;
   const unloggedTeams = selectedTeams.filter(
     (t) => !sessionLoggedTeamIds.has(t.id) && teamHasLoggableActivity(t)
   );
-  const scheduledTeams = selectedTeams.filter((t) => (t.schedule?.length || 0) > 0);
+  const selectedLoggedEntries = selectedTeams
+    .map((t) => ({ team: t, entry: loggedMatchByTeamId?.[t.id] }))
+    .filter((x): x is { team: Team; entry: MatchHistoryEntry } => Boolean(x.entry));
+  const scheduledTeams = selectedTeams.filter(
+    (t) => !isTeamInPracticeMode(t) && (t.schedule?.length || 0) > 0
+  );
 
   const willLog = logBeforeReset && unloggedTeams.length > 0;
   const willLoadNext = loadNextScheduled && scheduledTeams.length > 0;
+
+  const alreadyLoggedMessage = (() => {
+    if (allSelectedPractice) {
+      return 'Practice Mode — clears courts & roll call without logging to JTT history.';
+    }
+    if (selectedLoggedEntries.length === 1) {
+      return `${formatLoggedAttribution(selectedLoggedEntries[0].entry, currentUserUid)} — safe to reset.`;
+    }
+    if (selectedLoggedEntries.length > 1) {
+      const otherCoachNames = Array.from(
+        new Set(
+          selectedLoggedEntries
+            .filter(({ entry }) => isLoggedByOtherCoach(entry, currentUserUid))
+            .map(({ entry }) => getShortCoachName(entry.loggedByName))
+        )
+      );
+      if (otherCoachNames.length > 0) {
+        return `Already logged to History (including by ${otherCoachNames.join(', ')}) — safe to reset.`;
+      }
+      return 'Already logged to History — safe to reset.';
+    }
+    if (selectedTeams.some((t) => sessionLoggedTeamIds.has(t.id))) {
+      return 'Already logged to History — safe to reset.';
+    }
+    return 'No unlogged match results to save.';
+  })();
 
   const confirmLabel =
     willLog && willLoadNext
@@ -62,7 +103,9 @@ export function ResetWeekModal({
         ? 'Log & Reset'
         : willLoadNext
           ? 'Reset & Load Next'
-          : 'Reset';
+          : allSelectedPractice
+            ? 'Clear Practice'
+            : 'Reset';
 
   const usePrimaryConfirm = willLog || willLoadNext;
 
@@ -83,10 +126,12 @@ export function ResetWeekModal({
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 id="reset-modal-title" className="text-lg font-black tracking-tight">
-              Reset
+              {allSelectedPractice ? 'Reset Practice' : 'Reset'}
             </h2>
             <p className={`text-xs sm:text-sm mt-0.5 leading-snug ${subtleText}`}>
-              Log results, reset courts &amp; roll call, and prep next week.
+              {allSelectedPractice
+                ? 'Clear courts, practice scores & roll call for your next session.'
+                : 'Log results, reset courts & roll call, and prep next week.'}
             </p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" {...btnProps('secondary', 'icon')}>
@@ -182,16 +227,16 @@ export function ResetWeekModal({
           </button>
         ) : (
           <div className={`rounded-2xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-bold ${
-            isDarkMode
-              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
-              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            allSelectedPractice
+              ? isDarkMode
+                ? 'bg-teal-500/12 border-teal-400/30 text-teal-200'
+                : 'bg-teal-50 border-teal-200 text-teal-800'
+              : isDarkMode
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
           }`}>
             <Check className="w-4 h-4 shrink-0" />
-            <span>
-              {selectedTeams.some((t) => sessionLoggedTeamIds.has(t.id))
-                ? 'Already logged to History — safe to reset.'
-                : 'No unlogged match results to save.'}
-            </span>
+            <span>{alreadyLoggedMessage}</span>
           </div>
         )}
 
@@ -243,10 +288,15 @@ export function ResetWeekModal({
 
         {/* STEP 3: CLEAR SUMMARY */}
         <div className={`rounded-2xl border p-3.5 text-xs space-y-1 ${borderLineClass} ${mutedSurface}`}>
-          <div className="font-extrabold text-[13px]">Resets for the new week:</div>
+          <div className="font-extrabold text-[13px]">
+            {allSelectedPractice ? 'Resets for the next practice:' : 'Resets for the new week:'}
+          </div>
           <p className={`leading-relaxed ${subtleText}`}>
-            Sets roster Pending, closes RSVP links, resets 2D + 2S courts, and clears scores
-            {willLoadNext ? ' — then loads your next match.' : ' and match details.'}
+            {allSelectedPractice
+              ? 'Keeps all club players, sets Pending, closes RSVP links, resets 2D + 2S courts, and clears scores & session details.'
+              : `Sets roster Pending, closes RSVP links, resets 2D + 2S courts, and clears scores${
+                  willLoadNext ? ' — then loads your next match.' : ' and match details.'
+                }`}
           </p>
         </div>
 
@@ -273,6 +323,7 @@ interface SlotPickerModalProps {
   activeSlotCourt: Court;
   playerStats: Record<string, PlayerStats>;
   assignPlayerToSlot: (courtId: string, slotIdx: number, playerId: string) => void;
+  onStartSwap?: () => void;
   onToggleCourtDefault?: () => void;
   onClose: () => void;
   isDarkMode: boolean;
@@ -286,6 +337,7 @@ export function SlotPickerModal({
   activeSlotCourt,
   playerStats,
   assignPlayerToSlot,
+  onStartSwap,
   onToggleCourtDefault,
   onClose,
   isDarkMode,
@@ -294,6 +346,7 @@ export function SlotPickerModal({
 }: SlotPickerModalProps) {
   const { cardSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
+  const isPractice = isTeamInPracticeMode(activeTeam);
   const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
   const waveTime = (
     activeSlotCourt.timeSlot === '1st Hr'
@@ -301,6 +354,12 @@ export function SlotPickerModal({
       : activeTeam.matchInfo.singlesTime
   ).trim();
   const waveLabel = waveTime || (activeSlotCourt.timeSlot === '1st Hr' ? '1st Hr' : '2nd Hr');
+  const slotSplit = splitCourtSides(activeSlotCourt, activeTeam);
+  const slotSideLabel = slotSplit.isHeadToHead
+    ? activeSlotPicker.slotIdx < slotSplit.sideSize
+      ? ' · Side A'
+      : ' · Side B'
+    : '';
 
   return (
     <div
@@ -318,7 +377,10 @@ export function SlotPickerModal({
       >
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 id="slot-picker-title" className="text-base font-black">Assign {activeSlotCourt.label}</h2>
+            <h2 id="slot-picker-title" className="text-base font-black">
+              Assign {activeSlotCourt.label}
+              {slotSideLabel}
+            </h2>
             <p className={`text-xs mt-0.5 ${subtleText}`}>{waveLabel} · Available (IN) Players</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close picker" {...btnProps('secondary', 'icon')}>
@@ -327,15 +389,33 @@ export function SlotPickerModal({
         </div>
 
         <div className={`overflow-y-auto divide-y flex-1 ${dividerClass}`}>
-          {activeSlotCourt.slots[activeSlotPicker.slotIdx] && (
-            <div className="pb-2">
-              <button
-                type="button"
-                onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, '')}
-                {...btnProps('destructive', 'md', 'w-full')}
-              >
-                Clear Slot
-              </button>
+          {(activeSlotCourt.slots[activeSlotPicker.slotIdx] || onStartSwap) && (
+            <div
+              className={`pb-2.5 grid gap-2 ${
+                activeSlotCourt.slots[activeSlotPicker.slotIdx] && onStartSwap
+                  ? 'grid-cols-2'
+                  : 'grid-cols-1'
+              }`}
+            >
+              {onStartSwap && (
+                <button
+                  type="button"
+                  onClick={onStartSwap}
+                  {...btnProps('secondary', 'md', 'w-full')}
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                  <span>Swap Spot</span>
+                </button>
+              )}
+              {activeSlotCourt.slots[activeSlotPicker.slotIdx] && (
+                <button
+                  type="button"
+                  onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, '')}
+                  {...btnProps('destructive', 'md', 'w-full')}
+                >
+                  Clear Slot
+                </button>
+              )}
             </div>
           )}
           {inPlayers.length === 0 ? (
@@ -362,28 +442,46 @@ export function SlotPickerModal({
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
                       {p.gender && (
                         <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
                           {p.gender}
                         </span>
                       )}
-                      {p.availabilityWindow && p.availabilityWindow !== 'full' && (
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
-                            wrongWave
-                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                              : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                          }`}
-                        >
-                          {p.availabilityWindow} only
-                        </span>
-                      )}
                     </div>
-                    <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
-                      Played {st.totalPlayed} · Out {st.timesOut}
-                    </div>
+                    {(p.squadTag ||
+                      (p.availabilityWindow && p.availabilityWindow !== 'full')) && (
+                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                        {p.squadTag && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
+                              isDarkMode
+                                ? 'bg-slate-700/60 text-slate-300'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {p.squadTag}
+                          </span>
+                        )}
+                        {p.availabilityWindow && p.availabilityWindow !== 'full' && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                              wrongWave
+                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                            }`}
+                          >
+                            {p.availabilityWindow} only
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {!isPractice && (
+                      <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
+                        Played {st.totalPlayed} · Out {st.timesOut}
+                      </div>
+                    )}
                     {p.rsvpNote && (
                       <div
                         className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
@@ -474,6 +572,8 @@ export function ScorecardCourtDrawer({
     saveTimerRef.current = setTimeout(() => setJustSaved(false), 1800);
   };
 
+  const matchup = formatCourtMatchup(activeTeam, activeCourtDrawer, 'Open');
+
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center phone-landscape:items-center justify-center p-3 pb-[calc(0.75rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-3 phone-landscape:pb-3"
@@ -496,9 +596,7 @@ export function ScorecardCourtDrawer({
                 activeCourtDrawer.isDefaulted ? 'font-bold text-rose-600 dark:text-rose-400' : subtleText
               }`}
             >
-              {activeCourtDrawer.isDefaulted
-                ? 'Defaulted'
-                : activeCourtDrawer.slots.map((pid) => getPlayerName(activeTeam, pid) || 'Open').join(' / ')}
+              {activeCourtDrawer.isDefaulted ? 'Defaulted' : matchup.fullText}
             </p>
           </div>
           <button
@@ -511,34 +609,36 @@ export function ScorecardCourtDrawer({
           </button>
         </div>
 
-        <div className="space-y-2">
-          <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
-            Opponent Player(s)
+        {!matchup.isHeadToHead && (
+          <div className="space-y-2">
+            <div className={`text-xs font-extrabold uppercase tracking-wide ${subtleText}`}>
+              Opponent Player(s)
+            </div>
+            {activeCourtDrawer.slots.map((_, idx) => (
+              <input
+                key={idx}
+                type="text"
+                aria-label={`Opponent Player ${idx + 1} name`}
+                value={(activeCourtDrawer.oppNames || [])[idx] || ''}
+                placeholder={`Opponent Player ${idx + 1}`}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  updateAndAutoSave((c) => {
+                    const nextOpp = c.slots.map((_, i) => (c.oppNames || [])[i] || '');
+                    nextOpp[idx] = val;
+                    return { ...c, oppNames: nextOpp };
+                  });
+                }}
+                className={`w-full rounded-xl border px-3 py-2.5 text-sm font-semibold ${inputSurface}`}
+              />
+            ))}
           </div>
-          {activeCourtDrawer.slots.map((_, idx) => (
-            <input
-              key={idx}
-              type="text"
-              aria-label={`Opponent Player ${idx + 1} name`}
-              value={(activeCourtDrawer.oppNames || [])[idx] || ''}
-              placeholder={`Opponent Player ${idx + 1}`}
-              onChange={(e) => {
-                const val = e.target.value;
-                updateAndAutoSave((c) => {
-                  const nextOpp = c.slots.map((_, i) => (c.oppNames || [])[i] || '');
-                  nextOpp[idx] = val;
-                  return { ...c, oppNames: nextOpp };
-                });
-              }}
-              className={`w-full rounded-xl border px-3 py-2.5 text-sm font-semibold ${inputSurface}`}
-            />
-          ))}
-        </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3 items-end">
           <label className="block min-w-0">
             <span className={`block text-xs font-extrabold uppercase leading-tight break-words ${subtleText}`}>
-              {activeTeam.name}
+              {matchup.isHeadToHead ? matchup.sideAText : activeTeam.name}
             </span>
             <input
               type="text"
@@ -555,8 +655,8 @@ export function ScorecardCourtDrawer({
             />
           </label>
           <label className="block min-w-0">
-            <span className={`block text-xs font-extrabold uppercase leading-tight ${subtleText}`}>
-              Opponent
+            <span className={`block text-xs font-extrabold uppercase leading-tight break-words ${subtleText}`}>
+              {matchup.isHeadToHead ? matchup.sideBText : 'Opponent'}
             </span>
             <input
               type="text"

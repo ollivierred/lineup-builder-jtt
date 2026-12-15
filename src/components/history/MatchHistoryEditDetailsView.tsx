@@ -53,10 +53,10 @@ export function MatchHistoryEditDetailsView({
   const { cardSurface, inputSurface, segmentedTrack, segmentedTabProps, btnProps } = ui;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div className="flex flex-col">
       <div
-        className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-          isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
+        className={`sticky top-[calc(3.5rem+env(safe-area-inset-top))] lg:top-0 phone-landscape:top-0 z-20 rounded-t-2xl backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
+          isDarkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200/80 bg-white/95'
         }`}
       >
         <button
@@ -71,7 +71,7 @@ export function MatchHistoryEditDetailsView({
         <div className="w-14 shrink-0" />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4">
+      <div className="px-3.5 py-4 space-y-4">
         <div className={`rounded-2xl p-4 space-y-3.5 ${groupCardBg}`}>
           <div>
             <label className={`text-xs font-semibold block ${rowMetaTone}`}>Date</label>

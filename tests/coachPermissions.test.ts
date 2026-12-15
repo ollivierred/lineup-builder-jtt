@@ -101,6 +101,10 @@ describe('Match-Day Coach Mode permissions', () => {
     expect(coCoachKeys).not.toContain('rsvpPollId');
     expect(coCoachKeys).not.toContain('deletedHistory');
     expect(coCoachKeys).not.toContain('editorEmails');
+    expect(coCoachKeys).not.toContain('seasonStatus');
+    expect(coCoachKeys).not.toContain('archivedSeasons');
+    expect(OWNER_CLOUD_TEAM_KEYS).toContain('seasonStatus');
+    expect(OWNER_CLOUD_TEAM_KEYS).toContain('archivedSeasons');
   });
 
   it('keeps workspace meta signature stable for invited co-coaches regardless of template/contact mutations', () => {

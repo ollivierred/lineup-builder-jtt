@@ -331,8 +331,18 @@ export function useCloudSync({
       }
     }
 
+    if (!hasChanges && appState.practiceSession) {
+      if (
+        lastTeamSigsRef.current.get(appState.practiceSession.id) !==
+        computeTeamSignature(appState.practiceSession, 99)
+      ) {
+        hasChanges = true;
+      }
+    }
+
     if (!hasChanges && isWorkspaceOwner) {
       const localIds = new Set(appState.teams.map((t) => t.id));
+      if (appState.practiceSession) localIds.add(appState.practiceSession.id);
       for (const cloudId of cloudTeamIdsRef.current) {
         if (!localIds.has(cloudId)) {
           hasChanges = true;

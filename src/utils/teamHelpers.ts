@@ -1,5 +1,16 @@
-import type { Court, CourtType, MatchHistoryEntry, Player, PlayerStats, SeasonRecord, Team, TimeSlot } from '../types';
-import { formatStandardPhone, uid } from './storage';
+import type {
+  ArchivedPlayerSummary,
+  ArchivedSeason,
+  Court,
+  CourtType,
+  MatchHistoryEntry,
+  Player,
+  PlayerStats,
+  SeasonRecord,
+  Team,
+  TimeSlot
+} from '../types';
+import { CLUB_PRACTICE_TEAM_ID, createCourt, createDefaultCourts, formatStandardPhone, uid } from './storage';
 
 export const getPlayerName = (team: Team, playerId: string): string => {
   if (!playerId) return '';
@@ -87,7 +98,10 @@ export const getTeamCoverageMetrics = (team: Team) => {
   const wave2Slots = activeCourts
     .filter((c) => c.timeSlot === '2nd Hr')
     .reduce((sum, c) => sum + c.slots.length, 0);
-  const standardMinPlayers = Math.max(wave1Slots, wave2Slots);
+  const wave3Slots = activeCourts
+    .filter((c) => c.timeSlot === '3rd Hr')
+    .reduce((sum, c) => sum + c.slots.length, 0);
+  const standardMinPlayers = Math.max(wave1Slots, wave2Slots, wave3Slots);
   const hasDoubles = activeCourts.some((c) => c.type !== 'Singles');
   const hasSingles = activeCourts.some((c) => c.type === 'Singles');
   const splitHourMin = Math.ceil(totalSlots / 2);
@@ -243,6 +257,211 @@ const getFormatHistoryCount = (s: PlayerStats | undefined, format: CourtType): n
 const getFormatStepCost = (priorFormat: number, priorTotal: number): number =>
   Math.round((priorFormat / (priorTotal + 1)) * 10000) + priorFormat * 50;
 
+export const MAX_TEAM_COURTS = 30;
+
+export const getCourtSlotsPerSide = (type: CourtType): number => (type === 'Singles' ? 1 : 2);
+
+export const isHeadToHeadCourt = (court: Court, team?: Team | null): boolean =>
+  isTeamInPracticeMode(team) || court.slots.length >= getCourtSlotsPerSide(court.type) * 2;
+
+export const ensureCourtSlotShape = (court: Court, headToHead: boolean): Court => {
+  const sideSize = getCourtSlotsPerSide(court.type);
+  const expected = headToHead ? sideSize * 2 : sideSize;
+  if (court.slots.length === expected) return court;
+  return {
+    ...court,
+    slots: Array.from({ length: expected }, (_, idx) => court.slots[idx] || '')
+  };
+};
+
+export const splitCourtSides = (
+  court: Court,
+  team?: Team | null
+): { isHeadToHead: boolean; sideSize: number; sideA: string[]; sideB: string[] } => {
+  const sideSize = getCourtSlotsPerSide(court.type);
+  const headToHead = isHeadToHeadCourt(court, team);
+  if (!headToHead) {
+    return {
+      isHeadToHead: false,
+      sideSize,
+      sideA: court.slots,
+      sideB: []
+    };
+  }
+  const padded = Array.from({ length: sideSize * 2 }, (_, idx) => court.slots[idx] || '');
+  return {
+    isHeadToHead: true,
+    sideSize,
+    sideA: padded.slice(0, sideSize),
+    sideB: padded.slice(sideSize, sideSize * 2)
+  };
+};
+
+export const formatCourtMatchup = (
+  team: Team,
+  court: Court,
+  openLabel = 'Open'
+): {
+  isHeadToHead: boolean;
+  sideANames: string[];
+  sideBNames: string[];
+  sideAText: string;
+  sideBText: string;
+  fullText: string;
+} => {
+  const { isHeadToHead, sideA, sideB } = splitCourtSides(court, team);
+  const sideANames = sideA.map((pid) => getPlayerName(team, pid) || openLabel);
+  const sideBNames = sideB.map((pid) => getPlayerName(team, pid) || openLabel);
+  const sideAText = sideANames.join(' / ');
+  const sideBText = sideBNames.join(' / ');
+  return {
+    isHeadToHead,
+    sideANames,
+    sideBNames,
+    sideAText,
+    sideBText,
+    fullText: isHeadToHead ? `${sideAText} vs ${sideBText}` : sideAText
+  };
+};
+
+export interface CourtSetupConfig {
+  firstHrDoubles: number;
+  firstHrSingles: number;
+  secondHrDoubles: number;
+  secondHrSingles: number;
+}
+
+export const getCourtSetupCounts = (courts: Court[]): CourtSetupConfig => {
+  let firstHrDoubles = 0;
+  let firstHrSingles = 0;
+  let secondHrDoubles = 0;
+  let secondHrSingles = 0;
+  courts.forEach((c) => {
+    const isSingles = c.type === 'Singles';
+    if (c.timeSlot === '2nd Hr') {
+      if (isSingles) secondHrSingles++;
+      else secondHrDoubles++;
+    } else {
+      if (isSingles) firstHrSingles++;
+      else firstHrDoubles++;
+    }
+  });
+  return { firstHrDoubles, firstHrSingles, secondHrDoubles, secondHrSingles };
+};
+
+export const buildSuggestedPracticeSetup = (
+  inCount: number,
+  mode: 'doubles' | 'mixed',
+  headToHead = true
+): CourtSetupConfig => {
+  const safeIn = Math.max(2, Math.floor(inCount));
+  const doublesPlayers = headToHead ? 4 : 2;
+  const singlesPlayers = headToHead ? 2 : 1;
+
+  if (mode === 'doubles') {
+    const maxPerHr = Math.floor(MAX_TEAM_COURTS / 2);
+    let perHrDoubles = Math.min(maxPerHr, Math.floor(safeIn / doublesPlayers));
+    const rem = safeIn - perHrDoubles * doublesPlayers;
+    let perHrSingles =
+      headToHead && rem >= singlesPlayers && perHrDoubles + 1 <= maxPerHr ? 1 : 0;
+    if (perHrDoubles === 0 && perHrSingles === 0) {
+      if (headToHead) perHrSingles = 1;
+      else perHrDoubles = 1;
+    }
+    return {
+      firstHrDoubles: perHrDoubles,
+      firstHrSingles: perHrSingles,
+      secondHrDoubles: perHrDoubles,
+      secondHrSingles: perHrSingles
+    };
+  }
+
+  const maxFirstHr = Math.floor(MAX_TEAM_COURTS / 2);
+  let firstHrDoubles = Math.min(maxFirstHr, Math.floor(safeIn / doublesPlayers));
+  const rem = safeIn - firstHrDoubles * doublesPlayers;
+  let firstHrSingles =
+    headToHead && rem >= singlesPlayers && firstHrDoubles + 1 < MAX_TEAM_COURTS ? 1 : 0;
+  if (firstHrDoubles === 0 && firstHrSingles === 0) {
+    if (headToHead) firstHrSingles = 1;
+    else firstHrDoubles = 1;
+  }
+  const remainingBudget = Math.max(0, MAX_TEAM_COURTS - firstHrDoubles - firstHrSingles);
+  const secondHrSingles = Math.min(
+    remainingBudget,
+    Math.max(1, Math.floor(safeIn / singlesPlayers))
+  );
+  return {
+    firstHrDoubles,
+    firstHrSingles,
+    secondHrDoubles: 0,
+    secondHrSingles
+  };
+};
+
+export const buildConfiguredCourts = (
+  existingCourts: Court[],
+  rawConfig: CourtSetupConfig,
+  headToHead = false
+): Court[] => {
+  const clampCount = (v: number) => Math.max(0, Math.min(MAX_TEAM_COURTS, Math.floor(v || 0)));
+  let remaining = MAX_TEAM_COURTS;
+  const take = (want: number) => {
+    const actual = Math.min(clampCount(want), remaining);
+    remaining -= actual;
+    return actual;
+  };
+
+  let firstHrDoubles = take(rawConfig.firstHrDoubles);
+  const firstHrSingles = take(rawConfig.firstHrSingles);
+  const secondHrDoubles = take(rawConfig.secondHrDoubles);
+  const secondHrSingles = take(rawConfig.secondHrSingles);
+
+  if (firstHrDoubles + firstHrSingles + secondHrDoubles + secondHrSingles === 0) {
+    firstHrDoubles = 1;
+  }
+
+  const pickBucket = (
+    wave: TimeSlot,
+    isSingles: boolean,
+    targetCount: number
+  ): Court[] => {
+    const matching = existingCourts.filter(
+      (c) => (c.timeSlot === '2nd Hr' ? '2nd Hr' : '1st Hr') === wave && (c.type === 'Singles') === isSingles
+    );
+    const kept = matching
+      .slice(0, targetCount)
+      .map((c) => ensureCourtSlotShape({ ...c, timeSlot: wave }, headToHead));
+    const toAdd = Math.max(0, targetCount - kept.length);
+    for (let i = 0; i < toAdd; i++) {
+      const fresh = createCourt(isSingles ? 'Singles' : 'Doubles', kept.length + 1, headToHead);
+      kept.push({ ...fresh, timeSlot: wave });
+    }
+    return kept;
+  };
+
+  const assembled: Court[] = [
+    ...pickBucket('1st Hr', false, firstHrDoubles),
+    ...pickBucket('1st Hr', true, firstHrSingles),
+    ...pickBucket('2nd Hr', false, secondHrDoubles),
+    ...pickBucket('2nd Hr', true, secondHrSingles)
+  ];
+
+  const typeCounters: Record<CourtType, number> = {
+    Doubles: 0,
+    Singles: 0,
+    Mixed: 0
+  };
+
+  return assembled.map((c) => {
+    const nextNum = (typeCounters[c.type] || 0) + 1;
+    typeCounters[c.type] = nextNum;
+    return {
+      ...c,
+      label: `${c.type} #${nextNum}`
+    };
+  });
+};
+
 export interface AutoFillResult {
   courts: Court[];
   distinctPlayersScheduled: number;
@@ -253,6 +472,11 @@ export interface AutoFillResult {
   autoSplitHours: boolean;
 }
 
+export interface AutoFillOptions {
+  shufflePairings?: boolean;
+  rng?: () => number;
+}
+
 /**
  * Optimal JTT Lineup Auto-Fill:
  * 1. If 3 players are IN and courts are stacked (e.g. 2D in 1st Hr + 2S in 2nd Hr), auto-splits into 1D+1S per hour.
@@ -261,10 +485,26 @@ export interface AutoFillResult {
  * 4. Globally assigns players to Singles vs Doubles (and Mixed) to balance each player's historical format counts.
  * 5. Never double-books a player in the same time wave (1st Hr / 2nd Hr), and ensures different Singles & Doubles
  *    assignments between 1st Hr and 2nd Hr when players play both hours (e.g. 3-player Split Hr).
+ * 6. When options.shufflePairings is true (Practice Mode), rotates fresh doubles partners and matchups
+ *    while preserving availability windows, no same-wave double-booking, and distinct-player coverage.
  */
-export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
+export const buildAutoFilledCourts = (
+  team: Team,
+  options?: AutoFillOptions
+): AutoFillResult => {
+  const shufflePairings = Boolean(options?.shufflePairings);
+  const rng = options?.rng || Math.random;
   const stats = computePlayerStats(team);
-  const inPlayers = team.players.filter((p) => p.status === 'in');
+  const baseInPlayers = team.players.filter((p) => p.status === 'in');
+  const inPlayers = [...baseInPlayers];
+  if (shufflePairings && inPlayers.length > 1) {
+    for (let i = inPlayers.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = inPlayers[i];
+      inPlayers[i] = inPlayers[j];
+      inPlayers[j] = tmp;
+    }
+  }
   const inPlayerSet = new Set(inPlayers.map((p) => p.id));
   const totalSlots = team.courts
     .filter((c) => !c.isDefaulted)
@@ -294,7 +534,8 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   }));
   const waveUsed: Record<TimeSlot, Set<string>> = {
     '1st Hr': new Set<string>(),
-    '2nd Hr': new Set<string>()
+    '2nd Hr': new Set<string>(),
+    '3rd Hr': new Set<string>()
   };
   let validFilledCount = 0;
 
@@ -311,19 +552,70 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
     });
   });
 
-  // If every slot is already filled with valid IN players, rebuild from scratch so Auto-Fill re-optimizes cleanly.
-  const rebuiltFullLineup = validFilledCount === totalSlots;
+  const collectCourtPartnerPairs = (court: Court): string[] => {
+    const pairs: string[] = [];
+    if (court.type === 'Singles') return pairs;
+    if (court.slots.length >= 2 && court.slots[0] && court.slots[1]) {
+      pairs.push([court.slots[0], court.slots[1]].sort().join('|'));
+    }
+    if (court.slots.length >= 4 && court.slots[2] && court.slots[3]) {
+      pairs.push([court.slots[2], court.slots[3]].sort().join('|'));
+    }
+    return pairs;
+  };
+
+  const collectCourtOpponentPairs = (court: Court): string[] => {
+    const matchups: string[] = [];
+    if (court.type === 'Singles' && court.slots.length >= 2 && court.slots[0] && court.slots[1]) {
+      matchups.push([court.slots[0], court.slots[1]].sort().join('|'));
+    } else if (court.type !== 'Singles' && court.slots.length >= 4) {
+      const sideA = [court.slots[0], court.slots[1]].filter(Boolean);
+      const sideB = [court.slots[2], court.slots[3]].filter(Boolean);
+      sideA.forEach((a) => {
+        sideB.forEach((b) => {
+          matchups.push([a, b].sort().join('|'));
+        });
+      });
+    }
+    return matchups;
+  };
+
+  const previousDoublesPairs = new Set<string>();
+  const previousOpponentPairs = new Set<string>();
+  const previousPlayerCourtIds = new Map<string, Set<string>>();
+  const previousPlayerFormats = new Map<string, Set<CourtType>>();
+  if (shufflePairings) {
+    team.courts.forEach((court) => {
+      if (court.isDefaulted) return;
+      collectCourtPartnerPairs(court).forEach((key) => previousDoublesPairs.add(key));
+      collectCourtOpponentPairs(court).forEach((key) => previousOpponentPairs.add(key));
+      court.slots.forEach((pid) => {
+        if (!pid) return;
+        const cSet = previousPlayerCourtIds.get(pid) || new Set<string>();
+        cSet.add(court.id);
+        previousPlayerCourtIds.set(pid, cSet);
+        const fSet = previousPlayerFormats.get(pid) || new Set<CourtType>();
+        fSet.add(court.type);
+        previousPlayerFormats.set(pid, fSet);
+      });
+    });
+  }
+
+  // If every slot is already filled with valid IN players (or Practice Mix Pairings is active),
+  // rebuild from scratch so Auto-Fill re-optimizes or rotates cleanly.
+  const rebuiltFullLineup = validFilledCount === totalSlots || (shufflePairings && validFilledCount > 0);
   if (rebuiltFullLineup) {
     waveUsed['1st Hr'].clear();
     waveUsed['2nd Hr'].clear();
+    waveUsed['3rd Hr'].clear();
     nextCourts.forEach((court) => {
       court.slots = court.slots.map(() => '');
     });
   }
 
-  // Auto-split into 1D + 1S per hour when only 3 players are IN and one hour currently requires 4+ players.
+  // Auto-split into 1D + 1S per hour when only 3 players are IN in JTT mode and one hour requires 4+ players.
   let autoSplitHours = false;
-  if (inPlayers.length === 3 && (validFilledCount === 0 || rebuiltFullLineup)) {
+  if (!isTeamInPracticeMode(team) && inPlayers.length === 3 && (validFilledCount === 0 || rebuiltFullLineup)) {
     const w1Slots = nextCourts
       .filter((c) => !c.isDefaulted && c.timeSlot === '1st Hr')
       .reduce((sum, c) => sum + c.slots.length, 0);
@@ -390,9 +682,9 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   const K = openSlots.length;
   const SRC = 0;
   const playerNode = (i: number) => 1 + i;
-  const playerWaveNode = (i: number, waveIdx: number) => 1 + N + i * 2 + waveIdx;
-  const slotNode = (k: number) => 1 + 3 * N + k;
-  const SNK = 1 + 3 * N + K;
+  const playerWaveNode = (i: number, waveIdx: number) => 1 + N + i * 3 + waveIdx;
+  const slotNode = (k: number) => 1 + 4 * N + k;
+  const SNK = 1 + 4 * N + K;
   const nodeCount = SNK + 1;
 
   const graph: FlowEdge[][] = Array.from({ length: nodeCount }, () => []);
@@ -408,23 +700,41 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   const DOUBLE_DUTY_PENALTY = 10_000_000;
   const REPEAT_SINGLES_TODAY_PENALTY = 500_000;
   const REPEAT_DOUBLES_PAIR_PENALTY = 400_000;
+  const PREVIOUS_DOUBLES_PAIR_PENALTY = 200_000;
+  const PREVIOUS_COURT_PENALTY = 25_000;
   const TOTAL_PLAYED_WEIGHT = 50_000;
   const TIMES_OUT_WEIGHT = 500;
+
+  // Precompute deterministic random tiebreakers when Practice Mix Pairings is enabled.
+  const shuffleEdgeJitter = new Map<string, number>();
+  if (shufflePairings) {
+    openSlots.forEach((slot) => {
+      inPlayers.forEach((player) => {
+        shuffleEdgeJitter.set(
+          `${player.id}|${slot.courtIdx}:${slot.slotIdx}`,
+          Math.floor(rng() * 15_000)
+        );
+      });
+    });
+  }
 
   // Connect SRC -> Player with tiered match capacities (ensuring all distinct players play before any double-duty).
   inPlayers.forEach((player, i) => {
     const pStats = stats[player.id];
     const alreadyCount = preAssignedTotal[player.id] || 0;
-    const baseParticipationCost =
-      (pStats?.totalPlayed || 0) * TOTAL_PLAYED_WEIGHT +
-      (maxTimesOut - (pStats?.timesOut || 0)) * TIMES_OUT_WEIGHT +
-      i;
+    const baseParticipationCost = shufflePairings
+      ? Math.floor(rng() * 2000) + i
+      : (pStats?.totalPlayed || 0) * TOTAL_PLAYED_WEIGHT +
+        (maxTimesOut - (pStats?.timesOut || 0)) * TIMES_OUT_WEIGHT +
+        i;
 
     const availableWaves =
-      (waveUsed['1st Hr'].has(player.id) ? 0 : 1) + (waveUsed['2nd Hr'].has(player.id) ? 0 : 1);
+      (waveUsed['1st Hr'].has(player.id) ? 0 : 1) +
+      (waveUsed['2nd Hr'].has(player.id) ? 0 : 1) +
+      (waveUsed['3rd Hr'].has(player.id) ? 0 : 1);
 
     for (let matchNum = 0; matchNum < availableWaves; matchNum++) {
-      const nthMatchToday = alreadyCount + matchNum; // 0 = 1st match today, 1 = 2nd match today
+      const nthMatchToday = alreadyCount + matchNum;
       const tierPenalty = nthMatchToday * DOUBLE_DUTY_PENALTY;
       addEdge(SRC, playerNode(i), 1, tierPenalty + baseParticipationCost);
     }
@@ -435,24 +745,38 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
     if (!waveUsed['2nd Hr'].has(player.id)) {
       addEdge(playerNode(i), playerWaveNode(i, 1), 1, 0);
     }
+    if (!waveUsed['3rd Hr'].has(player.id)) {
+      addEdge(playerNode(i), playerWaveNode(i, 2), 1, 0);
+    }
   });
 
-  // Connect PlayerWave -> OpenSlot weighted by format balance cost.
+  // Connect PlayerWave -> OpenSlot weighted by format balance cost (or fresh-rotation cost in Practice Mode).
   const assignmentEdges: { playerIdx: number; slotIdxInOpen: number; edge: FlowEdge }[] = [];
 
   openSlots.forEach((slot, k) => {
-    const waveIdx = slot.wave === '1st Hr' ? 0 : 1;
+    const waveIdx = slot.wave === '3rd Hr' ? 2 : slot.wave === '2nd Hr' ? 1 : 0;
+    const courtId = nextCourts[slot.courtIdx].id;
     inPlayers.forEach((player, i) => {
       if (waveUsed[slot.wave].has(player.id)) return;
       if (player.availabilityWindow === '1st Hr' && slot.wave !== '1st Hr') return;
       if (player.availabilityWindow === '2nd Hr' && slot.wave !== '2nd Hr') return;
-      const pStats = stats[player.id];
-      const preFormatToday = preAssignedByFormat[player.id]?.[slot.format] || 0;
-      const priorFormat = getFormatHistoryCount(pStats, slot.format) + preFormatToday;
-      const priorTotal = (pStats?.totalPlayed || 0) + (preAssignedTotal[player.id] || 0);
-      const repeatSinglesPenalty =
-        slot.format === 'Singles' && preFormatToday > 0 ? REPEAT_SINGLES_TODAY_PENALTY : 0;
-      const formatCost = getFormatStepCost(priorFormat, priorTotal) + repeatSinglesPenalty;
+      let formatCost: number;
+      if (shufflePairings) {
+        const samePrevCourt = previousPlayerCourtIds.get(player.id)?.has(courtId)
+          ? PREVIOUS_COURT_PENALTY
+          : 0;
+        const samePrevFormat = previousPlayerFormats.get(player.id)?.has(slot.format) ? 10_000 : 0;
+        const jitter = shuffleEdgeJitter.get(`${player.id}|${slot.courtIdx}:${slot.slotIdx}`) || 0;
+        formatCost = samePrevCourt + samePrevFormat + jitter;
+      } else {
+        const pStats = stats[player.id];
+        const preFormatToday = preAssignedByFormat[player.id]?.[slot.format] || 0;
+        const priorFormat = getFormatHistoryCount(pStats, slot.format) + preFormatToday;
+        const priorTotal = (pStats?.totalPlayed || 0) + (preAssignedTotal[player.id] || 0);
+        const repeatSinglesPenalty =
+          slot.format === 'Singles' && preFormatToday > 0 ? REPEAT_SINGLES_TODAY_PENALTY : 0;
+        formatCost = getFormatStepCost(priorFormat, priorTotal) + repeatSinglesPenalty;
+      }
       const edge = addEdge(playerWaveNode(i, waveIdx), slotNode(k), 1, formatCost);
       assignmentEdges.push({ playerIdx: i, slotIdxInOpen: k, edge });
     });
@@ -523,19 +847,41 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
     let cost = 0;
     const perPlayerFormats: Record<string, CourtType[]> = {};
     const doublesPairCounts = new Map<string, number>();
+    const opponentPairCounts = new Map<string, number>();
+    const REPEAT_OPPONENT_PENALTY = 120_000;
+    const PREVIOUS_OPPONENT_PENALTY = 80_000;
 
-    nextCourts.forEach((court) => {
-      if (court.type !== 'Singles' && court.slots.length === 2 && court.slots[0] && court.slots[1]) {
-        const pairKey = [court.slots[0], court.slots[1]].sort().join('|');
+    nextCourts.forEach((court, courtIdx) => {
+      collectCourtPartnerPairs(court).forEach((pairKey) => {
         const seen = doublesPairCounts.get(pairKey) || 0;
         if (seen > 0) cost += REPEAT_DOUBLES_PAIR_PENALTY;
+        if (shufflePairings && previousDoublesPairs.has(pairKey)) {
+          cost += PREVIOUS_DOUBLES_PAIR_PENALTY;
+        }
         doublesPairCounts.set(pairKey, seen + 1);
+      });
+
+      if (shufflePairings) {
+        collectCourtOpponentPairs(court).forEach((oppKey) => {
+          const seen = opponentPairCounts.get(oppKey) || 0;
+          if (seen > 0) cost += REPEAT_OPPONENT_PENALTY;
+          if (previousOpponentPairs.has(oppKey)) {
+            cost += PREVIOUS_OPPONENT_PENALTY;
+          }
+          opponentPairCounts.set(oppKey, seen + 1);
+        });
       }
 
-      court.slots.forEach((pid) => {
+      court.slots.forEach((pid, slotIdx) => {
         if (!pid) return;
         if (!perPlayerFormats[pid]) perPlayerFormats[pid] = [];
         perPlayerFormats[pid].push(court.type);
+        if (shufflePairings) {
+          if (previousPlayerCourtIds.get(pid)?.has(court.id)) {
+            cost += PREVIOUS_COURT_PENALTY;
+          }
+          cost += shuffleEdgeJitter.get(`${pid}|${courtIdx}:${slotIdx}`) || 0;
+        }
       });
     });
 
@@ -554,7 +900,9 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
           singlesToday++;
           if (singlesToday > 1) cost += REPEAT_SINGLES_TODAY_PENALTY;
         }
-        cost += getFormatStepCost(counts[fmt], total);
+        if (!shufflePairings) {
+          cost += getFormatStepCost(counts[fmt], total);
+        }
         counts[fmt]++;
         total++;
       });
@@ -576,7 +924,14 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
         const sA = openSlots[a];
         const sB = openSlots[b];
         if (sA.wave !== sB.wave) continue;
-        if (sA.courtIdx === sB.courtIdx) continue;
+        if (sA.courtIdx === sB.courtIdx) {
+          const sameCourt = nextCourts[sA.courtIdx];
+          const isCrossSideDoubles =
+            sameCourt.type !== 'Singles' &&
+            sameCourt.slots.length >= 4 &&
+            (sA.slotIdx < 2) !== (sB.slotIdx < 2);
+          if (!isCrossSideDoubles) continue;
+        }
         if (!openSlotSet.has(`${sA.courtIdx}:${sA.slotIdx}`) || !openSlotSet.has(`${sB.courtIdx}:${sB.slotIdx}`)) {
           continue;
         }
@@ -628,7 +983,192 @@ export const buildAutoFilledCourts = (team: Team): AutoFillResult => {
   };
 };
 
-export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
+export interface MatchLoggerInfo {
+  uid?: string;
+  name?: string;
+}
+
+const RECENT_LOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+const normalizeMatchText = (value?: string): string =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+
+export const getShortCoachName = (name?: string): string => {
+  const clean = String(name || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return 'Coach';
+  if (/^coach\s+/i.test(clean)) {
+    const parts = clean.split(' ');
+    return parts.slice(0, 2).join(' ');
+  }
+  return clean.split(' ')[0] || clean;
+};
+
+export const isRecentlyLoggedMatch = (
+  entry: MatchHistoryEntry | null | undefined,
+  nowMs = Date.now(),
+  windowDays = 7
+): boolean => {
+  if (!entry || typeof entry.loggedAtMs !== 'number' || !Number.isFinite(entry.loggedAtMs)) {
+    return false;
+  }
+  const ageMs = nowMs - entry.loggedAtMs;
+  return ageMs >= -60_000 && ageMs <= windowDays * 24 * 60 * 60 * 1000;
+};
+
+export const isLoggedByOtherCoach = (
+  entry: MatchHistoryEntry | null | undefined,
+  currentUserUid?: string | null
+): boolean => {
+  if (!entry) return false;
+  const loggerUid = (entry.loggedByUid || '').trim();
+  const viewerUid = (currentUserUid || '').trim();
+  if (loggerUid && viewerUid) {
+    return loggerUid !== viewerUid;
+  }
+  return false;
+};
+
+export const formatShortLoggedAge = (loggedAtMs?: number, nowMs = Date.now()): string => {
+  if (typeof loggedAtMs !== 'number' || !Number.isFinite(loggedAtMs) || loggedAtMs <= 0) {
+    return '';
+  }
+  const diffMs = Math.max(0, nowMs - loggedAtMs);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days}d ago`;
+  return '';
+};
+
+const SHORT_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec'
+] as const;
+
+export const formatLoggedDateTime = (loggedAtMs?: number, nowMs = Date.now()): string => {
+  if (typeof loggedAtMs !== 'number' || !Number.isFinite(loggedAtMs) || loggedAtMs <= 0) {
+    return '';
+  }
+  const d = new Date(loggedAtMs);
+  if (Number.isNaN(d.getTime())) return '';
+  const month = SHORT_MONTH_NAMES[d.getMonth()];
+  const day = d.getDate();
+  const year = d.getFullYear();
+  const refYear = new Date(nowMs).getFullYear();
+  const hours24 = d.getHours();
+  const hours12 = hours24 % 12 || 12;
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  const ampm = hours24 >= 12 ? 'PM' : 'AM';
+  const datePart = year === refYear ? `${month} ${day}` : `${month} ${day}, ${year}`;
+  return `${datePart}, ${hours12}:${mins} ${ampm}`;
+};
+
+export const formatLoggedAttribution = (
+  entry: MatchHistoryEntry | null | undefined,
+  currentUserUid?: string | null,
+  nowMs = Date.now()
+): string => {
+  if (!entry) return 'Logged';
+  const loggedWhen = formatLoggedDateTime(entry.loggedAtMs, nowMs);
+  const otherCoach = isLoggedByOtherCoach(entry, currentUserUid);
+  const hasLoggerUid = Boolean((entry.loggedByUid || '').trim());
+  const isSelf = hasLoggerUid && Boolean(currentUserUid) && !otherCoach;
+  const coachName = entry.loggedByName ? getShortCoachName(entry.loggedByName) : '';
+
+  if (otherCoach && coachName) {
+    return loggedWhen ? `Logged by ${coachName} · ${loggedWhen}` : `Logged by ${coachName}`;
+  }
+  if (otherCoach) {
+    return loggedWhen ? `Logged by another coach · ${loggedWhen}` : 'Logged by another coach';
+  }
+  if (isSelf) {
+    return loggedWhen ? `Logged by you · ${loggedWhen}` : 'Logged by you';
+  }
+  if (coachName) {
+    return loggedWhen ? `Logged by ${coachName} · ${loggedWhen}` : `Logged by ${coachName}`;
+  }
+  return loggedWhen ? `Logged ${loggedWhen}` : 'Logged';
+};
+
+export const findLoggedMatchForCurrentWeek = (
+  team: Team,
+  nowMs = Date.now()
+): MatchHistoryEntry | null => {
+  const history = team.history || [];
+  if (history.length === 0) return null;
+
+  const activeDate = normalizeMatchText(team.matchInfo?.date);
+  const activeOpp = normalizeMatchText(team.matchInfo?.opponent);
+
+  if (!activeDate && !activeOpp) return null;
+
+  for (const entry of history) {
+    const entryDate = normalizeMatchText(entry.date);
+    const entryOpp = normalizeMatchText(entry.opponent);
+
+    if (activeDate && activeOpp) {
+      if (entryDate === activeDate && entryOpp === activeOpp) {
+        return entry;
+      }
+    } else if (activeDate && !activeOpp) {
+      if (
+        entryDate === activeDate &&
+        (entryOpp === '' || entryOpp === 'opponent') &&
+        isRecentlyLoggedMatch(entry, nowMs)
+      ) {
+        return entry;
+      }
+    } else if (!activeDate && activeOpp) {
+      if (entryOpp === activeOpp && isRecentlyLoggedMatch(entry, nowMs)) {
+        return entry;
+      }
+    }
+  }
+
+  return null;
+};
+
+export const findRecentMatchLoggedByOtherCoach = (
+  team: Team,
+  currentUserUid?: string | null,
+  nowMs = Date.now()
+): MatchHistoryEntry | null => {
+  if (!currentUserUid) return null;
+  for (const entry of team.history || []) {
+    if (
+      isLoggedByOtherCoach(entry, currentUserUid) &&
+      typeof entry.loggedAtMs === 'number' &&
+      nowMs - entry.loggedAtMs <= RECENT_LOG_WINDOW_MS &&
+      nowMs - entry.loggedAtMs >= -60_000
+    ) {
+      return entry;
+    }
+  }
+  return null;
+};
+
+export const buildMatchHistoryEntry = (
+  team: Team,
+  logger?: MatchLoggerInfo,
+  loggedAtMs = Date.now()
+): MatchHistoryEntry => {
   const entries: MatchHistoryEntry['entries'] = [];
   team.courts.forEach((c) => {
     if (c.isDefaulted) return;
@@ -658,6 +1198,8 @@ export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
   if (hasAnyScore) {
     result = ourGames > oppGames ? 'W' : ourGames < oppGames ? 'L' : 'T';
   }
+  const loggedByUid = (logger?.uid || '').trim();
+  const loggedByName = (logger?.name || '').trim();
   return {
     id: uid('match'),
     date: team.matchInfo.date || 'Match Day',
@@ -666,7 +1208,10 @@ export const buildMatchHistoryEntry = (team: Team): MatchHistoryEntry => {
     result,
     scoreSummary: hasAnyScore ? `${ourGames}-${oppGames}` : '',
     entries,
-    ...(availablePlayerIds.length > 0 ? { availablePlayerIds } : {})
+    ...(availablePlayerIds.length > 0 ? { availablePlayerIds } : {}),
+    ...(loggedByUid ? { loggedByUid } : {}),
+    ...(loggedByName ? { loggedByName } : {}),
+    ...(Number.isFinite(loggedAtMs) && loggedAtMs > 0 ? { loggedAtMs: Math.round(loggedAtMs) } : {})
   };
 };
 
@@ -720,7 +1265,7 @@ export const formatTeamLineupBlock = (team: Team): string => {
       .map((c, idx) => {
         const playersText = c.isDefaulted
           ? 'Default'
-          : c.slots.map((pid) => getPlayerName(team, pid) || 'Open').join(' / ');
+          : formatCourtMatchup(team, c, 'Open').fullText;
         if (!isMixedWave) {
           return `#${idx + 1}. ${playersText}`;
         }
@@ -771,10 +1316,12 @@ export const applyTemplateTags = (tpl: string, team: Team, rsvpUrl?: string): st
       );
   }
 
+  const opponentFallback = isTeamInPracticeMode(team) ? 'Practice Match Play' : 'Opponent';
+
   return text
     .replace(/\[Team\]|\{Team\}/g, team.name || 'My JTT Team')
     .replace(/\[Date\]|\{Date\}/g, m.date || 'TBD')
-    .replace(/\[Opponent\]|\{Opponent\}/g, m.opponent || 'Opponent')
+    .replace(/\[Opponent\]|\{Opponent\}/g, m.opponent.trim() || opponentFallback)
     .replace(/\[Location\]|\{Location\}/g, m.location || 'TBD')
     .replace(/\[Home\/Away\]|\{HomeAway\}/g, m.homeAway || 'Home')
     .replace(/\[Check-In\]|\{CheckInTime\}/g, m.checkInTime || 'TBD')
@@ -797,7 +1344,9 @@ export const attachRsvpLinkToMessage = (message: string, tpl: string, rsvpUrl?: 
 
 export const buildCoachTextMessage = (team: Team): string => {
   const datePart = (team.matchInfo.date || '').trim() || 'Match Day';
-  const header = `JTT Lineup for ${datePart}`;
+  const header = isTeamInPracticeMode(team)
+    ? `Practice Lineup for ${datePart}`
+    : `JTT Lineup for ${datePart}`;
   const lineupBlock = formatTeamLineupBlock(team);
   return lineupBlock ? `${header}\n\n${lineupBlock}` : header;
 };
@@ -1082,3 +1631,524 @@ export const buildSmsHref = (phones: string[], body: string): string => {
   }
   return `sms:${recipients}?body=${encodedBody}`;
 };
+
+export const isTeamInOffseason = (team: Team | null | undefined): boolean =>
+  team?.seasonStatus === 'offseason';
+
+export const isTeamInPracticeMode = (team: Team | null | undefined): boolean =>
+  team?.seasonStatus === 'practice' || team?.id === CLUB_PRACTICE_TEAM_ID;
+
+/**
+ * Builds or refreshes the unified club-wide Practice Mode session by combining all
+ * JTT team rosters into a single deduplicated player pool with subtle previous-squad tags.
+ * Preserves existing practice match details, courts, RSVP poll, per-player statuses,
+ * and any guest players added directly during Practice Mode.
+ */
+export const buildClubPracticeSession = (
+  teams: Team[],
+  existing?: Team | null
+): Team => {
+  const existingById = new Map<string, Player>();
+  const existingByName = new Map<string, Player>();
+  (existing?.players || []).forEach((p) => {
+    existingById.set(p.id, p);
+    const key = normalizeMatchText(p.name);
+    if (key && !existingByName.has(key)) {
+      existingByName.set(key, p);
+    }
+  });
+
+  const mergedByName = new Map<string, { player: Player; tags: string[]; phones: string[] }>();
+  const mergedOrder: string[] = [];
+  const usedIds = new Set<string>();
+  const matchedExistingIds = new Set<string>();
+
+  teams.forEach((team) => {
+    const cleanTeamName = String(team.name || '').trim().slice(0, 32);
+    team.players.forEach((srcPlayer) => {
+      const cleanName = String(srcPlayer.name || '').trim() || 'Player';
+      const nameKey = normalizeMatchText(cleanName) || srcPlayer.id;
+      const srcPhones = getPlayerPhones(srcPlayer);
+      const existingEntry = mergedByName.get(nameKey);
+
+      if (existingEntry) {
+        if (cleanTeamName && !existingEntry.tags.includes(cleanTeamName)) {
+          existingEntry.tags.push(cleanTeamName);
+        }
+        if (!existingEntry.player.gender && srcPlayer.gender) {
+          existingEntry.player.gender = srcPlayer.gender;
+        }
+        existingEntry.phones = normalizePlayerPhones([
+          ...existingEntry.phones,
+          ...srcPhones
+        ]);
+        return;
+      }
+
+      const prevPracticePlayer = existingById.get(srcPlayer.id) || existingByName.get(nameKey);
+      if (prevPracticePlayer) {
+        matchedExistingIds.add(prevPracticePlayer.id);
+      }
+
+      let resolvedId = prevPracticePlayer?.id || srcPlayer.id || uid('pp');
+      if (usedIds.has(resolvedId)) {
+        resolvedId = uid('pp');
+      }
+      usedIds.add(resolvedId);
+
+      const status = prevPracticePlayer ? prevPracticePlayer.status : 'pending';
+      const phones = normalizePlayerPhones([
+        ...srcPhones,
+        ...(prevPracticePlayer ? getPlayerPhones(prevPracticePlayer) : [])
+      ]);
+
+      const nextPlayer: Player = {
+        id: resolvedId,
+        name: cleanName,
+        gender: srcPlayer.gender || prevPracticePlayer?.gender || '',
+        status,
+        available: status === 'in',
+        ...(prevPracticePlayer?.availabilityWindow && status === 'in'
+          ? { availabilityWindow: prevPracticePlayer.availabilityWindow }
+          : {}),
+        ...(prevPracticePlayer?.rsvpNote ? { rsvpNote: prevPracticePlayer.rsvpNote } : {}),
+        ...(prevPracticePlayer?.rsvpUpdatedAtMs
+          ? { rsvpUpdatedAtMs: prevPracticePlayer.rsvpUpdatedAtMs }
+          : {}),
+        ...(prevPracticePlayer?.practicePool
+          ? { practicePool: prevPracticePlayer.practicePool }
+          : {})
+      };
+
+      mergedByName.set(nameKey, {
+        player: nextPlayer,
+        tags: cleanTeamName ? [cleanTeamName] : [],
+        phones
+      });
+      mergedOrder.push(nameKey);
+    });
+  });
+
+  const combinedPlayers: Player[] = mergedOrder.map((key) => {
+    const entry = mergedByName.get(key)!;
+    const squadTag = entry.tags.join(' · ').slice(0, 60);
+    const parentPhone = entry.phones[0] || '';
+    return {
+      ...entry.player,
+      ...(parentPhone ? { parentPhone } : {}),
+      ...(entry.phones.length > 1 ? { parentPhones: entry.phones } : {}),
+      ...(squadTag ? { squadTag } : {})
+    };
+  });
+
+  // Preserve guest/extra players added directly in Practice Mode
+  (existing?.players || []).forEach((p) => {
+    if (matchedExistingIds.has(p.id)) return;
+    const nameKey = normalizeMatchText(p.name);
+    if (nameKey && mergedByName.has(nameKey)) return;
+    let resolvedId = p.id;
+    if (!resolvedId || usedIds.has(resolvedId)) {
+      resolvedId = uid('pp');
+    }
+    usedIds.add(resolvedId);
+    const phones = getPlayerPhones(p);
+    const parentPhone = phones[0] || '';
+    combinedPlayers.push({
+      ...p,
+      id: resolvedId,
+      ...(parentPhone ? { parentPhone } : {}),
+      ...(phones.length > 1 ? { parentPhones: phones } : {}),
+      squadTag: p.squadTag?.trim() || 'Guest'
+    });
+  });
+
+  const cappedPlayers = combinedPlayers.slice(0, 100);
+  const validPlayerIds = new Set(cappedPlayers.map((p) => p.id));
+
+  const fallbackTeam = teams[0];
+  const existingInfo = existing?.matchInfo;
+  const existingCi = (existingInfo?.checkInTime || '').trim().toUpperCase();
+  const existingDt = (existingInfo?.doublesTime || '').trim().toUpperCase();
+  const existingSt = (existingInfo?.singlesTime || '').trim().toUpperCase();
+  const isLegacyJttTimes =
+    Boolean(existingInfo) &&
+    ((existingCi === '3:45 PM' && existingDt === '4:00 PM' && existingSt === '5:00 PM') ||
+      existingCi === '2:45 PM');
+
+  const matchInfo = existingInfo
+    ? {
+        ...existingInfo,
+        ...(isLegacyJttTimes
+          ? {
+              checkInTime: '3:00 PM',
+              doublesTime: '3:30 PM',
+              singlesTime: '4:00 PM'
+            }
+          : {})
+      }
+    : {
+        date: '',
+        opponent: '',
+        location: fallbackTeam?.matchInfo?.location || '',
+        homeAway: 'Home' as const,
+        checkInTime: '3:00 PM',
+        doublesTime: '3:30 PM',
+        singlesTime: '4:00 PM',
+        locked: false,
+        lineupLocked: false
+      };
+
+  const courts =
+    existing?.courts && existing.courts.length > 0
+      ? existing.courts.map((c) => {
+          const shaped = ensureCourtSlotShape(c, true);
+          const upgradedRoundTime =
+            isLegacyJttTimes && shaped.roundTime
+              ? shaped.timeSlot === '3rd Hr'
+                ? '4:30 PM'
+                : shaped.timeSlot === '2nd Hr'
+                  ? '4:00 PM'
+                  : '3:30 PM'
+              : shaped.roundTime;
+          return {
+            ...shaped,
+            ...(upgradedRoundTime ? { roundTime: upgradedRoundTime } : {}),
+            slots: shaped.slots.map((sid) => (sid && validPlayerIds.has(sid) ? sid : ''))
+          };
+        })
+      : createDefaultCourts(true);
+
+  return {
+    id: CLUB_PRACTICE_TEAM_ID,
+    name: existing?.name?.trim() || 'Club Practice',
+    matchInfo,
+    players: cappedPlayers,
+    courts,
+    history: [],
+    deletedHistory: [],
+    schedule: [],
+    seasonStatus: 'practice',
+    ...(existing?.rsvpPollId ? { rsvpPollId: existing.rsvpPollId } : {})
+  };
+};
+
+export const teamHasLoggableActivity = (team: Team): boolean => {
+  if (isTeamInPracticeMode(team)) return false;
+  const scores = computeScorecardTotals(team);
+  if (scores.hasAnyScore) return true;
+  if (team.courts.some((c) => c.slots.some(Boolean))) return true;
+  return Boolean(team.matchInfo.opponent.trim());
+};
+
+export const getDefaultSeasonLabel = (now: Date = new Date()): string => {
+  const month = now.getMonth(); // 0 = Jan .. 11 = Dec
+  const year = now.getFullYear();
+  if (month >= 2 && month <= 4) return `Spring ${year}`;
+  if (month >= 5 && month <= 7) return `Summer ${year}`;
+  if (month >= 8 && month <= 10) return `Fall ${year}`;
+  return `Winter ${year}`;
+};
+
+export const formatArchivedSeasonDate = (iso?: string): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+export const buildArchivedSeason = (
+  team: Team,
+  label: string,
+  extraEntry?: MatchHistoryEntry | null,
+  archivedAt: string = new Date().toISOString()
+): ArchivedSeason => {
+  const cleanLabel = String(label || '').trim() || getDefaultSeasonLabel(new Date(archivedAt));
+  const matches: MatchHistoryEntry[] = [
+    ...(extraEntry ? [extraEntry] : []),
+    ...(team.history || [])
+  ];
+
+  let wins = 0;
+  let losses = 0;
+  let ties = 0;
+  matches.forEach((m) => {
+    if (m.result === 'W') wins++;
+    else if (m.result === 'L') losses++;
+    else if (m.result === 'T') ties++;
+  });
+
+  const rosterIds = new Set(team.players.map((p) => p.id));
+  const summaryMap = new Map<string, ArchivedPlayerSummary>();
+
+  team.players.forEach((p) => {
+    summaryMap.set(p.id, {
+      playerId: p.id,
+      name: p.name || 'Player',
+      totalPlayed: 0,
+      singles: 0,
+      doubles: 0,
+      mixed: 0,
+      timesOut: 0,
+      gamesWon: 0
+    });
+  });
+
+  matches.forEach((match) => {
+    const playedIds = new Set<string>();
+    (match.entries || []).forEach((entry) => {
+      if (!entry.playerId) return;
+      let summary = summaryMap.get(entry.playerId);
+      if (!summary) {
+        summary = {
+          playerId: entry.playerId,
+          name: 'Former Player',
+          totalPlayed: 0,
+          singles: 0,
+          doubles: 0,
+          mixed: 0,
+          timesOut: 0,
+          gamesWon: 0
+        };
+        summaryMap.set(entry.playerId, summary);
+      }
+      playedIds.add(entry.playerId);
+      summary.totalPlayed++;
+      if (entry.format === 'Singles') summary.singles++;
+      else if (entry.format === 'Mixed') summary.mixed++;
+      else summary.doubles++;
+      const parsedGames = parseInt(entry.ourScore || '', 10);
+      if (!Number.isNaN(parsedGames) && parsedGames >= 0) {
+        summary.gamesWon += parsedGames;
+      }
+    });
+    rosterIds.forEach((pid) => {
+      if (!playedIds.has(pid)) {
+        const summary = summaryMap.get(pid);
+        if (summary) summary.timesOut++;
+      }
+    });
+  });
+
+  const playerSummaries = Array.from(summaryMap.values()).sort((a, b) => {
+    if (b.totalPlayed !== a.totalPlayed) return b.totalPlayed - a.totalPlayed;
+    return a.name.localeCompare(b.name);
+  });
+
+  return {
+    id: uid('season'),
+    teamId: team.id,
+    teamName: team.name || 'My JTT Team',
+    label: cleanLabel.slice(0, 60),
+    archivedAt,
+    record: { wins, losses, ties, total: matches.length },
+    matches,
+    playerSummaries
+  };
+};
+
+export const recomputeArchivedSeason = (
+  season: ArchivedSeason,
+  extraPlayers: Array<{ id: string; name: string }> = []
+): ArchivedSeason => {
+  const matches = season.matches || [];
+  let wins = 0;
+  let losses = 0;
+  let ties = 0;
+  matches.forEach((m) => {
+    if (m.result === 'W') wins++;
+    else if (m.result === 'L') losses++;
+    else if (m.result === 'T') ties++;
+  });
+
+  const knownRoster = new Map<string, string>();
+  (season.playerSummaries || []).forEach((p) => {
+    if (p?.playerId) {
+      knownRoster.set(p.playerId, (p.name || '').trim() || 'Player');
+    }
+  });
+  extraPlayers.forEach((p) => {
+    if (p?.id && p.name.trim()) {
+      knownRoster.set(p.id, p.name.trim());
+    }
+  });
+
+  const summaryMap = new Map<string, ArchivedPlayerSummary>();
+  knownRoster.forEach((name, playerId) => {
+    summaryMap.set(playerId, {
+      playerId,
+      name,
+      totalPlayed: 0,
+      singles: 0,
+      doubles: 0,
+      mixed: 0,
+      timesOut: 0,
+      gamesWon: 0
+    });
+  });
+
+  matches.forEach((match) => {
+    const playedIds = new Set<string>();
+    (match.entries || []).forEach((entry) => {
+      if (!entry.playerId) return;
+      let summary = summaryMap.get(entry.playerId);
+      if (!summary) {
+        summary = {
+          playerId: entry.playerId,
+          name: knownRoster.get(entry.playerId) || 'Player',
+          totalPlayed: 0,
+          singles: 0,
+          doubles: 0,
+          mixed: 0,
+          timesOut: 0,
+          gamesWon: 0
+        };
+        summaryMap.set(entry.playerId, summary);
+      }
+      playedIds.add(entry.playerId);
+      summary.totalPlayed++;
+      if (entry.format === 'Singles') summary.singles++;
+      else if (entry.format === 'Mixed') summary.mixed++;
+      else summary.doubles++;
+      const parsedGames = parseInt(entry.ourScore || '', 10);
+      if (!Number.isNaN(parsedGames) && parsedGames >= 0) {
+        summary.gamesWon += parsedGames;
+      }
+    });
+    summaryMap.forEach((summary, pid) => {
+      if (!playedIds.has(pid)) {
+        summary.timesOut++;
+      }
+    });
+  });
+
+  const playerSummaries = Array.from(summaryMap.values()).sort((a, b) => {
+    if (b.totalPlayed !== a.totalPlayed) return b.totalPlayed - a.totalPlayed;
+    if (b.gamesWon !== a.gamesWon) return b.gamesWon - a.gamesWon;
+    return a.name.localeCompare(b.name);
+  });
+
+  return {
+    ...season,
+    teamName: (season.teamName || '').trim().slice(0, 60) || 'My JTT Team',
+    label: (season.label || '').trim().slice(0, 60) || getDefaultSeasonLabel(),
+    record: { wins, losses, ties, total: matches.length },
+    matches,
+    playerSummaries
+  };
+};
+
+export const createEmptyArchivedSeason = (
+  teamName: string,
+  label: string,
+  archivedAt: string = new Date().toISOString()
+): ArchivedSeason => {
+  const cleanTeam = String(teamName || '').trim().slice(0, 60) || 'My JTT Team';
+  const cleanLabel = String(label || '').trim().slice(0, 60) || getDefaultSeasonLabel(new Date(archivedAt));
+  return {
+    id: uid('season'),
+    teamId: uid('team'),
+    teamName: cleanTeam,
+    label: cleanLabel,
+    archivedAt,
+    record: { wins: 0, losses: 0, ties: 0, total: 0 },
+    matches: [],
+    playerSummaries: []
+  };
+};
+
+export const archivedSeasonToVirtualTeam = (season: ArchivedSeason): Team => ({
+  id: season.teamId || season.id,
+  name: season.teamName || 'JTT Team',
+  matchInfo: {
+    date: '',
+    opponent: '',
+    location: '',
+    homeAway: 'Home',
+    checkInTime: '',
+    doublesTime: '',
+    singlesTime: '',
+    locked: false
+  },
+  players: (season.playerSummaries || []).map((p) => ({
+    id: p.playerId,
+    name: p.name,
+    gender: 'M',
+    status: 'pending',
+    available: false
+  })),
+  courts: [],
+  history: season.matches || []
+});
+
+export const getMergedArchivedSeasons = (
+  workspaceArchives?: ArchivedSeason[],
+  teamOrTeams?: Team | Team[] | null
+): ArchivedSeason[] => {
+  const byId = new Map<string, ArchivedSeason>();
+  (workspaceArchives || []).forEach((s) => {
+    if (s && s.id) byId.set(s.id, s);
+  });
+  const teamList = Array.isArray(teamOrTeams)
+    ? teamOrTeams
+    : teamOrTeams
+      ? [teamOrTeams]
+      : [];
+  teamList.forEach((team) => {
+    (team?.archivedSeasons || []).forEach((s) => {
+      if (s && s.id && !byId.has(s.id)) {
+        byId.set(s.id, {
+          ...s,
+          ...(s.teamId || team.id ? { teamId: s.teamId || team.id } : {}),
+          ...(s.teamName || team.name ? { teamName: s.teamName || team.name } : {})
+        });
+      }
+    });
+  });
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = Date.parse(a.archivedAt || '');
+    const tb = Date.parse(b.archivedAt || '');
+    return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+  });
+};
+
+export const buildSeasonWrapUpText = (teamName: string, season: ArchivedSeason): string => {
+  const displayTeamName = season.teamName || teamName || 'JTT Team';
+  const { wins, losses, ties, total } = season.record;
+  const recordStr =
+    wins + losses + ties > 0
+      ? `${wins}-${losses}${ties > 0 ? `-${ties}` : ''}`
+      : total > 0
+        ? `${total} ${total === 1 ? 'match' : 'matches'} played`
+        : 'Season complete';
+
+  const lines: string[] = [
+    `${displayTeamName} — ${season.label} Season Wrap-Up`,
+    `Final Record: ${recordStr}${total > 0 && wins + losses + ties > 0 ? ` (${total} ${total === 1 ? 'match' : 'matches'})` : ''}`
+  ];
+
+  if (season.matches.length > 0) {
+    lines.push('');
+    lines.push('Match Results:');
+    [...season.matches].reverse().forEach((m) => {
+      const resultPart = m.result ? `${m.result}${m.scoreSummary ? ` ${m.scoreSummary}` : ''}` : m.scoreSummary || 'Logged';
+      lines.push(`• ${m.date || 'Match Day'} vs ${m.opponent || 'Opponent'} (${m.homeAway || 'Home'}) — ${resultPart}`);
+    });
+  }
+
+  const activePlayers = season.playerSummaries.filter((p) => p.totalPlayed > 0 || season.matches.length > 0);
+  if (activePlayers.length > 0) {
+    lines.push('');
+    lines.push('Player Participation:');
+    activePlayers.forEach((p) => {
+      const parts = [`${p.doubles}D`, `${p.singles}S`];
+      if (p.mixed > 0) parts.push(`${p.mixed}M`);
+      const gamesPart = p.gamesWon > 0 ? ` · ${p.gamesWon} games won` : '';
+      lines.push(`• ${p.name}: ${p.totalPlayed} played (${parts.join(' / ')})${gamesPart}`);
+    });
+  }
+
+  lines.push('');
+  lines.push('Thank you all for a great season!');
+  return lines.join('\n');
+};
+

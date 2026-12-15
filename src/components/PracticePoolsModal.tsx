@@ -1,0 +1,338 @@
+import { useMemo, useState } from 'react';
+import type { AppTheme, Player, Team, UiStyles } from '../types';
+import {
+  assignSuggestedPracticePools,
+  comparePoolNames,
+  formatPracticeScheduleLine,
+  getPoolLetterName
+} from '../utils/practicePools';
+import { useDialogFocus } from '../utils/uiHelpers';
+import { Plus, Sparkles, X } from './Icons';
+
+interface PracticePoolsModalProps {
+  activeTeam: Team;
+  onApplyPools: (
+    updatedPlayers: Player[],
+    poolFormats: Record<string, 'Doubles' | 'Singles'>
+  ) => void;
+  onClose: () => void;
+  isDarkMode: boolean;
+  theme: AppTheme;
+  ui: UiStyles;
+}
+
+function describePoolPlan(count: number, format: 'Doubles' | 'Singles'): string {
+  if (count < 2) return 'Need at least 2 players';
+  if (format === 'Singles' || count <= 3) {
+    if (count === 4) return '2 Singles courts · 3 rounds · 0 sit-outs';
+    if (count === 3) return '1 Singles court · 3-round round-robin';
+    if (count === 2) return '1 Singles court · 3 short rounds';
+    const courts = Math.floor(count / 2);
+    return `${courts} Singles ${courts === 1 ? 'court' : 'courts'} · 3 rounds`;
+  }
+  if (count === 4) return '1 Doubles court · 3 unique partners · 0 sit-outs';
+  if (count === 5) return '1 Doubles court · 3 rounds · 1 rotating bye';
+  if (count === 6) return '1 Doubles + 1 Singles · all 6 play 3 rounds';
+  const d = Math.floor(count / 4);
+  const s = count % 4 >= 2 ? 1 : 0;
+  return `${d}D${s ? ` + ${s}S` : ''} · 3-round rotation`;
+}
+
+export function PracticePoolsModal({
+  activeTeam,
+  onApplyPools,
+  onClose,
+  isDarkMode,
+  theme,
+  ui
+}: PracticePoolsModalProps) {
+  const { cardSurface, mutedSurface, subtleText, borderLineClass, btnProps } = ui;
+  const dialogRef = useDialogFocus(onClose);
+  const scheduleLine = formatPracticeScheduleLine(activeTeam);
+
+  const [draftPlayers, setDraftPlayers] = useState<Player[]>(() => {
+    const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
+    const anyAssigned = inPlayers.some((p) => Boolean(p.practicePool?.trim()));
+    return anyAssigned
+      ? activeTeam.players.map((p) => ({ ...p }))
+      : assignSuggestedPracticePools(activeTeam.players, 'by-squad');
+  });
+
+  const [extraPools, setExtraPools] = useState<string[]>([]);
+
+  const [poolFormats, setPoolFormats] = useState<Record<string, 'Doubles' | 'Singles'>>(() => {
+    const map: Record<string, 'Doubles' | 'Singles'> = {};
+    activeTeam.courts.forEach((c) => {
+      if (!c.poolName?.trim()) return;
+      const name = c.poolName.trim();
+      if (!(name in map)) {
+        map[name] = c.type === 'Singles' ? 'Singles' : 'Doubles';
+      } else if (c.type !== 'Singles') {
+        map[name] = 'Doubles';
+      }
+    });
+    return map;
+  });
+
+  const inPlayers = useMemo(
+    () => draftPlayers.filter((p) => p.status === 'in'),
+    [draftPlayers]
+  );
+
+  const poolNames = useMemo(() => {
+    const names = new Set<string>(extraPools);
+    inPlayers.forEach((p) => {
+      if (p.practicePool?.trim()) names.add(p.practicePool.trim());
+    });
+    if (names.size === 0 && inPlayers.length > 0) {
+      names.add('Pool A');
+    }
+    return Array.from(names).sort(comparePoolNames);
+  }, [inPlayers, extraPools]);
+
+  const playersByPool = useMemo(() => {
+    const map: Record<string, Player[]> = {};
+    poolNames.forEach((name) => {
+      map[name] = [];
+    });
+    inPlayers.forEach((p) => {
+      const assigned = (p.practicePool || '').trim() || poolNames[0] || 'Pool A';
+      if (!map[assigned]) map[assigned] = [];
+      map[assigned].push(p);
+    });
+    return map;
+  }, [inPlayers, poolNames]);
+
+  const movePlayerToPool = (playerId: string, targetPool: string) => {
+    setDraftPlayers((prev) =>
+      prev.map((p) => (p.id === playerId ? { ...p, practicePool: targetPool } : p))
+    );
+  };
+
+  const handleAutoGroup = (mode: 'by-squad' | 'mix-all') => {
+    setExtraPools([]);
+    setDraftPlayers((prev) => assignSuggestedPracticePools(prev, mode));
+  };
+
+  const handleAddPool = () => {
+    for (let i = 0; i < 12; i++) {
+      const candidate = getPoolLetterName(i);
+      if (!poolNames.includes(candidate)) {
+        setExtraPools((prev) => [...prev, candidate]);
+        return;
+      }
+    }
+  };
+
+  const togglePoolFormat = (poolName: string) => {
+    setPoolFormats((prev) => ({
+      ...prev,
+      [poolName]: prev[poolName] === 'Singles' ? 'Doubles' : 'Singles'
+    }));
+  };
+
+  const totalPlayablePools = poolNames.filter((name) => (playersByPool[name]?.length || 0) >= 2).length;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="practice-pools-title"
+    >
+      <div className="fixed inset-0 hidden sm:block" onClick={onClose} />
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[min(88vh,calc(100dvh-2rem))] sm:max-w-xl sm:rounded-3xl border shadow-2xl flex flex-col overflow-hidden outline-none ${cardSurface}`}
+      >
+        {/* Header */}
+        <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${borderLineClass}`}>
+          <div className="min-w-0">
+            <h2 id="practice-pools-title" className="text-base font-black tracking-tight">
+              3-Round Matchplay Pools
+            </h2>
+            <p className={`text-xs font-semibold mt-0.5 tabular-nums ${subtleText}`}>
+              {inPlayers.length} IN · {scheduleLine}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close pools setup"
+            {...btnProps('secondary', 'icon')}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Quick Preset Strip */}
+        <div className={`px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 ${borderLineClass} ${mutedSurface}`}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleAutoGroup('by-squad')}
+              {...btnProps('secondary', 'sm')}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Group by Squad</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAutoGroup('mix-all')}
+              {...btnProps('secondary', 'sm')}
+            >
+              <span>Mix All</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={handleAddPool}
+            {...btnProps('secondary', 'sm')}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Pool</span>
+          </button>
+        </div>
+
+        {/* Pool List */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3.5">
+          {inPlayers.length < 2 ? (
+            <div className={`rounded-2xl border p-6 text-center space-y-1.5 ${mutedSurface}`}>
+              <p className="text-sm font-extrabold">Need at least 2 players checked IN</p>
+              <p className={`text-xs font-semibold ${subtleText}`}>
+                Mark players IN on Check-In, then build your 3-round pools here.
+              </p>
+            </div>
+          ) : (
+            poolNames.map((poolName) => {
+              const members = playersByPool[poolName] || [];
+              const format: 'Doubles' | 'Singles' =
+                members.length <= 3
+                  ? 'Singles'
+                  : poolFormats[poolName] === 'Singles'
+                    ? 'Singles'
+                    : 'Doubles';
+              const canToggleFormat = members.length >= 4;
+
+              return (
+                <section
+                  key={poolName}
+                  className={`rounded-2xl border overflow-hidden ${mutedSurface}`}
+                >
+                  <div className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${borderLineClass}`}>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="text-xs font-black uppercase tracking-wider"
+                          style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                        >
+                          {poolName}
+                        </span>
+                        <span className={`text-xs font-bold tabular-nums ${subtleText}`}>
+                          {members.length} {members.length === 1 ? 'player' : 'players'}
+                        </span>
+                      </div>
+                      <p className={`text-[11px] font-semibold mt-0.5 ${subtleText}`}>
+                        {describePoolPlan(members.length, format)}
+                      </p>
+                    </div>
+
+                    {canToggleFormat && (
+                      <button
+                        type="button"
+                        onClick={() => togglePoolFormat(poolName)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition shrink-0 ${
+                          isDarkMode
+                            ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {format}
+                      </button>
+                    )}
+                  </div>
+
+                  {members.length === 0 ? (
+                    <div className={`px-3.5 py-3 text-xs font-semibold ${subtleText}`}>
+                      Tap a pool button on any player below to move them here.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                      {members.map((player) => (
+                        <div
+                          key={player.id}
+                          className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-bold truncate">{player.name}</div>
+                            {player.squadTag && (
+                              <div className={`text-[11px] font-semibold truncate ${subtleText}`}>
+                                {player.squadTag}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                            {poolNames.map((targetPool) => {
+                              const active = targetPool === poolName;
+                              const shortLabel = targetPool.replace(/^Pool\s+/i, '');
+                              return (
+                                <button
+                                  key={targetPool}
+                                  type="button"
+                                  aria-label={`Move ${player.name} to ${targetPool}`}
+                                  aria-pressed={active}
+                                  onClick={() => movePlayerToPool(player.id, targetPool)}
+                                  className={`min-w-[28px] h-7 px-1.5 rounded-lg text-[11px] font-extrabold transition ${
+                                    active
+                                      ? 'shadow-xs'
+                                      : isDarkMode
+                                        ? 'bg-slate-900/70 text-slate-400 hover:text-white hover:bg-slate-800'
+                                        : 'bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
+                                  }`}
+                                  style={
+                                    active
+                                      ? isDarkMode
+                                        ? { backgroundColor: theme.accent400, color: theme.accentText }
+                                        : { backgroundColor: theme.dark900, color: theme.accent400 }
+                                      : undefined
+                                  }
+                                >
+                                  {shortLabel}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            })
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className={`px-5 py-3.5 border-t flex items-center justify-between gap-3 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))] ${borderLineClass}`}>
+          <span className={`text-xs font-semibold ${subtleText}`}>
+            Each pool keeps its own court all 3 rounds
+          </span>
+          <button
+            type="button"
+            disabled={totalPlayablePools === 0}
+            onClick={() => {
+              onApplyPools(draftPlayers, poolFormats);
+              onClose();
+            }}
+            {...btnProps('primary', 'md', 'shrink-0 whitespace-nowrap disabled:opacity-45')}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Build 3 Rounds</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

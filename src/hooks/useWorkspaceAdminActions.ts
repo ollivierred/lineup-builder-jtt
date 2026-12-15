@@ -217,7 +217,13 @@ export function useWorkspaceAdminActions({
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result || ''));
-        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.teams) || parsed.teams.length === 0) {
+        if (
+          !parsed ||
+          typeof parsed !== 'object' ||
+          !Array.isArray(parsed.teams) ||
+          (parsed.teams.length === 0 &&
+            !(Array.isArray(parsed.archivedSeasons) && parsed.archivedSeasons.length > 0))
+        ) {
           setSettingsFileError('Invalid .json backup file. Missing teams data.');
           return;
         }

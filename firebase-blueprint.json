@@ -14,10 +14,10 @@
         },
         "activeTeamId": {
           "type": "string",
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "minLength": 1,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "minLength": 0,
           "maxLength": 128,
-          "description": "ID of the last selected active team."
+          "description": "ID of the last selected active team, or empty string when no active teams remain."
         },
         "syncCode": {
           "type": "string",
@@ -31,6 +31,14 @@
         "coachContacts": {
           "type": "array",
           "description": "Bounded list (max 100) of opposing coach contacts (id, name, optional team, formatted phone)."
+        },
+        "practiceMode": {
+          "type": "boolean",
+          "description": "Whether the workspace is currently in club-wide Practice Mode combining all players into a unified practice pool."
+        },
+        "archivedSeasons": {
+          "type": "array",
+          "description": "Bounded list (max 60) of completed season archive snapshots preserved at workspace level after archived teams are removed."
         },
         "editorEmails": {
           "type": "array",
@@ -108,7 +116,7 @@
         },
         "history": {
           "type": "array",
-          "description": "Bounded list (max 200) of logged season match history entries."
+          "description": "Bounded list (max 200) of logged season match history entries, including optional coach attribution (loggedByUid, loggedByName) and loggedAtMs timestamp."
         },
         "deletedHistory": {
           "type": "array",
@@ -124,6 +132,15 @@
           "minLength": 20,
           "maxLength": 64,
           "description": "Optional active parent RSVP poll token for the current week match."
+        },
+        "seasonStatus": {
+          "type": "string",
+          "enum": ["active", "offseason", "practice"],
+          "description": "Whether the team is in an active JTT season, paused in off-season, or running practice/scrimmage match play."
+        },
+        "archivedSeasons": {
+          "type": "array",
+          "description": "Bounded list (max 20) of completed season archive snapshots (label, archivedAt, record, matches, and playerSummaries)."
         },
         "editorEmails": {
           "type": "array",

@@ -16,6 +16,7 @@ import {
   GoogleDrive,
   Phone,
   Plus,
+  RefreshCw,
   Trash,
   Upload,
   X
@@ -31,6 +32,8 @@ interface SettingsRosterSectionProps {
   updateActiveTeam: (updater: (t: Team) => Team) => void;
   selectTeam: (teamId: string) => void;
   canManageAdmin: boolean;
+  isPracticeMode?: boolean;
+  onSyncPracticePool?: () => void;
   newPlayerName: string;
   setNewPlayerName: (name: string) => void;
   newPlayerGender: string;
@@ -55,6 +58,8 @@ export function SettingsRosterSection({
   updateActiveTeam,
   selectTeam,
   canManageAdmin,
+  isPracticeMode = false,
+  onSyncPracticePool,
   newPlayerName,
   setNewPlayerName,
   newPlayerGender,
@@ -164,7 +169,7 @@ export function SettingsRosterSection({
 
   return (
     <div className="p-3.5 flex-1 min-h-0 flex flex-col gap-2.5">
-      {appState.teams.length > 1 && (
+      {!isPracticeMode && appState.teams.length > 1 && (
         <div className={`rounded-2xl px-2 py-1.5 flex items-center gap-2 shrink-0 ${groupCardBg}`}>
           <button
             type="button"
@@ -192,12 +197,31 @@ export function SettingsRosterSection({
         </div>
       )}
 
+      {isPracticeMode && onSyncPracticePool && (
+        <div className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 shrink-0 ${groupCardBg}`}>
+          <div className="min-w-0">
+            <div className="text-xs font-extrabold truncate">Combined Club Pool</div>
+            <div className={`text-[11px] truncate ${rowMetaTone}`}>
+              Add guest players here or pull updates from JTT teams
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onSyncPracticePool}
+            {...btnProps('secondary', 'sm', 'shrink-0')}
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Sync JTT</span>
+          </button>
+        </div>
+      )}
+
       {/* Compact Roster Toolbar: puts the roster immediately near the top */}
       <div className="px-1 flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <span className={`text-xs font-bold uppercase tracking-wider tabular-nums ${rowMetaTone}`}>
             {activeTeam.players.length} {activeTeam.players.length === 1 ? 'Player' : 'Players'}
-            {appState.teams.length === 1 && activeTeam.players.length > 0
+            {(isPracticeMode || appState.teams.length === 1) && activeTeam.players.length > 0
               ? ` · ${phoneCount} phones`
               : ''}
           </span>
@@ -457,6 +481,19 @@ export function SettingsRosterSection({
                         <span className={`text-xs font-bold shrink-0 ${rowMetaTone}`}>{p.gender}</span>
                       )}
                     </div>
+                    {p.squadTag && (
+                      <div className="mt-1 flex items-center">
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
+                            isDarkMode
+                              ? 'bg-slate-700/60 text-slate-300'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {p.squadTag}
+                        </span>
+                      </div>
+                    )}
                     {playerPhones.length > 0 && (
                       <button
                         type="button"

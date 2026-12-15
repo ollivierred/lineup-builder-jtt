@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { MatchHistoryEntry } from '../../types';
+import {
+  formatLoggedAttribution,
+  isLoggedByOtherCoach,
+  isRecentlyLoggedMatch
+} from '../../utils/teamHelpers';
 import { ChevronRight, Trash } from '../Icons';
 
 const SWIPE_REVEAL_PX = 88;
@@ -8,6 +13,8 @@ const SWIPE_OPEN_THRESHOLD = 44;
 
 export interface SwipeableHistoryRowProps {
   match: MatchHistoryEntry;
+  currentUserUid?: string | null;
+  isCurrentWeekMatch?: boolean;
   isOpen: boolean;
   onOpen: (matchId: string) => void;
   onClose: () => void;
@@ -19,6 +26,8 @@ export interface SwipeableHistoryRowProps {
 
 export function SwipeableHistoryRow({
   match,
+  currentUserUid,
+  isCurrentWeekMatch = false,
   isOpen,
   onOpen,
   onClose,
@@ -41,6 +50,11 @@ export function SwipeableHistoryRow({
 
   const [offsetX, setOffsetX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+
+  const isRecent = isCurrentWeekMatch || isRecentlyLoggedMatch(match);
+  const otherCoach = isLoggedByOtherCoach(match, currentUserUid);
+  const hasAttribution = Boolean(match.loggedByName || match.loggedByUid || match.loggedAtMs);
+  const attributionText = hasAttribution ? formatLoggedAttribution(match, currentUserUid) : '';
 
   useEffect(() => {
     if (!isDragging) {
@@ -114,42 +128,85 @@ export function SwipeableHistoryRow({
     }
   };
 
+  const uniquePlayerCount = new Set(
+    (match.entries || []).map((e) => e.playerId).filter(Boolean)
+  ).size;
+
+  const rowSummary = (
+    <div className="min-w-0 flex-1">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {match.result && (
+          <span
+            className={`px-2 py-0.5 rounded-md text-xs font-black ${
+              match.result === 'W'
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                : match.result === 'L'
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                  : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            {match.result}
+            {match.scoreSummary ? ` ${match.scoreSummary}` : ''}
+          </span>
+        )}
+        <span className="text-sm font-extrabold break-words">vs {match.opponent || 'Opponent'}</span>
+        {isRecent && (
+          <span
+            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-wide ${
+              otherCoach
+                ? isDarkMode
+                  ? 'bg-sky-500/15 text-sky-300'
+                  : 'bg-sky-50 text-sky-700'
+                : isDarkMode
+                  ? 'bg-emerald-500/15 text-emerald-300'
+                  : 'bg-emerald-50 text-emerald-700'
+            }`}
+          >
+            This week
+          </span>
+        )}
+      </div>
+      <div className={`text-xs mt-0.5 tabular-nums ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+        {match.date} · {match.homeAway || 'Home'} · {uniquePlayerCount} player
+        {uniquePlayerCount === 1 ? '' : 's'}
+      </div>
+      {attributionText && (
+        <div
+          className={`text-xs font-semibold mt-0.5 tabular-nums ${
+            otherCoach
+              ? isDarkMode
+                ? 'text-sky-300'
+                : 'text-sky-700'
+              : isRecent
+                ? isDarkMode
+                  ? 'text-emerald-300/90'
+                  : 'text-emerald-700'
+                : isDarkMode
+                  ? 'text-slate-400'
+                  : 'text-slate-500'
+          }`}
+        >
+          {attributionText}
+        </div>
+      )}
+    </div>
+  );
+
   if (!isWorkspaceOwner) {
     return (
-      <div
-        className={`py-3 pr-1 flex items-center justify-between gap-2 ${
-          isDarkMode ? 'bg-slate-900 md:bg-[#091220]' : 'bg-white'
+      <button
+        type="button"
+        onClick={() => onEdit(match)}
+        aria-label={`View match details vs ${match.opponent || 'Opponent'} on ${match.date}`}
+        className={`w-full min-h-[56px] py-3 pr-1 flex items-center justify-between gap-2 text-left transition ${
+          isDarkMode
+            ? 'bg-slate-900 md:bg-[#091220] hover:bg-slate-800/80'
+            : 'bg-white hover:bg-slate-50'
         }`}
       >
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {match.result && (
-              <span
-                className={`px-2 py-0.5 rounded-md text-xs font-black ${
-                  match.result === 'W'
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                    : match.result === 'L'
-                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                      : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {match.result}
-                {match.scoreSummary ? ` ${match.scoreSummary}` : ''}
-              </span>
-            )}
-            <span className="text-sm font-extrabold break-words">vs {match.opponent || 'Opponent'}</span>
-          </div>
-          <div className={`text-xs mt-0.5 tabular-nums ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {match.date} · {match.homeAway || 'Home'} ·{' '}
-            {(() => {
-              const uniqueCount = new Set(
-                (match.entries || []).map((e) => e.playerId).filter(Boolean)
-              ).size;
-              return `${uniqueCount} player${uniqueCount === 1 ? '' : 's'}`;
-            })()}
-          </div>
-        </div>
-      </div>
+        {rowSummary}
+        <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" />
+      </button>
     );
   }
 
@@ -188,7 +245,7 @@ export function SwipeableHistoryRow({
       <div
         role="button"
         tabIndex={0}
-        aria-label={`Edit match vs ${match.opponent || 'Opponent'} on ${match.date}`}
+        aria-label={`View match details vs ${match.opponent || 'Opponent'} on ${match.date}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
@@ -212,34 +269,7 @@ export function SwipeableHistoryRow({
         } ${isDragging ? '' : 'transition-transform duration-200 ease-out'}`}
         style={{ transform: `translateX(${offsetX}px)` }}
       >
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {match.result && (
-              <span
-                className={`px-2 py-0.5 rounded-md text-xs font-black ${
-                  match.result === 'W'
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                    : match.result === 'L'
-                      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                      : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {match.result}
-                {match.scoreSummary ? ` ${match.scoreSummary}` : ''}
-              </span>
-            )}
-            <span className="text-sm font-extrabold break-words">vs {match.opponent || 'Opponent'}</span>
-          </div>
-          <div className={`text-xs mt-0.5 tabular-nums ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            {match.date} · {match.homeAway || 'Home'} ·{' '}
-            {(() => {
-              const uniqueCount = new Set(
-                (match.entries || []).map((e) => e.playerId).filter(Boolean)
-              ).size;
-              return `${uniqueCount} player${uniqueCount === 1 ? '' : 's'}`;
-            })()}
-          </div>
-        </div>
+        {rowSummary}
         <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" />
       </div>
     </div>

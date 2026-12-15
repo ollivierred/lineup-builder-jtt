@@ -10,7 +10,15 @@ import type {
 } from '../../types';
 import { parseScheduleLines } from '../../utils/scheduleHelpers';
 import { uid } from '../../utils/storage';
-import { ArrowRight, Calendar, FileSpreadsheet, Lock, Plus, Trash, Unlock } from '../Icons';
+import { isTeamInPracticeMode } from '../../utils/teamHelpers';
+import {
+  PRACTICE_WARMUP_SUMMARY,
+  formatCompactClock,
+  formatPracticeScheduleLine,
+  formatWarmupWindow,
+  getPracticeRoundTimes
+} from '../../utils/practicePools';
+import { ArrowRight, Calendar, Check, ChevronDown, FileSpreadsheet, Lock, Plus, Trash } from '../Icons';
 import { JttHelpTip } from '../JttHelpTip';
 import { MatchDatePicker } from '../MatchDatePicker';
 import { TimeInput } from './CheckInControls';
@@ -39,6 +47,7 @@ interface CheckInDetailsSectionProps {
   setCheckInSubTab: (tab: CheckInSubTab) => void;
   updateMatchInfo: <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => void;
   updateMatchDate: (nextDate: string, applyAll: boolean) => void;
+  updatePracticeRound3Time?: (nextTime: string) => void;
   isDetailsLocked: boolean;
   onToggleDetailsLock: () => void;
   onAddScheduledMatches: (matches: ScheduledMatch[]) => void;
@@ -62,6 +71,7 @@ export function CheckInDetailsSection({
   setCheckInSubTab,
   updateMatchInfo,
   updateMatchDate,
+  updatePracticeRound3Time,
   isDetailsLocked,
   onToggleDetailsLock,
   onAddScheduledMatches,
@@ -76,13 +86,17 @@ export function CheckInDetailsSection({
   ui
 }: CheckInDetailsSectionProps) {
   const m = activeTeam.matchInfo;
-  const schedule = activeTeam.schedule || [];
+  const isPractice = isTeamInPracticeMode(activeTeam);
+  const practiceTimes = getPracticeRoundTimes(activeTeam);
+  const schedule = isPractice ? [] : activeTeam.schedule || [];
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
   const doublesTimeRef = useRef<HTMLInputElement | null>(null);
   const singlesTimeRef = useRef<HTMLInputElement | null>(null);
+  const round3TimeRef = useRef<HTMLInputElement | null>(null);
   const detailsSectionRef = useRef<HTMLElement | null>(null);
 
   const [formMode, setFormMode] = useState<DetailsFormMode>({ kind: 'current' });
+  const [isScheduleExpanded, setIsScheduleExpanded] = useState(false);
   const [isPasteOpen, setIsPasteOpen] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');
   const [draftMatch, setDraftMatch] = useState<ScheduledMatchDraft>(() => ({
@@ -97,6 +111,7 @@ export function CheckInDetailsSection({
 
   useEffect(() => {
     setFormMode({ kind: 'current' });
+    setIsScheduleExpanded(false);
     setIsPasteOpen(false);
     setPasteDraft('');
   }, [activeTeam.id]);
@@ -253,6 +268,7 @@ export function CheckInDetailsSection({
   };
 
   const showLockedView = activeFormKind === 'current' && isDetailsLocked;
+  const showScheduleBody = isScheduleExpanded || activeFormKind !== 'current' || isPasteOpen;
   const canSaveDraft = Boolean(draftMatch.date.trim() || draftMatch.opponent.trim());
 
   return (
@@ -277,10 +293,12 @@ export function CheckInDetailsSection({
                 {!isWorkspaceOwner
                   ? 'Read-only · Managed by Head Coach'
                   : isDetailsLocked
-                    ? 'Locked · Tap Unlock to edit'
-                    : m.date || m.opponent
-                      ? [m.date || 'Date TBD', m.homeAway || 'Home'].filter(Boolean).join(' · ')
-                      : 'This week’s match & court times'}
+                    ? 'Locked · Tap Edit to make changes'
+                    : isPractice
+                      ? formatPracticeScheduleLine(activeTeam)
+                      : m.date || m.opponent
+                        ? [m.date || 'Date TBD', m.homeAway || 'Home'].filter(Boolean).join(' · ')
+                        : 'This week’s match & court times'}
               </p>
             </div>
             <button
@@ -293,22 +311,22 @@ export function CheckInDetailsSection({
                 !isWorkspaceOwner
                   ? 'Match details managed by Head Coach'
                   : isDetailsLocked
-                    ? 'Unlock match details'
-                    : 'Lock match details'
+                    ? 'Unlock to edit match details'
+                    : 'Save and lock match details'
               }
               className={`min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition ${
                 !isWorkspaceOwner
                   ? isDarkMode
                     ? 'bg-slate-800/70 border-slate-700 text-slate-300 opacity-45 cursor-not-allowed'
                     : 'bg-slate-100 border-slate-200 text-slate-600 opacity-45 cursor-not-allowed'
-                  : isDetailsLocked
+                  : !isDetailsLocked
                     ? 'border-transparent shadow-sm active:scale-[0.98]'
                     : isDarkMode
                       ? 'bg-slate-800/80 border-slate-700 text-slate-100 hover:bg-slate-800 active:scale-[0.98]'
                       : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200/80 active:scale-[0.98]'
               }`}
               style={
-                isWorkspaceOwner && isDetailsLocked
+                isWorkspaceOwner && !isDetailsLocked
                   ? isDarkMode
                     ? { backgroundColor: theme.accent400, color: theme.accentText }
                     : { backgroundColor: theme.dark900, color: theme.accent400 }
@@ -323,12 +341,12 @@ export function CheckInDetailsSection({
               ) : isDetailsLocked ? (
                 <>
                   <Lock className="w-3.5 h-3.5" />
-                  <span>Unlock</span>
+                  <span>Edit</span>
                 </>
               ) : (
                 <>
-                  <Unlock className="w-3.5 h-3.5" />
-                  <span>Lock</span>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Done</span>
                 </>
               )}
             </button>
@@ -378,67 +396,220 @@ export function CheckInDetailsSection({
 
         {/* SINGLE UNIFIED FORM (THIS WEEK, ADD UPCOMING, OR EDIT UPCOMING) */}
         {showLockedView ? (
-          <div className="space-y-3 pt-1">
-            <div className="grid grid-cols-2 gap-3">
-              <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                  Match Date
-                </span>
-                <div className="mt-0.5 text-sm font-extrabold truncate">
-                  {m.date || <span className={`font-semibold ${subtleText}`}>Not set</span>}
-                </div>
-              </div>
-              <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                  Home / Away
-                </span>
-                <div className="mt-0.5 text-sm font-extrabold truncate">{m.homeAway || 'Home'}</div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                  Opponent
-                </span>
-                <div className="mt-0.5 text-sm font-extrabold truncate">
-                  {m.opponent || <span className={`font-semibold ${subtleText}`}>Not set</span>}
-                </div>
-              </div>
-              <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
-                <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                  Location
-                </span>
-                <div className="mt-0.5 text-sm font-extrabold truncate">
-                  {m.location || <span className={`font-semibold ${subtleText}`}>Not set</span>}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { label: 'Check-In', val: m.checkInTime },
-                { label: 'Doubles', val: m.doublesTime },
-                { label: 'Singles', val: m.singlesTime }
-              ].map((item) => (
-                <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
+          isPractice ? (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-2 gap-3">
+                <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
                   <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                    {item.label}
+                    Practice Date
                   </span>
-                  <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
-                    {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.date || <span className={`font-semibold ${subtleText}`}>Not set</span>}
                   </div>
                 </div>
-              ))}
+                <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Location
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.location || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {[
+                  { label: 'Warmup', val: formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1) },
+                  { label: 'R1', val: formatCompactClock(practiceTimes.r1) },
+                  { label: 'R2', val: formatCompactClock(practiceTimes.r2) },
+                  { label: 'R3', val: formatCompactClock(practiceTimes.r3) }
+                ].map((item) => (
+                  <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
+                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                      {item.label}
+                    </span>
+                    <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
+                      {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <p className={`text-xs font-medium leading-snug ${subtleText}`}>
+                <span className="font-bold">
+                  {formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)} Warmup:
+                </span>{' '}
+                {PRACTICE_WARMUP_SUMMARY}
+              </p>
             </div>
+          ) : (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-2 gap-3">
+                <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Match Date
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.date || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                  </div>
+                </div>
+                <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Home / Away
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">{m.homeAway || 'Home'}</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Opponent
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.opponent || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                  </div>
+                </div>
+                <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                  <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                    Location
+                  </span>
+                  <div className="mt-0.5 text-sm font-extrabold truncate">
+                    {m.location || <span className={`font-semibold ${subtleText}`}>Not set</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                {[
+                  { label: 'Check-In', val: m.checkInTime },
+                  { label: 'Doubles', val: m.doublesTime },
+                  { label: 'Singles', val: m.singlesTime }
+                ].map((item) => (
+                  <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
+                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                      {item.label}
+                    </span>
+                    <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
+                      {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+        ) : isPractice ? (
+          <div className="space-y-4 pt-1">
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <div className="block min-w-0">
+                <div className="h-4 flex items-center">
+                  <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
+                    Practice Date
+                  </span>
+                </div>
+                <MatchDatePicker
+                  value={formValues.date}
+                  onChange={handleFieldDateChange}
+                  teamCount={1}
+                  inputSurface={inputSurface}
+                  cardSurface={cardSurface}
+                  isDarkMode={isDarkMode}
+                  theme={theme}
+                  btnProps={btnProps}
+                />
+              </div>
+              <label className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
+                  Location
+                </span>
+                <input
+                  type="text"
+                  value={formValues.location}
+                  placeholder="Club / Courts"
+                  onChange={(e) => handleFieldChange('location', e.target.value)}
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+                />
+              </label>
+            </div>
+
+            <label className="block min-w-0">
+              <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
+                Session Label (Optional)
+              </span>
+              <input
+                type="text"
+                value={formValues.opponent}
+                placeholder="Club Matchplay"
+                onChange={(e) => handleFieldChange('opponent', e.target.value)}
+                className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-base sm:text-sm font-semibold ${inputSurface}`}
+              />
+            </label>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-start">
+              <TimeInput
+                key={`${activeTeam.id}-${formInstanceKey}-warmup-${practiceTimes.warmup}`}
+                label="Warmup (3-3:30PM)"
+                value={practiceTimes.warmup}
+                placeholder="3:00 PM"
+                enterKeyHint="next"
+                nextInputRef={doublesTimeRef}
+                onCommit={(val) => handleFieldChange('checkInTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+              <TimeInput
+                key={`${activeTeam.id}-${formInstanceKey}-round1-${practiceTimes.r1}`}
+                inputRef={doublesTimeRef}
+                label="R1"
+                value={practiceTimes.r1}
+                placeholder="3:30 PM"
+                enterKeyHint="next"
+                nextInputRef={singlesTimeRef}
+                onCommit={(val) => handleFieldChange('doublesTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+              <TimeInput
+                key={`${activeTeam.id}-${formInstanceKey}-round2-${practiceTimes.r2}`}
+                inputRef={singlesTimeRef}
+                label="R2"
+                value={practiceTimes.r2}
+                placeholder="4:00 PM"
+                enterKeyHint="next"
+                nextInputRef={round3TimeRef}
+                onCommit={(val) => handleFieldChange('singlesTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+              <TimeInput
+                key={`${activeTeam.id}-${formInstanceKey}-round3-${practiceTimes.r3}`}
+                inputRef={round3TimeRef}
+                label="R3"
+                value={practiceTimes.r3}
+                placeholder="4:30 PM"
+                enterKeyHint="done"
+                onCommit={(val) => updatePracticeRound3Time?.(val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+            </div>
+
+            <p className={`text-xs font-medium leading-snug ${subtleText}`}>
+              <span className="font-bold">
+                {formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)} Warmup:
+              </span>{' '}
+              {PRACTICE_WARMUP_SUMMARY}
+            </p>
           </div>
         ) : (
           <div className="space-y-4 pt-1">
-            <div className="grid grid-cols-2 gap-3 items-start">
+            <div className="grid grid-cols-2 gap-3 items-end">
               <div className="block min-w-0">
-                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
-                  Match Date
-                </span>
+                <div className="h-4 flex items-center">
+                  <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
+                    Match Date
+                  </span>
+                </div>
                 <MatchDatePicker
                   value={formValues.date}
                   onChange={handleFieldDateChange}
@@ -451,7 +622,7 @@ export function CheckInDetailsSection({
                 />
               </div>
               <div className="block min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="h-4 flex items-center gap-1.5">
                   <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
                     Home / Away
                   </span>
@@ -632,21 +803,45 @@ export function CheckInDetailsSection({
           </div>
         )}
 
-        {/* INTEGRATED UPCOMING SCHEDULE SECTION */}
-        <div className={`pt-4 border-t space-y-3 ${borderLineClass}`}>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Calendar className={`w-3.5 h-3.5 shrink-0 ${subtleText}`} />
-              <h3 className={`text-xs font-extrabold uppercase tracking-[0.1em] truncate ${subtleText}`}>
+        {/* COLLAPSIBLE UPCOMING SCHEDULE SECTION */}
+        {!isPractice && (
+        <div className={`pt-3 border-t space-y-3 ${borderLineClass}`}>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeFormKind !== 'current') {
+                setFormMode({ kind: 'current' });
+                setIsScheduleExpanded(false);
+              } else {
+                setIsScheduleExpanded((v) => !v);
+              }
+            }}
+            aria-expanded={showScheduleBody}
+            className={`w-full min-h-[44px] -mx-2 px-2 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left transition ${
+              isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-100/80'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Calendar className={`w-4 h-4 shrink-0 ${subtleText}`} />
+              <span className="text-xs font-extrabold uppercase tracking-[0.08em] truncate">
                 Upcoming Schedule
-              </h3>
+              </span>
             </div>
-            <span className={`text-xs font-semibold tabular-nums shrink-0 ${subtleText}`}>
-              {schedule.length > 0 ? `${schedule.length} queued` : 'Auto-loads on Reset'}
-            </span>
-          </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className={`text-xs font-semibold tabular-nums ${subtleText}`}>
+                {schedule.length > 0 ? `${schedule.length} queued` : 'Add future matches'}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 transition-transform ${subtleText} ${
+                  showScheduleBody ? 'rotate-180' : ''
+                }`}
+              />
+            </div>
+          </button>
 
-          {schedule.length > 0 && (
+          {showScheduleBody && (
+            <>
+              {schedule.length > 0 && (
             <div
               className={`rounded-xl border divide-y overflow-hidden ${mutedSurface} ${
                 isDarkMode ? 'divide-slate-800' : 'divide-slate-200/80'
@@ -893,7 +1088,10 @@ export function CheckInDetailsSection({
               </div>
             </div>
           )}
+            </>
+          )}
         </div>
+        )}
       </section>
 
       {/* RIGHT COLS: DESKTOP MATCHDAY BRIEF TOWER */}
@@ -912,13 +1110,15 @@ export function CheckInDetailsSection({
               isDarkMode ? 'text-slate-400' : 'text-slate-500'
             }`}
           >
-            Matchday Brief
+            {isPractice ? 'Practice Brief' : 'Matchday Brief'}
           </span>
           <span
-            className="text-xs font-black uppercase tracking-wider"
-            style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+            className={`text-xs font-black uppercase tracking-wider ${
+              isPractice ? (isDarkMode ? 'text-teal-300' : 'text-teal-700') : ''
+            }`}
+            style={isPractice ? undefined : { color: isDarkMode ? theme.accent400 : theme.dark900 }}
           >
-            {m.homeAway || 'Home'}
+            {isPractice ? 'Practice' : m.homeAway || 'Home'}
           </span>
         </div>
 

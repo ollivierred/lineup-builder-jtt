@@ -33,7 +33,9 @@ export const computeWorkspaceMetaSignature = (state: AppState, isOwner: boolean)
         activeTeamId: state.activeTeamId,
         syncCode: state.syncCode,
         templates: state.templates,
-        coachContacts: state.coachContacts || []
+        coachContacts: state.coachContacts || [],
+        practiceMode: Boolean(state.practiceMode),
+        archivedSeasons: state.archivedSeasons || []
       })
     : 'editor';
 
@@ -48,7 +50,9 @@ export const computeTeamSignature = (team: Team, order: number): string =>
     history: team.history,
     deletedHistory: team.deletedHistory || [],
     schedule: team.schedule || [],
-    rsvpPollId: team.rsvpPollId || ''
+    rsvpPollId: team.rsvpPollId || '',
+    seasonStatus: team.seasonStatus || 'active',
+    archivedSeasons: team.archivedSeasons || []
   });
 
 export const computeStateSignature = (state: AppState): string =>
@@ -57,6 +61,9 @@ export const computeStateSignature = (state: AppState): string =>
     syncCode: state.syncCode,
     templates: state.templates,
     coachContacts: state.coachContacts || [],
+    practiceMode: Boolean(state.practiceMode),
+    archivedSeasons: state.archivedSeasons || [],
+    practiceSession: state.practiceSession ? computeTeamSignature(state.practiceSession, 99) : null,
     teams: state.teams.map((t, idx) => ({
       id: t.id,
       order: idx,
@@ -67,14 +74,22 @@ export const computeStateSignature = (state: AppState): string =>
       history: t.history,
       deletedHistory: t.deletedHistory || [],
       schedule: t.schedule || [],
-      rsvpPollId: t.rsvpPollId || ''
+      rsvpPollId: t.rsvpPollId || '',
+      seasonStatus: t.seasonStatus || 'active',
+      archivedSeasons: t.archivedSeasons || []
     }))
   });
 
-export const computeAllTeamSignatures = (teams: Team[]): Map<string, string> => {
+export const computeAllTeamSignatures = (
+  teams: Team[],
+  practiceSession?: Team
+): Map<string, string> => {
   const map = new Map<string, string>();
   teams.forEach((t, idx) => {
     map.set(t.id, computeTeamSignature(t, idx));
   });
+  if (practiceSession) {
+    map.set(practiceSession.id, computeTeamSignature(practiceSession, 99));
+  }
   return map;
 };

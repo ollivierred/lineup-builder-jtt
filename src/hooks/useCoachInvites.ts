@@ -378,7 +378,7 @@ export function useCoachInvites({
     const inviteUrl = buildCoachInviteUrl(invite.id);
     const ownerLabel = cloudUser?.displayName?.trim() || invite.ownerName || 'Your head coach';
     const greeting = invite.inviteeName ? `Hi ${invite.inviteeName} — ` : '';
-    const body = `${greeting}${ownerLabel} invited you to co-manage JTT lineups. Tap the link to sign in with Google and request access:\n${inviteUrl}`;
+    const body = `${greeting}${ownerLabel} invited you to co-manage teams in Court Captain. Tap the link to sign in with Google and request access:\n${inviteUrl}`;
     const phone = (explicitPhone ?? invitePhonesMap[invite.id] ?? '').trim();
     window.location.href = buildSmsHref(phone ? [phone] : [], body);
   };
@@ -388,14 +388,14 @@ export function useCoachInvites({
     const ownerLabel = cloudUser?.displayName?.trim() || invite.ownerName || 'Your head coach';
     const isLink = invite.inviteMode === 'link';
     const inviteText = isLink
-      ? `${invite.inviteeName ? `Hi ${invite.inviteeName} — ` : ''}${ownerLabel} invited you to co-manage JTT lineups. Tap the link to sign in with Google and request access:`
-      : `${ownerLabel} invited you (${invite.coachEmail}) to co-manage JTT lineups. Tap the link to sign in with Google and confirm:`;
+      ? `${invite.inviteeName ? `Hi ${invite.inviteeName} — ` : ''}${ownerLabel} invited you to co-manage teams in Court Captain. Tap the link to sign in with Google and request access:`
+      : `${ownerLabel} invited you (${invite.coachEmail}) to co-manage teams in Court Captain. Tap the link to sign in with Google and confirm:`;
     const copyPayload = inviteUrl ? `${inviteText}\n${inviteUrl}` : inviteText;
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && inviteUrl) {
       try {
         await navigator.share({
-          title: 'JTT Lineup Builder Co-Coach Invite',
+          title: 'Court Captain Co-Coach Invite',
           text: inviteText,
           url: inviteUrl
         });

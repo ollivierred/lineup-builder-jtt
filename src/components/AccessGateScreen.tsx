@@ -110,12 +110,12 @@ export function AccessGateScreen({
                   {decision.kind === 'invite_flow'
                     ? 'Co-Coach Invite'
                     : decision.kind === 'loading'
-                      ? 'JTT Lineup Builder'
+                      ? 'Court Captain'
                       : 'Private Club Access'}
                 </div>
                 <h1 className="text-xl font-extrabold tracking-tight text-white leading-snug mt-0.5">
                   {decision.kind === 'loading' && 'Preparing Clubhouse'}
-                  {decision.kind === 'private_signin' && 'JTT Lineup Builder'}
+                  {decision.kind === 'private_signin' && 'Court Captain'}
                   {decision.kind === 'invite_required' && 'Invite Required'}
                   {decision.kind === 'invite_flow' && decision.mode === 'signin' && 'Sign in to join'}
                   {decision.kind === 'invite_flow' &&
@@ -215,7 +215,7 @@ export function AccessGateScreen({
             {decision.kind === 'invite_flow' && decision.mode === 'signin' && (
               <>
                 <p className={`text-sm leading-relaxed ${subtleText}`}>
-                  You were invited to co-manage JTT lineups. Sign in with Google to send your access request to the Head Coach.
+                  You were invited to co-manage teams in Court Captain. Sign in with Google to send your access request to the Head Coach.
                 </p>
 
                 <div className="space-y-2.5 pt-1">

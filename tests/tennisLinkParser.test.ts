@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import type { Team } from '../src/types';
-import { computePlayerStats } from '../src/utils/teamHelpers';
+import {
+  archivedSeasonToVirtualTeam,
+  computePlayerStats,
+  createEmptyArchivedSeason,
+  recomputeArchivedSeason
+} from '../src/utils/teamHelpers';
 import {
   applyTennisLinkImport,
+  applyTennisLinkImportToArchivedSeason,
   buildTennisLinkImportPreviews,
   matchPlayerNameToRoster,
   parseTennisLinkText
@@ -189,5 +195,117 @@ describe('tennisLinkParser', () => {
     expect(stats.p3.gamesWon).toBe(16);
     // Morgan Ellis did not play in either of the 2 logged matches
     expect(stats.p7.timesOut).toBe(2);
+  });
+
+  it('imports TennisLink scorecards into a brand-new archived team and aggregates player stats across matches', () => {
+    const emptyArchive = createEmptyArchivedSeason('12U Aces', 'Winter 2026', '2026-12-14T20:00:00.000Z');
+    expect(emptyArchive.teamName).toBe('12U Aces');
+    expect(emptyArchive.label).toBe('Winter 2026');
+    expect(emptyArchive.record).toEqual({ wins: 0, losses: 0, ties: 0, total: 0 });
+
+    const virtualTeam = archivedSeasonToVirtualTeam(emptyArchive);
+    const previews = buildTennisLinkImportPreviews(
+      [
+        {
+          date: '11/08/2026',
+          homeTeam: '12U Aces',
+          awayTeam: 'North Stars',
+          ourTeamSide: 'home',
+          opponent: 'North Stars',
+          ourTotalGames: '20',
+          oppTotalGames: '12',
+          courts: [
+            {
+              format: 'Doubles',
+              courtLabel: 'Doubles 1',
+              ourPlayers: ['Maya Lin', 'Devon Park'],
+              ourScore: '8',
+              oppScore: '4'
+            },
+            {
+              format: 'Singles',
+              courtLabel: 'Singles 1',
+              ourPlayers: ['Maya Lin'],
+              ourScore: '6',
+              oppScore: '4'
+            },
+            {
+              format: 'Singles',
+              courtLabel: 'Singles 2',
+              ourPlayers: ['Riley Chen'],
+              ourScore: '6',
+              oppScore: '4'
+            }
+          ]
+        },
+        {
+          date: '11/15/2026',
+          homeTeam: 'Metro Racquets',
+          awayTeam: '12U Aces',
+          ourTeamSide: 'away',
+          opponent: 'Metro Racquets',
+          ourTotalGames: '10',
+          oppTotalGames: '16',
+          courts: [
+            {
+              format: 'Doubles',
+              courtLabel: 'Doubles 1',
+              ourPlayers: ['Maya Lin', 'Devon Park'],
+              ourScore: '5',
+              oppScore: '8'
+            },
+            {
+              format: 'Singles',
+              courtLabel: 'Singles 1',
+              ourPlayers: ['Devon Park'],
+              ourScore: '5',
+              oppScore: '8'
+            }
+          ]
+        }
+      ],
+      virtualTeam
+    );
+
+    const { season: imported, addedCount, updatedCount } = applyTennisLinkImportToArchivedSeason(
+      emptyArchive,
+      previews
+    );
+
+    expect(addedCount).toBe(2);
+    expect(updatedCount).toBe(0);
+    expect(imported.record).toEqual({ wins: 1, losses: 1, ties: 0, total: 2 });
+    expect(imported.matches).toHaveLength(2);
+    expect(imported.playerSummaries).toHaveLength(3);
+
+    const maya = imported.playerSummaries.find((p) => p.name === 'Maya Lin');
+    const devon = imported.playerSummaries.find((p) => p.name === 'Devon Park');
+    const riley = imported.playerSummaries.find((p) => p.name === 'Riley Chen');
+
+    expect(maya).toBeDefined();
+    expect(maya?.doubles).toBe(2);
+    expect(maya?.singles).toBe(1);
+    expect(maya?.totalPlayed).toBe(3);
+    expect(maya?.gamesWon).toBe(19);
+    expect(maya?.timesOut).toBe(0);
+
+    expect(devon?.doubles).toBe(2);
+    expect(devon?.singles).toBe(1);
+    expect(devon?.gamesWon).toBe(18);
+
+    expect(riley?.singles).toBe(1);
+    expect(riley?.gamesWon).toBe(6);
+    expect(riley?.timesOut).toBe(1);
+
+    // Editing a match result recomputes the archived season record cleanly
+    const edited = recomputeArchivedSeason({
+      ...imported,
+      teamName: '12U Aces Gold',
+      matches: imported.matches.map((m, idx) =>
+        idx === 0 ? { ...m, result: 'W', scoreSummary: '18-14' } : m
+      )
+    });
+    expect(edited.teamName).toBe('12U Aces Gold');
+    expect(edited.record).toEqual({ wins: 2, losses: 0, ties: 0, total: 2 });
   });
 });

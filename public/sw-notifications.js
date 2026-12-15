@@ -155,7 +155,7 @@ self.addEventListener('push', (event) => {
 
   const notif = payload.notification || {};
   const data = payload.data || {};
-  const title = data.title || notif.title || 'JTT Lineup Update';
+  const title = data.title || notif.title || 'Court Captain Update';
   const body = data.body || notif.body || 'Tap to view the latest match update.';
   const tag = data.tag || notif.tag || 'jtt-push-alert';
   const parsedStep =

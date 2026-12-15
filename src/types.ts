@@ -3,14 +3,14 @@ import type { CSSProperties } from 'react';
 export type PlayerStatus = 'in' | 'out' | 'pending';
 export type AvailabilityWindow = 'full' | '1st Hr' | '2nd Hr';
 export type CourtType = 'Doubles' | 'Singles' | 'Mixed';
-export type TimeSlot = '1st Hr' | '2nd Hr';
+export type TimeSlot = '1st Hr' | '2nd Hr' | '3rd Hr';
 export type HomeAway = 'Home' | 'Away';
 export type StepId = 0 | 1 | 2 | 3;
 export type CheckInSubTab = 'details' | 'messages' | 'players';
 export type ExportSubTab = 'scorecard' | 'history' | 'messages';
 export type ExportMessageMode = 'lineup' | 'coach';
 export type CheckInTextMode = 'initial' | 'followup';
-export type SettingsTab = 'hub' | 'roster' | 'templates' | 'teams' | 'history' | 'sync' | 'backup';
+export type SettingsTab = 'hub' | 'roster' | 'templates' | 'teams' | 'archives' | 'sync' | 'backup' | 'advanced';
 export type TemplateKey = 'availability' | 'followup' | 'lineup';
 export type AppAccessMode = 'private' | 'open';
 
@@ -25,6 +25,8 @@ export interface Player {
   availabilityWindow?: AvailabilityWindow;
   rsvpNote?: string;
   rsvpUpdatedAtMs?: number;
+  squadTag?: string;
+  practicePool?: string;
 }
 
 export interface RsvpPollPlayer {
@@ -70,6 +72,8 @@ export interface Court {
   oppTb: string;
   showTb: boolean;
   isDefaulted?: boolean;
+  poolName?: string;
+  roundTime?: string;
 }
 
 export interface MatchInfo {
@@ -101,6 +105,9 @@ export interface MatchHistoryEntry {
   scoreSummary: string;
   entries: MatchHistoryPlayerEntry[];
   availablePlayerIds?: string[];
+  loggedByUid?: string;
+  loggedByName?: string;
+  loggedAtMs?: number;
 }
 
 export interface DeletedMatchEntry extends MatchHistoryEntry {
@@ -118,6 +125,30 @@ export interface ScheduledMatch {
   singlesTime?: string;
 }
 
+export type SeasonStatus = 'active' | 'offseason' | 'practice';
+
+export interface ArchivedPlayerSummary {
+  playerId: string;
+  name: string;
+  totalPlayed: number;
+  doubles: number;
+  singles: number;
+  mixed: number;
+  timesOut: number;
+  gamesWon: number;
+}
+
+export interface ArchivedSeason {
+  id: string;
+  teamId?: string;
+  teamName?: string;
+  label: string;
+  archivedAt: string;
+  record: SeasonRecord;
+  matches: MatchHistoryEntry[];
+  playerSummaries: ArchivedPlayerSummary[];
+}
+
 export interface Team {
   id: string;
   name: string;
@@ -128,6 +159,8 @@ export interface Team {
   deletedHistory?: DeletedMatchEntry[];
   schedule?: ScheduledMatch[];
   rsvpPollId?: string;
+  seasonStatus?: SeasonStatus;
+  archivedSeasons?: ArchivedSeason[];
 }
 
 export interface CoachContact {
@@ -149,6 +182,9 @@ export interface AppState {
   templates: Templates;
   syncCode: string;
   coachContacts?: CoachContact[];
+  practiceMode?: boolean;
+  practiceSession?: Team;
+  archivedSeasons?: ArchivedSeason[];
 }
 
 export interface PlayerStats {

@@ -12,7 +12,11 @@ import { Check, ChevronDown, ChevronLeft, Upload } from './Icons';
 
 interface TennisLinkImportScreenProps {
   activeTeam: Team;
-  updateActiveTeam: (updater: (t: Team) => Team) => void;
+  updateActiveTeam?: (updater: (t: Team) => Team) => void;
+  onConfirmArchivedImport?: (previews: TennisLinkImportPreview[]) => void;
+  archivedMode?: boolean;
+  scrollMode?: 'container' | 'page';
+  backLabel?: string;
   onBack: () => void;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -121,6 +125,10 @@ function formatScoreTone(
 export function TennisLinkImportScreen({
   activeTeam,
   updateActiveTeam,
+  onConfirmArchivedImport,
+  archivedMode = false,
+  scrollMode = 'container',
+  backLabel = 'Matches',
   onBack,
   showToast,
   isDarkMode,
@@ -372,6 +380,14 @@ export function TennisLinkImportScreen({
   const handleConfirmImport = () => {
     if (selectedCount === 0) return;
 
+    if (onConfirmArchivedImport) {
+      onConfirmArchivedImport(previews);
+      onBack();
+      return;
+    }
+
+    if (!updateActiveTeam) return;
+
     let summary = { updatedCount: 0, addedCount: 0 };
     updateActiveTeam((team) => {
       const res = applyTennisLinkImport(team, previews);
@@ -392,12 +408,18 @@ export function TennisLinkImportScreen({
     onBack();
   };
 
+  const isPageScroll = scrollMode === 'page';
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div className={isPageScroll ? 'flex flex-col' : 'flex-1 min-h-0 flex flex-col overflow-hidden'}>
       {/* Header */}
       <div
         className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-          isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
+          isPageScroll
+            ? 'sticky top-[calc(3.5rem+env(safe-area-inset-top))] lg:top-0 phone-landscape:top-0 z-20 rounded-t-2xl backdrop-blur-md'
+            : ''
+        } ${
+          isDarkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200/80 bg-white/95'
         }`}
       >
         <button
@@ -406,7 +428,7 @@ export function TennisLinkImportScreen({
           className={`min-h-[36px] px-1.5 -ml-1.5 inline-flex items-center gap-1 text-xs font-bold transition ${rowMetaTone}`}
         >
           <ChevronLeft className="w-4 h-4" />
-          <span>Matches</span>
+          <span>{backLabel}</span>
         </button>
         <div className="min-w-0 text-center">
           <div className="text-sm font-extrabold truncate">Import TennisLink</div>
@@ -429,7 +451,13 @@ export function TennisLinkImportScreen({
       </div>
 
       {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4">
+      <div
+        className={
+          isPageScroll
+            ? 'px-3.5 py-4 space-y-4'
+            : 'flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4'
+        }
+      >
         {/* Input Mode Switcher */}
         <div className={`p-1 rounded-xl grid grid-cols-2 gap-1 ${segmentedTrack}`}>
           <button
@@ -691,36 +719,56 @@ export function TennisLinkImportScreen({
                     {/* Optional inline mapping if a name from TennisLink did not match the roster */}
                     {item.unmatchedNames.length > 0 && (
                       <div className={`border-t px-4 py-3 space-y-2 ${dividerClass} ${mutedSurface}`}>
-                        <div
-                          className={`text-[11px] font-bold ${
-                            isDarkMode ? 'text-amber-400' : 'text-amber-700'
-                          }`}
-                        >
-                          Match {item.unmatchedNames.length === 1 ? 'player' : 'players'} to roster
-                        </div>
-                        {item.unmatchedNames.map((rawName) => (
-                          <div key={rawName} className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold truncate">{rawName}</span>
-                            <div className="relative w-40 shrink-0">
-                              <select
-                                aria-label={`Map ${rawName} to roster player`}
-                                value=""
-                                onChange={(e) =>
-                                  mapUnmatchedPlayer(item.previewId, rawName, e.target.value)
-                                }
-                                className={`appearance-none h-8 w-full pl-2.5 pr-6 rounded-lg border text-xs font-semibold ${inputSurface}`}
-                              >
-                                <option value="">Skip player</option>
-                                {activeTeam.players.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <ChevronDown className="w-3 h-3 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-                            </div>
+                        {archivedMode && activeTeam.players.length === 0 ? (
+                          <div className={`text-[11px] font-semibold ${rowMetaTone}`}>
+                            {item.unmatchedNames.length}{' '}
+                            {item.unmatchedNames.length === 1 ? 'player' : 'players'} will be added
+                            to this archived season&apos;s stats automatically.
                           </div>
-                        ))}
+                        ) : (
+                          <>
+                            <div
+                              className={`text-[11px] font-bold ${
+                                archivedMode
+                                  ? isDarkMode
+                                    ? 'text-sky-400'
+                                    : 'text-sky-700'
+                                  : isDarkMode
+                                    ? 'text-amber-400'
+                                    : 'text-amber-700'
+                              }`}
+                            >
+                              {archivedMode
+                                ? 'New players (auto-added unless mapped)'
+                                : `Match ${item.unmatchedNames.length === 1 ? 'player' : 'players'} to roster`}
+                            </div>
+                            {item.unmatchedNames.map((rawName) => (
+                              <div key={rawName} className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold truncate">{rawName}</span>
+                                <div className="relative w-40 shrink-0">
+                                  <select
+                                    aria-label={`Map ${rawName} to roster player`}
+                                    value=""
+                                    onChange={(e) =>
+                                      mapUnmatchedPlayer(item.previewId, rawName, e.target.value)
+                                    }
+                                    className={`appearance-none h-8 w-full pl-2.5 pr-6 rounded-lg border text-xs font-semibold ${inputSurface}`}
+                                  >
+                                    <option value="">
+                                      {archivedMode ? 'Add as new player' : 'Skip player'}
+                                    </option>
+                                    {activeTeam.players.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <ChevronDown className="w-3 h-3 text-slate-500 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                                </div>
+                              </div>
+                            ))}
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -734,8 +782,12 @@ export function TennisLinkImportScreen({
       {/* Footer Save Bar */}
       {previews.length > 0 && (
         <div
-          className={`px-3.5 pt-2.5 pb-[calc(0.75rem+max(0.75rem,env(safe-area-inset-bottom)))] border-t flex items-center gap-2 shrink-0 ${
-            isDarkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200/80 bg-white/95'
+          className={`px-3.5 pt-2.5 border-t flex items-center gap-2 shrink-0 ${
+            isPageScroll
+              ? 'sticky bottom-0 z-20 pb-3 rounded-b-2xl backdrop-blur-md'
+              : 'pb-[calc(0.75rem+max(0.75rem,env(safe-area-inset-bottom)))]'
+          } ${
+            isDarkMode ? 'border-slate-800 bg-slate-900/95' : 'border-slate-200/80 bg-white/95'
           }`}
         >
           <button type="button" onClick={onBack} {...btnProps('secondary', 'md', 'flex-1')}>

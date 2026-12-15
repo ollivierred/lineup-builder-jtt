@@ -1,5 +1,11 @@
 import type { AppTheme, Court, Player, Team } from '../types';
-import { getPlayerName } from './teamHelpers';
+import { formatCourtMatchup, isTeamInPracticeMode, splitCourtSides } from './teamHelpers';
+import {
+  PRACTICE_ROUND_SLOTS,
+  computePracticeScorecardStats,
+  formatPracticeRoundStamp,
+  formatPracticeScheduleLine
+} from './practicePools';
 
 interface ScorecardImageInput {
   team: Team;
@@ -76,10 +82,49 @@ export function renderScorecardCanvas({
   theme
 }: ScorecardImageInput): HTMLCanvasElement {
   const m = team.matchInfo;
-  const sections = [
-    { title: `${m.doublesTime || 'Time TBD'} · DOUBLES`, courts: doublesCourts },
-    { title: `${m.singlesTime || 'Time TBD'} · SINGLES`, courts: singlesCourts }
-  ].filter((sec) => sec.courts.length > 0);
+  const isPractice = isTeamInPracticeMode(team);
+  const practiceStats = isPractice ? computePracticeScorecardStats(team) : null;
+  const practiceHasPools = Boolean(
+    isPractice &&
+      practiceStats &&
+      practiceStats.pools.length > 0 &&
+      team.courts.some((c) => Boolean(c.poolName?.trim()))
+  );
+
+  const sections = isPractice
+    ? practiceHasPools && practiceStats
+      ? [
+          ...practiceStats.pools
+            .map((pool) => {
+              const orderedPoolCourts = PRACTICE_ROUND_SLOTS.flatMap(
+                (slot) => pool.courtsByRound[slot] || []
+              );
+              const courtSuffix =
+                pool.courtLabels.length > 0 ? ` · ${pool.courtLabels.join(' & ')}` : '';
+              return {
+                title: `${pool.poolName.toUpperCase()}${courtSuffix.toUpperCase()}`,
+                courts: orderedPoolCourts
+              };
+            })
+            .filter((sec) => sec.courts.length > 0),
+          ...(() => {
+            const unpooled = PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+              team.courts.filter((c) => !c.poolName?.trim() && c.timeSlot === slot)
+            );
+            return unpooled.length > 0 ? [{ title: 'OPEN COURTS', courts: unpooled }] : [];
+          })()
+        ]
+      : PRACTICE_ROUND_SLOTS.map((slot) => {
+          const slotCourts = team.courts.filter((c) => c.timeSlot === slot);
+          return {
+            title: formatPracticeRoundStamp(team, slot, slotCourts[0]).toUpperCase(),
+            courts: slotCourts
+          };
+        }).filter((sec) => sec.courts.length > 0)
+    : [
+        { title: `${m.doublesTime || 'Time TBD'} · DOUBLES`, courts: doublesCourts },
+        { title: `${m.singlesTime || 'Time TBD'} · SINGLES`, courts: singlesCourts }
+      ].filter((sec) => sec.courts.length > 0);
 
   const scale = 2;
   const width = 800;
@@ -90,7 +135,7 @@ export function renderScorecardCanvas({
   const sectionHeaderH = 44;
 
   const getCourtRowHeight = (court: Court) => {
-    const playerLines = Math.max(1, court.slots.length);
+    const playerLines = Math.max(1, splitCourtSides(court, team).sideSize);
     const hasTb = Boolean(court.ourTb || court.oppTb);
     return Math.max(hasTb ? 106 : 96, 56 + playerLines * 24);
   };
@@ -148,13 +193,17 @@ export function renderScorecardCanvas({
   ctx.fillStyle = theme.dark900;
   ctx.fillRect(cardX, outerPad, cardW, headerH);
 
-  // Top row: Kicker + HOME pill
+  // Top row: Kicker + pill badge
   ctx.font = `800 13px ${FONT_STACK}`;
   ctx.fillStyle = theme.accent400;
   ctx.textAlign = 'left';
-  ctx.fillText('JTT MATCH SCORECARD', cardX + 28, outerPad + 34);
+  ctx.fillText(
+    isPractice ? '3-ROUND PRACTICE MATCHPLAY' : 'JTT MATCH SCORECARD',
+    cardX + 28,
+    outerPad + 34
+  );
 
-  const badgeText = (m.homeAway || 'Home').toUpperCase();
+  const badgeText = isPractice ? 'PRACTICE' : (m.homeAway || 'Home').toUpperCase();
   ctx.font = `900 12px ${FONT_STACK}`;
   const badgeW = Math.max(66, ctx.measureText(badgeText).width + 24);
   const badgeX = cardX + cardW - 28 - badgeW;
@@ -166,46 +215,79 @@ export function renderScorecardCanvas({
   ctx.textAlign = 'center';
   ctx.fillText(badgeText, badgeX + badgeW / 2, badgeY + 13.5);
 
-  // Matchup row: Team vs Opponent
   const centerX = cardX + cardW / 2;
-  const matchupY = outerPad + 74;
-  const maxTeamNameW = cardW / 2 - 54;
-  ctx.font = `800 21px ${FONT_STACK}`;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'right';
-  ctx.fillText(truncateText(ctx, team.name || 'My JTT Team', maxTeamNameW), centerX - 24, matchupY);
 
-  ctx.font = `700 14px ${FONT_STACK}`;
-  ctx.fillStyle = '#94A3B8';
-  ctx.textAlign = 'center';
-  ctx.fillText('vs', centerX, matchupY);
+  if (isPractice && practiceStats) {
+    // Session Title
+    ctx.font = `800 22px ${FONT_STACK}`;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    const sessionTitle = (m.opponent || '').trim() || team.name || 'Club Practice';
+    ctx.fillText(truncateText(ctx, sessionTitle, cardW - 56), centerX, outerPad + 72);
 
-  ctx.font = `800 21px ${FONT_STACK}`;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.textAlign = 'left';
-  ctx.fillText(truncateText(ctx, m.opponent.trim() || 'Opponent', maxTeamNameW), centerX + 24, matchupY);
+    // Completed / Total matches
+    ctx.font = `900 36px ${FONT_STACK}`;
+    ctx.fillStyle =
+      practiceStats.totalMatches > 0 &&
+      practiceStats.completedMatches === practiceStats.totalMatches
+        ? theme.accent400
+        : '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `${practiceStats.completedMatches} / ${practiceStats.totalMatches} MATCHES`,
+      centerX,
+      outerPad + 116
+    );
 
-  // Total Games Won Score
-  const scoreY = outerPad + 124;
-  ctx.font = `900 44px ${FONT_STACK}`;
-  ctx.textAlign = 'right';
-  ctx.fillStyle = ourGames > oppGames ? theme.accent400 : '#FFFFFF';
-  ctx.fillText(String(ourGames), centerX - 20, scoreY);
+    // Date, Location & Ordered Schedule line
+    ctx.font = `600 13px ${FONT_STACK}`;
+    ctx.fillStyle = '#CBD5E1';
+    ctx.textAlign = 'center';
+    const locLine = `${m.date || 'Practice Day'} · ${m.location.trim() || 'Location TBD'}`;
+    ctx.fillText(truncateText(ctx, locLine, cardW - 56), centerX, outerPad + 150);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillText(truncateText(ctx, formatPracticeScheduleLine(team), cardW - 56), centerX, outerPad + 172);
+  } else {
+    // Matchup row: Team vs Opponent
+    const matchupY = outerPad + 74;
+    const maxTeamNameW = cardW / 2 - 54;
+    ctx.font = `800 21px ${FONT_STACK}`;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'right';
+    ctx.fillText(truncateText(ctx, team.name || 'My JTT Team', maxTeamNameW), centerX - 24, matchupY);
 
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#64748B';
-  ctx.fillText('-', centerX, scoreY - 2);
+    ctx.font = `700 14px ${FONT_STACK}`;
+    ctx.fillStyle = '#94A3B8';
+    ctx.textAlign = 'center';
+    ctx.fillText('vs', centerX, matchupY);
 
-  ctx.textAlign = 'left';
-  ctx.fillStyle = oppGames > ourGames ? theme.accent400 : '#FFFFFF';
-  ctx.fillText(String(oppGames), centerX + 20, scoreY);
+    ctx.font = `800 21px ${FONT_STACK}`;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'left';
+    ctx.fillText(truncateText(ctx, m.opponent.trim() || 'Opponent', maxTeamNameW), centerX + 24, matchupY);
 
-  // Date & Location line
-  ctx.font = `600 14px ${FONT_STACK}`;
-  ctx.fillStyle = '#CBD5E1';
-  ctx.textAlign = 'center';
-  const metaLine = `${m.date || 'Match Day'} · ${m.location.trim() || 'Location TBD'}`;
-  ctx.fillText(truncateText(ctx, metaLine, cardW - 56), centerX, outerPad + 168);
+    // Total Games Won Score
+    const scoreY = outerPad + 124;
+    ctx.font = `900 44px ${FONT_STACK}`;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = ourGames > oppGames ? theme.accent400 : '#FFFFFF';
+    ctx.fillText(String(ourGames), centerX - 20, scoreY);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748B';
+    ctx.fillText('-', centerX, scoreY - 2);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = oppGames > ourGames ? theme.accent400 : '#FFFFFF';
+    ctx.fillText(String(oppGames), centerX + 20, scoreY);
+
+    // Date & Location line
+    ctx.font = `600 14px ${FONT_STACK}`;
+    ctx.fillStyle = '#CBD5E1';
+    ctx.textAlign = 'center';
+    const metaLine = `${m.date || 'Match Day'} · ${m.location.trim() || 'Location TBD'}`;
+    ctx.fillText(truncateText(ctx, metaLine, cardW - 56), centerX, outerPad + 168);
+  }
 
   // SECTIONS & COURTS
   let y = outerPad + headerH;
@@ -228,11 +310,14 @@ export function renderScorecardCanvas({
 
     sec.courts.forEach((c, idx) => {
       const rowH = getCourtRowHeight(c);
-      const ourNames = c.slots.map((pid) => getPlayerName(team, pid) || 'Open');
+      const matchup = formatCourtMatchup(team, c, 'Open');
+      const ourNames = matchup.sideANames;
       const oppNames = (c.oppNames || []).filter(Boolean);
       const oVal = parseInt(c.ourScore, 10);
       const aVal = parseInt(c.oppScore, 10);
       const weWon = !Number.isNaN(oVal) && !Number.isNaN(aVal) && oVal > aVal;
+      const sideBWon =
+        matchup.isHeadToHead && !Number.isNaN(oVal) && !Number.isNaN(aVal) && aVal > oVal;
       const hasTb = Boolean(c.ourTb || c.oppTb);
 
       // Row background
@@ -245,7 +330,14 @@ export function renderScorecardCanvas({
       ctx.font = `800 12px ${FONT_STACK}`;
       ctx.fillStyle = '#64748B';
       ctx.textAlign = 'left';
-      ctx.fillText(c.label.toUpperCase(), leftX, y + 22);
+      const displayLabel = isPractice
+        ? practiceHasPools
+          ? `${formatPracticeRoundStamp(team, c.timeSlot, c)} · ${c.label}`
+          : c.poolName?.trim()
+            ? `${c.poolName.trim()} · ${c.label}`
+            : c.label
+        : c.label;
+      ctx.fillText(displayLabel.toUpperCase(), leftX, y + 22);
 
       // Player names
       ctx.font = `800 17px ${FONT_STACK}`;
@@ -257,7 +349,9 @@ export function renderScorecardCanvas({
       // Opponent line
       ctx.font = `500 14px ${FONT_STACK}`;
       ctx.fillStyle = '#64748B';
-      const oppLine = `vs ${oppNames.length > 0 ? oppNames.join(' / ') : '—'}`;
+      const oppLine = matchup.isHeadToHead
+        ? `vs ${matchup.sideBText}`
+        : `vs ${oppNames.length > 0 ? oppNames.join(' / ') : '—'}`;
       ctx.fillText(truncateText(ctx, oppLine, maxNameW), leftX, y + 48 + ourNames.length * 23);
 
       // Score boxes on the right
@@ -287,14 +381,14 @@ export function renderScorecardCanvas({
 
       // Opponent score box
       drawRoundedRect(ctx, oppBoxX, boxY, boxSize, boxSize, 12);
-      ctx.fillStyle = '#F8FAFC';
+      ctx.fillStyle = sideBWon ? 'rgba(16, 185, 129, 0.14)' : '#F8FAFC';
       ctx.fill();
-      ctx.strokeStyle = '#CBD5E1';
+      ctx.strokeStyle = sideBWon ? 'rgba(16, 185, 129, 0.45)' : '#CBD5E1';
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
       ctx.font = `900 22px ${FONT_STACK}`;
-      ctx.fillStyle = c.oppScore ? '#0F172A' : '#94A3B8';
+      ctx.fillStyle = sideBWon ? '#059669' : c.oppScore ? '#0F172A' : '#94A3B8';
       ctx.textAlign = 'center';
       ctx.fillText(c.oppScore || '–', oppBoxX + boxSize / 2, boxY + boxSize / 2 + 1);
 
@@ -348,7 +442,7 @@ export function renderScorecardCanvas({
   ctx.font = `600 12px ${FONT_STACK}`;
   ctx.fillStyle = '#64748B';
   ctx.textAlign = 'center';
-  ctx.fillText('JTT Lineup Builder', centerX, outerPad + cardH + 26);
+  ctx.fillText('Court Captain', centerX, outerPad + cardH + 26);
 
   return canvas;
 }
@@ -366,7 +460,7 @@ export async function shareOrDownloadScorecardImage(
 
   const teamSlug = sanitizeFileSegment(input.team.name || 'team') || 'team';
   const dateSlug = sanitizeFileSegment(input.team.matchInfo.date || '') || 'match';
-  const filename = `jtt-scorecard-${teamSlug}-${dateSlug}.png`;
+  const filename = `court-captain-scorecard-${teamSlug}-${dateSlug}.png`;
   const file = new File([blob], filename, { type: 'image/png' });
 
   const nav = navigator as Navigator & {

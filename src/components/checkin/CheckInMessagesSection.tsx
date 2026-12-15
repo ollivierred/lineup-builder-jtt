@@ -27,6 +27,7 @@ interface CheckInMessagesSectionProps {
   activeCheckInMessage: string;
   activeCheckInTemplate: string;
   isDetailsLocked: boolean;
+  onLockDetails: () => void;
   copyPlainText: (text: string, label?: string) => void;
   setSettingsTemplateTab: (tab: TemplateKey) => void;
   openSettingsModal: (tab?: SettingsTab) => void;
@@ -55,6 +56,7 @@ export function CheckInMessagesSection({
   activeCheckInMessage,
   activeCheckInTemplate,
   isDetailsLocked,
+  onLockDetails,
   copyPlainText,
   setSettingsTemplateTab,
   openSettingsModal,
@@ -261,10 +263,19 @@ export function CheckInMessagesSection({
 
         {!isDetailsLocked && (
           <MessageLockNotice
-            message="Lock Match Details before sending or copying messages."
+            message="Lock Match Details to enable sending and copying."
             actions={[
+              ...(isWorkspaceOwner
+                ? [
+                    {
+                      label: 'Lock & Enable',
+                      onClick: onLockDetails,
+                      primary: true
+                    }
+                  ]
+                : []),
               {
-                label: 'Review & Lock',
+                label: 'Review',
                 onClick: () => setCheckInSubTab('details')
               }
             ]}

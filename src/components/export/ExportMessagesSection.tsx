@@ -14,8 +14,12 @@ import {
   formatPhoneInput,
   getPlayerPhones,
   groupPlayersByHousehold,
-  hasPlayerNameTag
+  hasPlayerNameTag,
+  isTeamInPracticeMode
 } from '../../utils/teamHelpers';
+import {
+  formatPracticeMatchplayMessage
+} from '../../utils/practicePools';
 import { Check, Copy, MessageSquare, Phone, Plus, Trash, X } from '../Icons';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from '../MessageTools';
 import type { LockNoticeAction } from '../MessageTools';
@@ -38,6 +42,7 @@ interface ExportMessagesSectionProps {
   isLineupLocked: boolean;
   onOpenMatchDetails: () => void;
   onOpenLineup: () => void;
+  onLockForMessaging: () => void;
   isWorkspaceOwner: boolean;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -63,6 +68,7 @@ export function ExportMessagesSection({
   isLineupLocked,
   onOpenMatchDetails,
   onOpenLineup,
+  onLockForMessaging,
   isWorkspaceOwner,
   showToast,
   isDarkMode,
@@ -70,6 +76,7 @@ export function ExportMessagesSection({
   ui
 }: ExportMessagesSectionProps) {
   const m = activeTeam.matchInfo;
+  const isPractice = isTeamInPracticeMode(activeTeam);
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
   const [sentLineupIds, setSentLineupIds] = useState<Set<string>>(() => new Set());
   const [sentCoachIds, setSentCoachIds] = useState<Set<string>>(() => new Set());
@@ -84,6 +91,17 @@ export function ExportMessagesSection({
     setSentCoachIds(new Set());
   }, [activeTeam.id]);
 
+  useEffect(() => {
+    if (isPractice && exportMessageMode !== 'lineup') {
+      setExportMessageMode('lineup');
+    }
+  }, [isPractice, exportMessageMode, setExportMessageMode]);
+
+  const effectiveMode: ExportMessageMode = isPractice ? 'lineup' : exportMessageMode;
+  const activeLineupMessage = isPractice
+    ? formatPracticeMatchplayMessage(activeTeam, 'pool')
+    : lineupTextMessage;
+
   const messageModes: Array<[ExportMessageMode, string]> = [
     ['lineup', 'Lineup'],
     ['coach', 'Coach']
@@ -94,7 +112,7 @@ export function ExportMessagesSection({
   const missingPhoneCount = activeTeam.players.filter(
     (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
   ).length;
-  const lineupUsesName = hasPlayerNameTag(lineupTemplate);
+  const lineupUsesName = !isPractice && hasPlayerNameTag(lineupTemplate);
 
   const markSent = (entryKey: string) => {
     const ids = entryKey.split(',').filter(Boolean);
@@ -136,7 +154,7 @@ export function ExportMessagesSection({
             activeTeam,
             namePlayers.map((p) => p.name)
           )
-        : lineupTextMessage,
+        : activeLineupMessage,
       wasSent: group.players.every((p) => sentLineupIds.has(p.id)),
       disabled: allOut,
       disabledReason: allOut
@@ -227,15 +245,19 @@ export function ExportMessagesSection({
   const secondaryBtnClasses = btnProps('secondary', 'sm').className;
 
   const canSendMessages = isDetailsLocked && isLineupLocked;
+  const detailsLabel = isPractice ? 'Practice Details' : 'Match Details';
   const lockMessage =
     !isDetailsLocked && !isLineupLocked
-      ? 'Lock Match Details and Lineup before sending or copying messages.'
+      ? `Lock ${detailsLabel} and Lineup to send or copy messages.`
       : !isDetailsLocked
-        ? 'Lock Match Details before sending or copying messages.'
-        : 'Lock Lineup before sending or copying messages.';
+        ? `Lock ${detailsLabel} to send or copy messages.`
+        : 'Lock Lineup to send or copy messages.';
   const lockActions: LockNoticeAction[] = [];
+  if (isWorkspaceOwner) {
+    lockActions.push({ label: 'Lock & Enable', onClick: onLockForMessaging, primary: true });
+  }
   if (!isDetailsLocked) {
-    lockActions.push({ label: 'Match Details', onClick: onOpenMatchDetails });
+    lockActions.push({ label: 'Details', onClick: onOpenMatchDetails });
   }
   if (!isLineupLocked) {
     lockActions.push({ label: 'Lineup', onClick: onOpenLineup });
@@ -252,14 +274,18 @@ export function ExportMessagesSection({
       >
         <div className="flex items-start justify-between gap-2 shrink-0">
           <div className="min-w-0">
-            <h2 className="text-base md:text-lg font-black tracking-tight">Match Messages</h2>
+            <h2 className="text-base md:text-lg font-black tracking-tight">
+              {isPractice ? 'Practice Matchplay Message' : 'Match Messages'}
+            </h2>
             <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
-              {exportMessageMode === 'lineup'
-                ? 'Formatted lineup & subs for parents and players'
+              {effectiveMode === 'lineup'
+                ? isPractice
+                  ? '3-round pool & court schedule for parents and players'
+                  : 'Formatted lineup & subs for parents and players'
                 : 'Clean court matchups to text the opposing coach'}
             </p>
           </div>
-          {exportMessageMode === 'lineup' && (
+          {effectiveMode === 'lineup' && !isPractice && (
             <button
               type="button"
               aria-disabled={!isWorkspaceOwner || undefined}
@@ -279,24 +305,26 @@ export function ExportMessagesSection({
           )}
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Matchday message type"
-          className={`shrink-0 grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
-        >
-          {messageModes.map(([id, lbl]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={exportMessageMode === id}
-              onClick={() => setExportMessageMode(id)}
-              {...segmentedTabProps(exportMessageMode === id, 'py-2 text-sm')}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
+        {!isPractice && (
+          <div
+            role="tablist"
+            aria-label="Matchday message type"
+            className={`shrink-0 grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}
+          >
+            {messageModes.map(([id, lbl]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={effectiveMode === id}
+                onClick={() => setExportMessageMode(id)}
+                {...segmentedTabProps(effectiveMode === id, 'py-2 text-sm')}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
 
         {!canSendMessages && (
           <MessageLockNotice
@@ -306,9 +334,9 @@ export function ExportMessagesSection({
           />
         )}
 
-        {exportMessageMode === 'lineup' ? (
+        {effectiveMode === 'lineup' ? (
           <HighlightedMessagePreview
-            message={lineupTextMessage}
+            message={activeLineupMessage}
             isDarkMode={isDarkMode}
             theme={theme}
             mutedSurface={mutedSurface}
@@ -326,8 +354,12 @@ export function ExportMessagesSection({
               type="button"
               onClick={() =>
                 copyPlainText(
-                  exportMessageMode === 'lineup' ? lineupTextMessage : coachTextMessage,
-                  exportMessageMode === 'lineup' ? 'Lineup text' : 'Coach text'
+                  effectiveMode === 'lineup' ? activeLineupMessage : coachTextMessage,
+                  effectiveMode === 'lineup'
+                    ? isPractice
+                      ? 'Practice schedule'
+                      : 'Lineup text'
+                    : 'Coach text'
                 )
               }
               aria-label="Copy message"
@@ -340,7 +372,7 @@ export function ExportMessagesSection({
             <button
               type="button"
               disabled
-              aria-label="Copy message (lock Match Details and Lineup first)"
+              aria-label={`Copy message (lock ${detailsLabel} and Lineup first)`}
               title={lockMessage}
               className={`min-h-[34px] px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 shrink-0 cursor-not-allowed ${
                 isDarkMode
@@ -355,7 +387,7 @@ export function ExportMessagesSection({
         </div>
       </section>
 
-      {exportMessageMode === 'lineup' ? (
+      {effectiveMode === 'lineup' ? (
         <section
           className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} ${
             isDarkMode ? 'lg:bg-[#0F1B2E]/65' : 'lg:bg-[#F4F6FA]'

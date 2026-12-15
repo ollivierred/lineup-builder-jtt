@@ -16,6 +16,7 @@ function getTokenLabel(rawTag: string): string | null {
 export interface LockNoticeAction {
   label: string;
   onClick: () => void;
+  primary?: boolean;
 }
 
 interface MessageLockNoticeProps {
@@ -28,31 +29,35 @@ export function MessageLockNotice({ message, actions, isDarkMode }: MessageLockN
   return (
     <div
       role="status"
-      className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 ${
+      className={`rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0 ${
         isDarkMode
           ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
           : 'bg-amber-50 border-amber-200/90 text-amber-950'
       }`}
     >
-      <div className="flex items-center gap-2 min-w-0 flex-1">
+      <div className="flex items-start sm:items-center gap-2 min-w-0 flex-1">
         <Lock
-          className={`w-3.5 h-3.5 shrink-0 ${
+          className={`w-3.5 h-3.5 shrink-0 mt-0.5 sm:mt-0 ${
             isDarkMode ? 'text-amber-300' : 'text-amber-700'
           }`}
         />
         <p className="text-xs font-bold leading-snug">{message}</p>
       </div>
       {actions.length > 0 && (
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           {actions.map((action) => (
             <button
               key={action.label}
               type="button"
               onClick={action.onClick}
-              className={`min-h-[30px] px-2.5 py-1 rounded-full text-xs font-extrabold border transition active:scale-[0.98] whitespace-nowrap ${
-                isDarkMode
-                  ? 'bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/35 text-amber-200'
-                  : 'bg-white hover:bg-amber-100/70 border-amber-300 text-amber-900 shadow-2xs'
+              className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-extrabold border transition active:scale-[0.98] whitespace-nowrap ${
+                action.primary
+                  ? isDarkMode
+                    ? 'bg-amber-400 hover:bg-amber-300 border-amber-400 text-slate-950 shadow-xs'
+                    : 'bg-amber-900 hover:bg-amber-950 border-amber-900 text-white shadow-xs'
+                  : isDarkMode
+                    ? 'bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/35 text-amber-200'
+                    : 'bg-white hover:bg-amber-100/70 border-amber-300 text-amber-900 shadow-2xs'
               }`}
             >
               {action.label}

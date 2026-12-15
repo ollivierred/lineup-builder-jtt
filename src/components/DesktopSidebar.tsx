@@ -1,10 +1,16 @@
-import type { AppTheme, StepId, Team } from '../types';
-import { getTeamCoverageMetrics } from '../utils/teamHelpers';
+import type { AppTheme, MatchHistoryEntry, SettingsTab, StepId, Team } from '../types';
+import {
+  formatLoggedAttribution,
+  getTeamCoverageMetrics,
+  isTeamInOffseason,
+  isTeamInPracticeMode
+} from '../utils/teamHelpers';
 import {
   Bell,
   LayoutGrid,
   Send,
   Settings,
+  Sparkles,
   TennisBall,
   Users,
   X
@@ -17,13 +23,17 @@ interface DesktopSidebarProps {
   navigateStep: (step: StepId) => void;
   selectTeam: (teamId: string) => void;
   sessionLoggedTeamIds: Set<string>;
+  loggedMatchByTeamId?: Record<string, MatchHistoryEntry>;
+  currentUserUid?: string | null;
   isWorkspaceOwner?: boolean;
+  isPracticeMode?: boolean;
+  onTogglePracticeMode?: (enable: boolean) => void;
   isMatchDayPreview?: boolean;
   onExitMatchDayMode?: () => void;
   hasUnreadNotificationDot: boolean;
   notificationsCount: number;
   openNotificationsModal: () => void;
-  openSettingsModal: (section: 'hub' | 'roster' | 'backup') => void;
+  openSettingsModal: (section: SettingsTab) => void;
   isDarkMode: boolean;
   theme: AppTheme;
 }
@@ -35,7 +45,11 @@ export function DesktopSidebar({
   navigateStep,
   selectTeam,
   sessionLoggedTeamIds,
+  loggedMatchByTeamId,
+  currentUserUid,
   isWorkspaceOwner = true,
+  isPracticeMode = false,
+  onTogglePracticeMode,
   isMatchDayPreview = false,
   onExitMatchDayMode,
   hasUnreadNotificationDot,
@@ -67,7 +81,7 @@ export function DesktopSidebar({
       {/* Editorial Tournament Masthead */}
       <div className={`px-5 pt-5 pb-4 border-b ${lineClass}`}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-base font-black tracking-tight">JTT Match Desk</span>
+          <span className="text-base font-black tracking-tight">Court Captain</span>
           <span
             aria-hidden="true"
             className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
@@ -77,7 +91,15 @@ export function DesktopSidebar({
           </span>
         </div>
         <div className={`text-[11px] font-semibold mt-1 truncate ${subtle}`}>
-          {activeTeam.name} · {activeTeam.matchInfo.homeAway || 'Home'}
+          {isPracticeMode
+            ? 'Club Practice · All Players'
+            : `${activeTeam.name} · ${
+                isTeamInOffseason(activeTeam)
+                  ? 'Off-Season'
+                  : isTeamInPracticeMode(activeTeam)
+                    ? 'Practice Mode'
+                    : activeTeam.matchInfo.homeAway || 'Home'
+              }`}
         </div>
       </div>
 
@@ -111,37 +133,152 @@ export function DesktopSidebar({
         })}
       </nav>
 
-      {/* Squads Switcher Ledger */}
+      {/* Squads Switcher Ledger (hidden in Club-Wide Practice Mode) */}
       <div className="flex-1 min-h-0 flex flex-col px-3 py-4 overflow-y-auto">
-        <div className={`px-2.5 pb-2 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider ${subtle}`}>
-          <span>Squads</span>
-          <span className="tabular-nums">{teams.length}</span>
-        </div>
-        <div className="space-y-1">
-          {teams.map((t) => {
+        {isPracticeMode ? (
+          (() => {
+            const pm = getTeamCoverageMetrics(activeTeam);
+            return (
+              <div
+                className={`rounded-xl border p-3.5 space-y-2.5 ${
+                  isDarkMode
+                    ? 'bg-teal-500/10 border-teal-400/25 text-slate-100'
+                    : 'bg-white border-teal-200/90 text-slate-900 shadow-2xs'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider ${
+                      isDarkMode ? 'text-teal-300' : 'text-teal-700'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>Practice Mode</span>
+                  </span>
+                  <span
+                    className={`text-[11px] font-extrabold tabular-nums ${
+                      pm.isShortPlayers
+                        ? isDarkMode
+                          ? 'text-rose-400'
+                          : 'text-rose-600'
+                        : isDarkMode
+                          ? 'text-teal-300'
+                          : 'text-teal-700'
+                    }`}
+                  >
+                    {pm.inCount} IN
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-sm font-black tracking-tight truncate">
+                    {activeTeam.name}
+                  </div>
+                  <div className={`text-[11px] font-semibold tabular-nums ${subtle}`}>
+                    {activeTeam.players.length} combined players ·{' '}
+                    {activeTeam.matchInfo.date || 'Open Session'}
+                  </div>
+                </div>
+                <p className={`text-[11px] leading-relaxed ${subtle}`}>
+                  All JTT teams &amp; season records stay safely preserved.
+                </p>
+                {isWorkspaceOwner && onTogglePracticeMode && (
+                  <button
+                    type="button"
+                    onClick={() => onTogglePracticeMode(false)}
+                    className={`w-full min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-extrabold transition ${
+                      isDarkMode
+                        ? 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-100'
+                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    Exit Practice Mode
+                  </button>
+                )}
+              </div>
+            );
+          })()
+        ) : (
+          <>
+            <div className={`px-2.5 pb-2 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider ${subtle}`}>
+              <span>Squads</span>
+              <span className="tabular-nums">{teams.length}</span>
+            </div>
+            {teams.length === 0 ? (
+              <div className="px-2.5 py-2 space-y-2">
+                <p className={`text-xs leading-relaxed ${subtle}`}>
+                  No active teams. Archived seasons are saved on the dashboard.
+                </p>
+                {isWorkspaceOwner && (
+                  <button
+                    type="button"
+                    onClick={() => openSettingsModal('teams')}
+                    className={`w-full min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-extrabold transition ${
+                      isDarkMode
+                        ? 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-100'
+                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
+                    }`}
+                  >
+                    + Add New Team
+                  </button>
+                )}
+              </div>
+            ) : (
+            <div className="space-y-1">
+              {teams.map((t) => {
             const isSelected = t.id === activeTeam.id;
+            const isOffseason = isTeamInOffseason(t);
+            const isPractice = isTeamInPracticeMode(t);
+            const latestArchive = t.archivedSeasons?.[0] || null;
             const m = getTeamCoverageMetrics(t);
-            const isLogged = sessionLoggedTeamIds.has(t.id);
-            const statusLabel = isLogged
-              ? 'Logged'
-              : m.isShortPlayers
-                ? `Short ${Math.max(1, m.playableMinPlayers - m.inCount)}`
-                : m.pendingCount > 0
-                  ? `${m.pendingCount} ?`
-                  : m.isSplitHourPlayable
-                    ? 'Split Hr'
-                    : m.isPlayable && m.totalMatches > 0 && m.filledMatches === m.totalMatches
-                      ? 'Ready'
-                      : `${m.filledMatches}/${m.totalMatches}`;
-            const statusColor = isLogged
-              ? isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
-              : m.isShortPlayers
-                ? isDarkMode ? 'text-rose-400' : 'text-rose-600'
-                : m.pendingCount > 0 || m.isSplitHourPlayable
-                  ? isDarkMode ? 'text-amber-300' : 'text-amber-700'
-                  : m.isPlayable && m.totalMatches > 0 && m.filledMatches === m.totalMatches
-                    ? isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
-                    : subtle;
+            const loggedMatch = loggedMatchByTeamId?.[t.id] || null;
+            const isLogged =
+              !isOffseason && !isPractice && (sessionLoggedTeamIds.has(t.id) || Boolean(loggedMatch));
+            const statusLabel = isOffseason
+              ? 'Off-Season'
+              : isPractice
+                ? m.isShortPlayers
+                  ? `Short ${Math.max(1, m.playableMinPlayers - m.inCount)}`
+                  : 'Practice'
+                : isLogged
+                  ? 'Logged'
+                  : m.isShortPlayers
+                    ? `Short ${Math.max(1, m.playableMinPlayers - m.inCount)}`
+                    : m.pendingCount > 0
+                      ? `${m.pendingCount} ?`
+                      : m.isSplitHourPlayable
+                        ? 'Split Hr'
+                        : m.isPlayable && m.totalMatches > 0 && m.filledMatches === m.totalMatches
+                          ? 'Ready'
+                          : `${m.filledMatches}/${m.totalMatches}`;
+            const statusColor = isOffseason
+              ? isDarkMode
+                ? 'text-sky-300'
+                : 'text-sky-700'
+              : isPractice
+                ? m.isShortPlayers
+                  ? isDarkMode
+                    ? 'text-rose-400'
+                    : 'text-rose-600'
+                  : isDarkMode
+                    ? 'text-teal-300'
+                    : 'text-teal-700'
+                : isLogged
+                  ? isDarkMode
+                    ? 'text-emerald-400'
+                    : 'text-emerald-700'
+                  : m.isShortPlayers
+                    ? isDarkMode
+                      ? 'text-rose-400'
+                      : 'text-rose-600'
+                    : m.pendingCount > 0 || m.isSplitHourPlayable
+                      ? isDarkMode
+                        ? 'text-amber-300'
+                        : 'text-amber-700'
+                      : m.isPlayable && m.totalMatches > 0 && m.filledMatches === m.totalMatches
+                        ? isDarkMode
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700'
+                        : subtle;
 
             return (
               <button
@@ -171,16 +308,27 @@ export function DesktopSidebar({
                     {t.name}
                   </div>
                   <div className={`text-[11px] truncate tabular-nums mt-0.5 ${subtle}`}>
-                    {t.matchInfo.date || 'Date TBD'} · {m.inCount} IN
+                    {isOffseason
+                      ? latestArchive
+                        ? `${latestArchive.label} · ${t.players.length} players`
+                        : `Off-Season · ${t.players.length} players`
+                      : isPractice
+                        ? `${t.matchInfo.date || 'Practice'} · ${m.inCount} IN`
+                        : loggedMatch
+                          ? formatLoggedAttribution(loggedMatch, currentUserUid)
+                          : `${t.matchInfo.date || 'Date TBD'} · ${m.inCount} IN`}
                   </div>
                 </div>
                 <span className={`text-[11px] font-extrabold tabular-nums shrink-0 ${statusColor}`}>
                   {statusLabel}
                 </span>
               </button>
-            );
-          })}
-        </div>
+              );
+            })}
+            </div>
+            )}
+          </>
+        )}
       </div>
 
       {/* Bottom Utility Links */}

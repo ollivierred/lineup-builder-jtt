@@ -1,10 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
-import { formatPlayerHistorySummary } from '../utils/teamHelpers';
-import { ArrowLeftRight, History, Lock, MessageSquare, MoreHorizontal, Sparkles, Unlock } from './Icons';
+import {
+  formatPlayerHistorySummary,
+  isTeamInPracticeMode,
+  splitCourtSides,
+  type CourtSetupConfig
+} from '../utils/teamHelpers';
+import {
+  PRACTICE_ROUND_SLOTS,
+  formatCompactClock,
+  formatPracticeRoundStamp,
+  formatPracticeScheduleLine,
+  formatWarmupWindow,
+  getPracticePoolByes,
+  getPracticePoolNames,
+  getPracticeRoundLabel,
+  getPracticeRoundTimes,
+  getPracticeSlotTime,
+  hasPracticePoolStructure
+} from '../utils/practicePools';
+import { Check, History, Lock, MessageSquare, MoreHorizontal, Sparkles } from './Icons';
 import { JttHelpTip } from './JttHelpTip';
+import { MatchSetupModal } from './MatchSetupModal';
 import { PlayerHistoryModal } from './PlayerHistoryModal';
+import { PracticePoolsModal } from './PracticePoolsModal';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
 export type LineupDragSource =
@@ -39,6 +59,7 @@ const MOVE_CANCEL_PX = 10;
 
 interface LineupTabProps {
   activeTeam: Team;
+  inCount: number;
   playerStats: Record<string, PlayerStats>;
   subs: Player[];
   swapSource: SlotRef | null;
@@ -51,6 +72,11 @@ interface LineupTabProps {
   setActiveSlotPicker: (slot: SlotRef | null) => void;
   smartAutoFillLineup: () => void;
   addCourt: (type?: CourtType) => void;
+  configureCourts: (config: CourtSetupConfig, options?: { autoFillAfter?: boolean }) => void;
+  applyPracticePools?: (
+    updatedPlayers: Player[],
+    poolFormats: Record<string, 'Doubles' | 'Singles'>
+  ) => void;
   moveCourtTimeSlot: (courtId: string, targetSlot: TimeSlot) => void;
   toggleCourtDefault: (courtId: string) => void;
   removeCourt: (courtId: string) => void;
@@ -64,6 +90,7 @@ interface LineupTabProps {
 
 export function LineupTab({
   activeTeam,
+  inCount,
   playerStats,
   subs,
   swapSource,
@@ -76,6 +103,8 @@ export function LineupTab({
   setActiveSlotPicker,
   smartAutoFillLineup,
   addCourt,
+  configureCourts,
+  applyPracticePools,
   moveCourtTimeSlot,
   toggleCourtDefault,
   removeCourt,
@@ -88,6 +117,8 @@ export function LineupTab({
 }: LineupTabProps) {
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isMatchSetupOpen, setIsMatchSetupOpen] = useState(false);
+  const [isPoolsModalOpen, setIsPoolsModalOpen] = useState(false);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -331,12 +362,16 @@ export function LineupTab({
     setSwapSource(null);
     setOpenCourtMenuId(null);
     setIsAddMenuOpen(false);
+    setIsMatchSetupOpen(false);
+    setIsPoolsModalOpen(false);
     cleanupDragRef.current();
   }, [activeTeam.id, setSwapSource, setOpenCourtMenuId]);
 
   useEffect(() => {
     if (isLineupLocked) {
       setIsAddMenuOpen(false);
+      setIsMatchSetupOpen(false);
+      setIsPoolsModalOpen(false);
       cleanupDragRef.current();
     }
   }, [isLineupLocked]);
@@ -389,39 +424,122 @@ export function LineupTab({
     return sa.totalPlayed - sb.totalPlayed;
   });
 
-  const waves: Array<{ wave: TimeSlot; title: string; shortFormat: string; time: string; courts: Court[] }> = (
-    ['1st Hr', '2nd Hr'] as TimeSlot[]
-  )
-    .map((wave) => {
-      const waveCourts = activeTeam.courts.filter((c) => c.timeSlot === wave);
-      const hasDoubles = waveCourts.some((c) => c.type !== 'Singles');
-      const hasSingles = waveCourts.some((c) => c.type === 'Singles');
-      const baseHour = wave === '1st Hr' ? '1st Hour' : '2nd Hour';
-      const shortFormat =
-        hasDoubles && hasSingles
-          ? 'Doubles/Singles'
-          : hasDoubles
-            ? 'Doubles'
-            : hasSingles
-              ? 'Singles'
-              : baseHour;
-      const title =
-        hasDoubles && hasSingles
-          ? `${baseHour} · Doubles/Singles`
-          : hasDoubles
-            ? `${baseHour} · Doubles`
-            : hasSingles
-              ? `${baseHour} · Singles`
-              : baseHour;
-      return {
-        wave,
-        title,
-        shortFormat,
-        time: wave === '1st Hr' ? m.doublesTime : m.singlesTime,
-        courts: waveCourts
-      };
-    })
-    .filter((g) => g.courts.length > 0);
+  const isPractice = isTeamInPracticeMode(activeTeam);
+  const practiceHasPools = isPractice && hasPracticePoolStructure(activeTeam);
+  const practicePoolNames = practiceHasPools ? getPracticePoolNames(activeTeam) : [];
+  const practiceTimes = isPractice ? getPracticeRoundTimes(activeTeam) : null;
+
+  const waves: Array<{
+    key: string;
+    wave?: TimeSlot;
+    poolName?: string;
+    title: string;
+    subtitle?: string;
+    shortFormat: string;
+    time: string;
+    courts: Court[];
+  }> =
+    practiceHasPools && practicePoolNames.length > 0
+      ? [
+          ...practicePoolNames
+            .map((poolName) => {
+              const poolCourts = activeTeam.courts
+                .filter((c) => (c.poolName || '').trim() === poolName)
+                .sort(
+                  (a, b) =>
+                    PRACTICE_ROUND_SLOTS.indexOf(a.timeSlot) -
+                    PRACTICE_ROUND_SLOTS.indexOf(b.timeSlot)
+                );
+              if (poolCourts.length === 0) return null;
+              const courtNums = Array.from(
+                new Set(
+                  poolCourts
+                    .map((c) => c.label.split('·')[0]?.trim() || c.label.trim())
+                    .filter(Boolean)
+                )
+              );
+              const poolPlayerCount = activeTeam.players.filter(
+                (p) => p.status === 'in' && (p.practicePool || '').trim() === poolName
+              ).length;
+              const countLabel =
+                poolPlayerCount > 0
+                  ? `${poolPlayerCount} players`
+                  : `${poolCourts.length} rounds`;
+              return {
+                key: `pool:${poolName}`,
+                poolName,
+                title: courtNums.length > 0 ? `${poolName} · ${courtNums.join(' & ')}` : poolName,
+                subtitle: countLabel,
+                shortFormat: poolName,
+                time: countLabel,
+                courts: poolCourts
+              };
+            })
+            .filter((g): g is NonNullable<typeof g> => Boolean(g)),
+          ...(() => {
+            const unpooled = activeTeam.courts
+              .filter((c) => !c.poolName?.trim())
+              .sort(
+                (a, b) =>
+                  PRACTICE_ROUND_SLOTS.indexOf(a.timeSlot) -
+                  PRACTICE_ROUND_SLOTS.indexOf(b.timeSlot)
+              );
+            if (unpooled.length === 0) return [];
+            return [
+              {
+                key: 'pool:open',
+                title: 'Open Courts',
+                shortFormat: 'Open',
+                time: '',
+                courts: unpooled
+              }
+            ];
+          })()
+        ]
+      : (PRACTICE_ROUND_SLOTS as readonly TimeSlot[])
+          .map((wave) => {
+            const waveCourts = activeTeam.courts.filter((c) => c.timeSlot === wave);
+            const hasDoubles = waveCourts.some((c) => c.type !== 'Singles');
+            const hasSingles = waveCourts.some((c) => c.type === 'Singles');
+            const baseHour = isPractice
+              ? getPracticeRoundLabel(wave)
+              : wave === '1st Hr'
+                ? '1st Hour'
+                : wave === '2nd Hr'
+                  ? '2nd Hour'
+                  : '3rd Hour';
+            const shortFormat =
+              hasDoubles && hasSingles
+                ? 'Doubles/Singles'
+                : hasDoubles
+                  ? 'Doubles'
+                  : hasSingles
+                    ? 'Singles'
+                    : baseHour;
+            const title = isPractice
+              ? `${baseHour} · ${shortFormat}`
+              : hasDoubles && hasSingles
+                ? `${baseHour} · Doubles/Singles`
+                : hasDoubles
+                  ? `${baseHour} · Doubles`
+                  : hasSingles
+                    ? `${baseHour} · Singles`
+                    : baseHour;
+            const time = isPractice
+              ? formatPracticeRoundStamp(activeTeam, wave, waveCourts[0])
+              : wave === '1st Hr'
+                ? m.doublesTime
+                : m.singlesTime;
+            return {
+              key: `wave:${wave}`,
+              wave,
+              title,
+              shortFormat,
+              time,
+              courts: waveCourts
+            };
+          })
+          .filter((g) => g.courts.length > 0);
 
   const srcCourt = swapSource ? activeTeam.courts.find((c) => c.id === swapSource.courtId) : null;
   const srcPlayer =
@@ -464,7 +582,7 @@ export function LineupTab({
       >
         {/* Mobile & tablet portrait left CTA (< lg) + Desktop left Match Context */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="lg:hidden">
+          <div className="lg:hidden flex items-center gap-1.5">
             {isLineupLocked ? (
               <div
                 className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider px-1 ${subtleText}`}
@@ -473,26 +591,71 @@ export function LineupTab({
                 <span>Lineup Locked</span>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={smartAutoFillLineup}
-                {...btnProps(isLineupComplete ? 'secondary' : 'primary', 'md', 'whitespace-nowrap shrink-0')}
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>Auto-Fill</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={smartAutoFillLineup}
+                  {...btnProps(
+                    isPractice || !isLineupComplete ? 'primary' : 'secondary',
+                    isPractice ? 'sm' : 'md',
+                    isPractice
+                      ? 'whitespace-nowrap shrink-0 min-h-[40px] px-3'
+                      : 'whitespace-nowrap shrink-0'
+                  )}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {isPractice
+                      ? practiceHasPools
+                        ? 'Shuffle Pools'
+                        : 'Build 3 Rounds'
+                      : 'Auto-Fill'}
+                  </span>
+                </button>
+                {isPractice && (
+                  <button
+                    type="button"
+                    onClick={() => setIsPoolsModalOpen(true)}
+                    aria-label="Edit 3-round matchplay pools"
+                    {...btnProps(
+                      'secondary',
+                      'sm',
+                      'whitespace-nowrap shrink-0 min-h-[40px] px-2.5 tabular-nums'
+                    )}
+                  >
+                    {practicePoolNames.length > 0
+                      ? `Pools (${practicePoolNames.length})`
+                      : 'Edit Pools'}
+                  </button>
+                )}
+              </>
             )}
           </div>
 
-          <div className="hidden lg:flex items-baseline gap-2.5 min-w-0">
+          <div className="hidden lg:flex items-center gap-2.5 min-w-0">
             <h2 className="text-base font-black tracking-tight truncate">{activeTeam.name}</h2>
+            {isPractice && (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold tracking-tight border shrink-0 ${
+                  isDarkMode
+                    ? 'bg-teal-500/15 border-teal-400/35 text-teal-200'
+                    : 'bg-teal-50 border-teal-200 text-teal-800'
+                }`}
+              >
+                Practice Mode
+              </span>
+            )}
             <span
               className={`text-xs font-semibold truncate tabular-nums ${
                 isDarkMode ? 'text-slate-300' : 'text-slate-500'
               }`}
             >
-              {m.opponent ? `vs ${m.opponent}` : 'Lineup Board'}
-              {m.doublesTime || m.singlesTime
+              {isPractice
+                ? formatPracticeScheduleLine(activeTeam)
+                : m.opponent
+                  ? `vs ${m.opponent}`
+                  : 'Lineup Board'}
+              {!isPractice && (m.doublesTime || m.singlesTime)
                 ? ` · ${[m.doublesTime, m.singlesTime].filter(Boolean).join(' / ')}`
                 : ''}
               {` · ${filledCourtsCount}/${activeTeam.courts.length} ${activeTeam.courts.length === 1 ? 'Match' : 'Matches'} Filled`}
@@ -503,14 +666,36 @@ export function LineupTab({
         {/* Right Actions: Lock / Unlock + Overflow Menu (Desktop also includes Auto-Fill) */}
         <div className="flex items-center gap-2 shrink-0">
           {!isLineupLocked && (
-            <div className="hidden lg:block">
+            <div className="hidden lg:flex items-center gap-2">
+              {isPractice && (
+                <button
+                  type="button"
+                  onClick={() => setIsPoolsModalOpen(true)}
+                  aria-label="Edit 3-round matchplay pools"
+                  {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0 tabular-nums')}
+                >
+                  {practicePoolNames.length > 0
+                    ? `Edit Pools (${practicePoolNames.length})`
+                    : 'Edit Pools'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={smartAutoFillLineup}
-                {...btnProps(isLineupComplete ? 'secondary' : 'primary', 'sm', 'whitespace-nowrap shrink-0')}
+                {...btnProps(
+                  isPractice || !isLineupComplete ? 'primary' : 'secondary',
+                  'sm',
+                  'whitespace-nowrap shrink-0'
+                )}
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Auto-Fill</span>
+                <span>
+                  {isPractice
+                    ? practiceHasPools
+                      ? 'Shuffle Pools'
+                      : 'Build 3 Rounds'
+                    : 'Auto-Fill'}
+                </span>
               </button>
             </div>
           )}
@@ -519,9 +704,9 @@ export function LineupTab({
             type="button"
             onClick={onToggleLineupLock}
             aria-pressed={isLineupLocked}
-            aria-label={isLineupLocked ? 'Unlock lineup' : 'Lock lineup'}
+            aria-label={isLineupLocked ? 'Unlock to edit lineup' : 'Save and lock lineup'}
             {...btnProps(
-              isLineupLocked || isLineupComplete ? 'primary' : 'secondary',
+              isLineupLocked ? 'secondary' : isLineupComplete ? 'primary' : 'secondary',
               'sm',
               'whitespace-nowrap shrink-0 min-h-[40px] lg:min-h-[34px] px-3.5 lg:px-3'
             )}
@@ -529,12 +714,12 @@ export function LineupTab({
             {isLineupLocked ? (
               <>
                 <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>Unlock</span>
+                <span>Edit</span>
               </>
             ) : (
               <>
-                <Unlock className="w-3.5 h-3.5 shrink-0" />
-                <span>Lock</span>
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>Done</span>
               </>
             )}
           </button>
@@ -567,6 +752,17 @@ export function LineupTab({
                 {!isLineupLocked && (
                   <>
                     <div className={`my-1 border-t ${borderLineClass}`} />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsAddMenuOpen(false);
+                        setIsMatchSetupOpen(true);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
+                    >
+                      Program Matches…
+                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -617,9 +813,37 @@ export function LineupTab({
             isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
           }`}
         >
+          {/* Practice Mode Clean 4-Column Schedule Strip */}
+          {isPractice && practiceTimes && (
+            <div
+              className={`rounded-2xl lg:rounded-none border lg:border-0 overflow-hidden ${cardSurface} lg:bg-transparent`}
+            >
+              <div className={`grid grid-cols-4 divide-x ${dividerClass}`}>
+                {[
+                  {
+                    label: 'Warmup',
+                    time: formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)
+                  },
+                  { label: 'R1', time: formatCompactClock(practiceTimes.r1) },
+                  { label: 'R2', time: formatCompactClock(practiceTimes.r2) },
+                  { label: 'R3', time: formatCompactClock(practiceTimes.r3) }
+                ].map((slot) => (
+                  <div key={slot.label} className="px-2 py-2.5 text-center min-w-0">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${subtleText}`}>
+                      {slot.label}
+                    </div>
+                    <div className="mt-0.5 text-xs font-extrabold tabular-nums truncate">
+                      {slot.time}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {waves.map((group) => (
             <section
-              key={group.wave}
+              key={group.key}
               className="flex flex-col gap-2.5 md:gap-3.5 lg:gap-4 xl:gap-5 lg:p-5 xl:p-8 min-w-0"
             >
               <div className="flex items-center justify-between gap-3 px-1 lg:px-0 shrink-0">
@@ -627,7 +851,7 @@ export function LineupTab({
                   <h3 className={`text-xs font-extrabold uppercase tracking-[0.14em] ${subtleText}`}>
                     {group.title}
                   </h3>
-                  {group.wave === '1st Hr' && (
+                  {!isPractice && group.wave === '1st Hr' && (
                     <JttHelpTip
                       title="1st Hr, 2nd Hr & Split Hour"
                       body="Doubles play Hour 1 and Singles play Hour 2 (one court per player per hour). With 3 IN, Auto-Fill splits hours; tap ••• on a court to default."
@@ -637,12 +861,14 @@ export function LineupTab({
                       onOpenFullGuide={onOpenJttGuide}
                     />
                   )}
-                  <span className={`hidden md:inline text-xs font-semibold tabular-nums ${subtleText}`}>
-                    · {group.courts.length} {group.courts.length === 1 ? 'Court' : 'Courts'}
-                  </span>
+                  {!group.poolName && (
+                    <span className={`hidden md:inline text-xs font-semibold tabular-nums ${subtleText}`}>
+                      · {group.subtitle || `${group.courts.length} ${group.courts.length === 1 ? 'Court' : 'Courts'}`}
+                    </span>
+                  )}
                 </div>
                 {group.time && (
-                  <span className={`text-xs font-extrabold tabular-nums ${subtleText}`}>{group.time}</span>
+                  <span className={`text-xs font-semibold tabular-nums shrink-0 ${subtleText}`}>{group.time}</span>
                 )}
               </div>
 
@@ -659,19 +885,39 @@ export function LineupTab({
                   const isSingles = court.type === 'Singles';
                   const isDefaulted = Boolean(court.isDefaulted);
                   const isFilled = !isDefaulted && court.slots.length > 0 && court.slots.every(Boolean);
-                  const targetSlot: TimeSlot = court.timeSlot === '1st Hr' ? '2nd Hr' : '1st Hr';
-                  const targetTime = (targetSlot === '1st Hr' ? m.doublesTime : m.singlesTime).trim();
-                  const moveLabel = targetTime
-                    ? `Move to ${targetTime}`
-                    : targetSlot === '1st Hr'
-                      ? 'Move to 1st Hour'
-                      : 'Move to 2nd Hour';
+                  const { isHeadToHead, sideSize } = splitCourtSides(court, activeTeam);
+                  const targetSlot: TimeSlot = isPractice
+                    ? court.timeSlot === '1st Hr'
+                      ? '2nd Hr'
+                      : court.timeSlot === '2nd Hr'
+                        ? '3rd Hr'
+                        : '1st Hr'
+                    : court.timeSlot === '1st Hr'
+                      ? '2nd Hr'
+                      : '1st Hr';
+                  const targetTime = isPractice
+                    ? getPracticeSlotTime(activeTeam, targetSlot)
+                    : (targetSlot === '1st Hr' ? m.doublesTime : m.singlesTime).trim();
+                  const moveLabel = isPractice
+                    ? `Move to ${getPracticeRoundLabel(targetSlot)} (${targetTime})`
+                    : targetTime
+                      ? `Move to ${targetTime}`
+                      : targetSlot === '1st Hr'
+                        ? 'Move to 1st Hour'
+                        : 'Move to 2nd Hour';
+                  const courtHeading = practiceHasPools
+                    ? formatPracticeRoundStamp(activeTeam, court.timeSlot, court)
+                    : court.label;
 
                   return (
                     <div
                       key={court.id}
                       className={`relative rounded-2xl border p-3.5 md:p-4 phone-landscape:p-3 flex flex-col transition ${cardSurface} ${
-                        isSingles ? 'md:min-h-[156px] phone-landscape:min-h-0' : 'md:min-h-[228px] phone-landscape:min-h-0'
+                        isHeadToHead
+                          ? ''
+                          : isSingles
+                            ? 'md:min-h-[156px] phone-landscape:min-h-0'
+                            : 'md:min-h-[228px] phone-landscape:min-h-0'
                       } ${
                         isDefaulted
                           ? isDarkMode
@@ -698,10 +944,10 @@ export function LineupTab({
                             />
                           </div>
                           <span
-                            className="text-xs xl:text-sm font-black uppercase tracking-wide whitespace-nowrap"
+                            className="text-xs xl:text-sm font-black uppercase tracking-wide whitespace-nowrap truncate"
                             style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
                           >
-                            {court.label}
+                            {courtHeading}
                           </span>
                         </div>
 
@@ -811,8 +1057,8 @@ export function LineupTab({
                           )}
                         </div>
                       ) : (
-                      <div className={`relative z-10 flex-1 flex flex-col justify-center divide-y ${dividerClass}`}>
-                        {court.slots.map((pid, idx) => {
+                      (() => {
+                        const renderSlotRow = (pid: string, idx: number) => {
                           const player = activeTeam.players.find((pl) => pl.id === pid);
                           const pStat = player ? playerStats[player.id] : undefined;
                           const isSwapSelected =
@@ -832,10 +1078,10 @@ export function LineupTab({
                               data-drop-slot="true"
                               data-court-id={court.id}
                               data-slot-idx={idx}
-                              className="py-1.5"
+                              className={isPractice ? 'py-0.5' : 'py-1.5'}
                             >
                               <div
-                                className="-mx-1 px-1.5 py-1.5 rounded-xl flex items-center justify-between gap-1.5 transition-all"
+                                className={`-mx-1 px-1.5 ${isPractice ? 'py-0.5' : 'py-1.5'} rounded-xl flex items-center justify-between gap-1.5 transition-all`}
                                 style={
                                   isDropTarget
                                     ? {
@@ -875,14 +1121,14 @@ export function LineupTab({
                                   }}
                                   onClick={() => {
                                     if (justDraggedRef.current) return;
-                                    if (isLineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
+                                    if (isLineupLocked) return showToast('Lineup is locked — tap Edit to make changes');
                                     if (swapSource) {
                                       handleSwapTap(court.id, idx);
                                     } else {
                                       setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
                                     }
                                   }}
-                                  className={`flex-1 min-w-0 min-h-[48px] px-1 py-0.5 rounded-xl text-left flex flex-col justify-center select-none transition ${
+                                  className={`flex-1 min-w-0 ${isPractice ? 'min-h-[42px]' : 'min-h-[48px]'} px-1 py-0.5 rounded-xl text-left flex flex-col justify-center select-none transition ${
                                     isSwapSelected
                                       ? 'bg-amber-400/20 ring-2 ring-amber-400 px-2'
                                       : isLineupLocked
@@ -896,24 +1142,45 @@ export function LineupTab({
                                 >
                                   {player ? (
                                     <>
-                                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0 min-w-0">
-                                        <span className="text-sm xl:text-[15px] font-extrabold leading-snug break-words">
-                                          {player.name}
-                                        </span>
-                                        {player.gender && (
-                                          <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
-                                            {player.gender}
+                                      <div className="flex items-baseline justify-between gap-2 min-w-0">
+                                        <div className="flex items-baseline gap-x-1.5 min-w-0">
+                                          <span className="text-sm xl:text-[15px] font-bold leading-snug truncate">
+                                            {player.name}
                                           </span>
-                                        )}
-                                        {player.availabilityWindow && player.availabilityWindow !== 'full' && (
-                                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
-                                            {player.availabilityWindow} only
+                                          {player.gender && (
+                                            <span className={`text-xs font-semibold shrink-0 ${subtleText}`}>
+                                              {player.gender}
+                                            </span>
+                                          )}
+                                        </div>
+                                        {isPractice && player.squadTag && (
+                                          <span
+                                            className={`text-[11px] font-medium truncate max-w-[44%] shrink-0 ${subtleText}`}
+                                          >
+                                            {player.squadTag}
                                           </span>
                                         )}
                                       </div>
-                                      <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
-                                        {formatPlayerHistorySummary(pStat)}
-                                      </span>
+                                      {((!isPractice && player.squadTag) ||
+                                        (player.availabilityWindow && player.availabilityWindow !== 'full')) && (
+                                        <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                          {!isPractice && player.squadTag && (
+                                            <span className={`text-[11px] font-medium truncate max-w-full ${subtleText}`}>
+                                              {player.squadTag}
+                                            </span>
+                                          )}
+                                          {player.availabilityWindow && player.availabilityWindow !== 'full' && (
+                                            <span className="text-[11px] font-bold text-sky-600 dark:text-sky-300 shrink-0">
+                                              {player.availabilityWindow} only
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                      {!isPractice && (
+                                        <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
+                                          {formatPlayerHistorySummary(pStat)}
+                                        </span>
+                                      )}
                                       {player.rsvpNote && (
                                         <span
                                           className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
@@ -939,36 +1206,59 @@ export function LineupTab({
                                     </span>
                                   )}
                                 </button>
-
-                                {!isLineupLocked && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSwapTap(court.id, idx)}
-                                    aria-label={`Swap ${player ? player.name : 'open spot'}`}
-                                    aria-pressed={Boolean(isSwapSelected)}
-                                    className={`w-9 h-9 xl:w-10 xl:h-10 rounded-xl flex items-center justify-center shrink-0 transition ${
-                                      isSwapSelected
-                                        ? 'shadow-sm'
-                                        : isDarkMode
-                                          ? 'text-slate-400 hover:text-white hover:bg-white/10'
-                                          : 'text-slate-400 hover:text-slate-900 hover:bg-white'
-                                    }`}
-                                    style={
-                                      isSwapSelected
-                                        ? isDarkMode
-                                          ? { backgroundColor: theme.accent400, color: theme.accentText }
-                                          : { backgroundColor: theme.dark900, color: theme.accent400 }
-                                        : undefined
-                                    }
-                                  >
-                                    <ArrowLeftRight className="w-4 h-4" />
-                                  </button>
-                                )}
                               </div>
                             </div>
                           );
-                        })}
-                      </div>
+                        };
+
+                        if (isHeadToHead) {
+                          const sideASlots = court.slots.slice(0, sideSize);
+                          const sideBSlots = court.slots.slice(sideSize);
+                          const roundByes =
+                            group.poolName && practiceHasPools
+                              ? getPracticePoolByes(activeTeam, group.poolName, court.timeSlot)
+                              : [];
+                          return (
+                            <div className="relative z-10 flex-1 flex flex-col justify-center">
+                              <div className={`divide-y ${dividerClass}`}>
+                                {sideASlots.map((pid, localIdx) => renderSlotRow(pid, localIdx))}
+                              </div>
+                              <div className="my-0.5 flex items-center gap-2.5 select-none" aria-hidden="true">
+                                <div className={`flex-1 h-px ${isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`} />
+                                <span
+                                  className={`text-[10px] font-extrabold uppercase tracking-[0.18em] ${subtleText}`}
+                                >
+                                  vs
+                                </span>
+                                <div className={`flex-1 h-px ${isDarkMode ? 'bg-slate-800' : 'bg-slate-200'}`} />
+                              </div>
+                              <div className={`divide-y ${dividerClass}`}>
+                                {sideBSlots.map((pid, localIdx) =>
+                                  renderSlotRow(pid, sideSize + localIdx)
+                                )}
+                              </div>
+                              {roundByes.length > 0 && (
+                                <div
+                                  className={`mt-2 pt-2 border-t flex items-baseline justify-between gap-2 text-xs ${borderLineClass}`}
+                                >
+                                  <span className={`text-[11px] font-bold uppercase tracking-wider shrink-0 ${subtleText}`}>
+                                    Bye
+                                  </span>
+                                  <span className={`font-semibold text-right truncate ${subtleText}`}>
+                                    {roundByes.map((b) => b.name).join(', ')}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className={`relative z-10 flex-1 flex flex-col justify-center divide-y ${dividerClass}`}>
+                            {court.slots.map((pid, idx) => renderSlotRow(pid, idx))}
+                          </div>
+                        );
+                      })()
                       )}
                     </div>
                   );
@@ -1086,7 +1376,7 @@ export function LineupTab({
                       }
                     >
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                        <div className="flex items-center gap-x-1.5 min-w-0">
                           <span className="text-[15px] lg:text-sm font-extrabold leading-snug break-words">
                             {sub.name}
                           </span>
@@ -1095,15 +1385,33 @@ export function LineupTab({
                               {sub.gender}
                             </span>
                           )}
-                          {sub.availabilityWindow && sub.availabilityWindow !== 'full' && (
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
-                              {sub.availabilityWindow} only
-                            </span>
-                          )}
                         </div>
-                        <span className={`block text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
-                          {formatPlayerHistorySummary(sStat)}
-                        </span>
+                        {(sub.squadTag ||
+                          (sub.availabilityWindow && sub.availabilityWindow !== 'full')) && (
+                          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                            {sub.squadTag && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
+                                  isDarkMode
+                                    ? 'bg-slate-700/60 text-slate-300'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {sub.squadTag}
+                              </span>
+                            )}
+                            {sub.availabilityWindow && sub.availabilityWindow !== 'full' && (
+                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
+                                {sub.availabilityWindow} only
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {!isPractice && (
+                          <span className={`block text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
+                            {formatPlayerHistorySummary(sStat)}
+                          </span>
+                        )}
                         {sub.rsvpNote && (
                           <span
                             className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
@@ -1171,6 +1479,31 @@ export function LineupTab({
           activeTeam={activeTeam}
           playerStats={playerStats}
           onClose={() => setIsHistoryOpen(false)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+      )}
+
+      {/* PROGRAM MATCHES MODAL */}
+      {isMatchSetupOpen && !isLineupLocked && (
+        <MatchSetupModal
+          activeTeam={activeTeam}
+          inCount={inCount}
+          onApply={configureCourts}
+          onClose={() => setIsMatchSetupOpen(false)}
+          isDarkMode={isDarkMode}
+          theme={theme}
+          ui={ui}
+        />
+      )}
+
+      {/* PRACTICE 3-ROUND POOLS MODAL */}
+      {isPoolsModalOpen && isPractice && !isLineupLocked && applyPracticePools && (
+        <PracticePoolsModal
+          activeTeam={activeTeam}
+          onApplyPools={applyPracticePools}
+          onClose={() => setIsPoolsModalOpen(false)}
           isDarkMode={isDarkMode}
           theme={theme}
           ui={ui}

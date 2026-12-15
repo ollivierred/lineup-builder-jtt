@@ -86,10 +86,10 @@ export function MatchHistoryPlayerDetailView({
   formatBreakdownParts.push(`${stats.timesOut} out`);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div className="flex flex-col">
       <div
-        className={`px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
-          isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200/80 bg-white/70'
+        className={`sticky top-[calc(3.5rem+env(safe-area-inset-top))] lg:top-0 phone-landscape:top-0 z-20 rounded-t-2xl backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0 border-b ${
+          isDarkMode ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200/80 bg-white/95'
         }`}
       >
         <button
@@ -104,7 +104,7 @@ export function MatchHistoryPlayerDetailView({
         <div className="w-12 shrink-0" />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 space-y-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))]">
+      <div className="px-3.5 py-4 space-y-4">
         {/* Player Summary Metrics */}
         <div className={`rounded-2xl overflow-hidden grid grid-cols-2 divide-x ${groupCardBg} ${dividerClass}`}>
           <div className="px-4 py-3.5">

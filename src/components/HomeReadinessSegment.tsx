@@ -16,92 +16,6 @@ interface HomeReadinessSegmentProps {
   surface?: 'dark' | 'light';
 }
 
-function MiniTennisBall({
-  status,
-  accentColor,
-  isLight,
-  dimmed = false
-}: {
-  status: 'in' | 'pending' | 'out';
-  accentColor: string;
-  isLight: boolean;
-  dimmed?: boolean;
-}) {
-  if (status === 'in') {
-    return (
-      <svg
-        className={`w-6 h-6 phone-landscape:w-[18px] phone-landscape:h-[18px] shrink-0 transition-opacity ${
-          dimmed ? 'opacity-45' : ''
-        }`}
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        <circle
-          cx="12"
-          cy="12"
-          r={isLight ? 9.5 : 10}
-          fill={accentColor}
-          stroke={isLight ? '#84A90C' : undefined}
-          strokeWidth={isLight ? '1.1' : undefined}
-        />
-        <path
-          d="M6.4 5.8C9.2 8.7 9.2 15.3 6.4 18.2M17.6 5.8C14.8 8.7 14.8 15.3 17.6 18.2"
-          fill="none"
-          stroke="#0B192C"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  if (status === 'pending') {
-    return (
-      <svg className="w-6 h-6 phone-landscape:w-[18px] phone-landscape:h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-        <circle
-          cx="12"
-          cy="12"
-          r="9.25"
-          fill={isLight ? 'rgba(217, 119, 6, 0.12)' : 'rgba(251, 191, 36, 0.14)'}
-          stroke={isLight ? '#D97706' : '#FBBF24'}
-          strokeWidth="1.6"
-          strokeDasharray="3 2"
-        />
-        <text
-          x="12"
-          y="15.5"
-          textAnchor="middle"
-          fill={isLight ? '#B45309' : '#FCD34D'}
-          fontSize="11"
-          fontWeight="800"
-          fontFamily="system-ui, sans-serif"
-        >
-          ?
-        </text>
-      </svg>
-    );
-  }
-
-  return (
-    <svg className="w-6 h-6 phone-landscape:w-[18px] phone-landscape:h-[18px] shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-      <circle
-        cx="12"
-        cy="12"
-        r="9.25"
-        fill={isLight ? 'rgba(225, 29, 72, 0.06)' : 'rgba(255,255,255,0.04)'}
-        stroke={isLight ? 'rgba(225, 29, 72, 0.45)' : 'rgba(251, 113, 133, 0.45)'}
-        strokeWidth="1.4"
-      />
-      <path
-        d="M8.8 8.8L15.2 15.2M15.2 8.8L8.8 15.2"
-        stroke={isLight ? 'rgba(225, 29, 72, 0.72)' : 'rgba(251, 113, 133, 0.7)'}
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 export function HomeReadinessSegment({
   players,
   courts,
@@ -127,15 +41,11 @@ export function HomeReadinessSegment({
         ? 'Split Hr'
         : `Need ${shortBy} more`;
 
-  const statusSub = isShortPlayers
+  const statusNote = isShortPlayers
     ? `Need ${playableMinPlayers} min`
-    : isCovered
-      ? subsCount > 0
-        ? `+${subsCount} ${subsCount === 1 ? 'sub' : 'subs'}`
-        : `${inCount} IN`
-      : isSplitHourPlayable
-        ? '1D + 1S / hr'
-        : `${pendingCount} waiting`;
+    : isSplitHourPlayable && !isCovered
+      ? '1D + 1S / hr'
+      : '';
 
   const statusTone = isLight
     ? isShortPlayers
@@ -151,74 +61,110 @@ export function HomeReadinessSegment({
 
   const assignedPlayerIds = new Set<string>();
   for (const c of courts) {
+    if (c.isDefaulted) continue;
     for (const pid of c.slots) {
       if (pid) assignedPlayerIds.add(pid);
     }
   }
 
-  const getPlayerSortRank = (p: Player): number => {
-    if (p.status === 'in') return assignedPlayerIds.has(p.id) ? 0 : 1;
-    if (p.status === 'pending') return 2;
-    return 3;
-  };
-  const sortedPlayers = [...players].sort((a, b) => getPlayerSortRank(a) - getPlayerSortRank(b));
-  const visiblePlayers = sortedPlayers.slice(0, 12);
-  const overflowCount = Math.max(0, sortedPlayers.length - visiblePlayers.length);
+  const playingCount = players.filter((p) => p.status === 'in' && assignedPlayerIds.has(p.id)).length;
+  const hasLineupAssigned = playingCount > 0;
+  const primaryInCount = hasLineupAssigned ? playingCount : inCount;
+  const benchInCount = hasLineupAssigned ? Math.max(0, inCount - playingCount) : 0;
+  const effectiveSubsCount = hasLineupAssigned ? benchInCount : subsCount;
+  const totalRoster = Math.max(1, players.length);
 
-  const mutedLabel = isLight ? 'text-slate-500' : 'text-slate-400';
+  const primaryLegendText = isLight ? 'text-slate-900' : 'text-white';
+  const mutedLabel = isLight ? 'text-slate-600' : 'text-slate-300';
   const dividerBorder = isLight ? 'border-slate-200' : 'border-white/10';
 
-  const renderBallRow = () => (
-    <div className="flex flex-wrap items-center gap-1.5 phone-landscape:gap-1">
-      {visiblePlayers.map((p) => {
-        const isUnusedIn = p.status === 'in' && !assignedPlayerIds.has(p.id);
-        return (
-          <span
-            key={p.id}
-            title={`${p.name} — ${
-              p.status === 'in'
-                ? isUnusedIn
-                  ? 'IN (Bench / Sub)'
-                  : 'IN (In Lineup)'
-                : p.status === 'pending'
-                  ? 'Pending'
-                  : 'OUT'
-            }`}
-            className="inline-flex transition-transform group-hover:scale-105"
-          >
-            <MiniTennisBall
-              status={p.status}
-              accentColor={theme.accent400}
-              isLight={isLight}
-              dimmed={isUnusedIn}
-            />
-          </span>
-        );
-      })}
-      {overflowCount > 0 && (
-        <span className={`text-[11px] font-bold pl-0.5 tabular-nums ${mutedLabel}`}>
-          +{overflowCount}
-        </span>
-      )}
-    </div>
-  );
+  const segments = [
+    {
+      key: 'playing',
+      count: primaryInCount,
+      label: hasLineupAssigned ? 'Playing' : 'In',
+      color: isLight ? '#65A30D' : theme.accent400
+    },
+    {
+      key: 'subs',
+      count: benchInCount,
+      label: benchInCount === 1 ? 'Sub' : 'Subs',
+      color: isLight ? 'rgba(101, 163, 13, 0.42)' : 'rgba(196, 230, 45, 0.48)'
+    },
+    {
+      key: 'pending',
+      count: pendingCount,
+      label: 'Pending',
+      color: isLight ? '#D97706' : '#FBBF24'
+    },
+    {
+      key: 'out',
+      count: outCount,
+      label: 'Out',
+      color: isLight ? 'rgba(225, 29, 72, 0.58)' : 'rgba(251, 113, 133, 0.65)'
+    }
+  ];
+  const nonZero = segments.filter((s) => s.count > 0);
 
   return (
     <div className={`border-t pt-3.5 phone-landscape:pt-2.5 ${dividerBorder}`}>
-      {/* AVAILABILITY STATUS + FULL-WIDTH BALL RACK */}
       <button
         type="button"
         onClick={onOpenCheckIn}
-        aria-label={`Player availability: ${inCount} in, ${pendingCount} pending, ${outCount} out`}
-        className="block w-full text-left space-y-2 phone-landscape:space-y-1.5 group"
+        aria-label={`Player attendance: ${primaryInCount} ${hasLineupAssigned ? 'playing' : 'in'}, ${effectiveSubsCount} subs, ${pendingCount} pending, ${outCount} out`}
+        className="block w-full text-left space-y-2.5 phone-landscape:space-y-2 group"
       >
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className={`text-xs font-black uppercase tracking-wider ${statusTone}`}>
-            {statusHeadline}
-          </span>
-          <span className={`text-xs font-semibold tabular-nums ${mutedLabel}`}>{statusSub}</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+            <span className={`text-sm font-black uppercase tracking-wider ${statusTone}`}>
+              {statusHeadline}
+            </span>
+            {statusNote && (
+              <span className={`text-sm font-semibold tabular-nums ${mutedLabel}`}>
+                {statusNote}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+            {nonZero.length > 0 ? (
+              nonZero.map((seg) => (
+                <span
+                  key={seg.key}
+                  className="inline-flex items-center gap-1.5 text-sm font-bold tabular-nums leading-tight"
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: seg.color }}
+                  />
+                  <span className={primaryLegendText}>{seg.count}</span>
+                  <span className={`font-semibold ${mutedLabel}`}>{seg.label}</span>
+                </span>
+              ))
+            ) : (
+              <span className={`text-sm font-semibold tabular-nums ${mutedLabel}`}>
+                0 Players
+              </span>
+            )}
+          </div>
         </div>
-        {renderBallRow()}
+
+        <div
+          className={`h-3 w-full rounded-full overflow-hidden flex gap-0.5 ${
+            isLight ? 'bg-slate-200/80' : 'bg-white/10'
+          }`}
+        >
+          {nonZero.map((seg) => (
+            <div
+              key={seg.key}
+              style={{
+                width: `${(seg.count / totalRoster) * 100}%`,
+                backgroundColor: seg.color
+              }}
+              className="h-full first:rounded-l-full last:rounded-r-full transition-all"
+            />
+          ))}
+        </div>
       </button>
     </div>
   );

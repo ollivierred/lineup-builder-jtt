@@ -2,21 +2,41 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent, TouchEvent as ReactTouchEvent } from 'react';
 import type {
   AppTheme,
+  ArchivedSeason,
   CheckInSubTab,
   Court,
   ExportMessageMode,
   ExportSubTab,
   HomeNudge,
+  MatchHistoryEntry,
   Player,
   SeasonRecord,
   StepId,
   Team,
   UiStyles
 } from '../types';
-import { getPlayerName, getTeamCoverageMetrics } from '../utils/teamHelpers';
+import {
+  formatLoggedAttribution,
+  getMergedArchivedSeasons,
+  getPlayerName,
+  getShortCoachName,
+  getTeamCoverageMetrics,
+  isLoggedByOtherCoach,
+  isTeamInOffseason,
+  isTeamInPracticeMode,
+  splitCourtSides
+} from '../utils/teamHelpers';
+import {
+  PRACTICE_ROUND_SLOTS,
+  formatPracticeRoundStamp,
+  formatPracticeScheduleLine,
+  getPracticePoolNames,
+  hasPracticePoolStructure
+} from '../utils/practicePools';
 import { HomeReadinessSegment } from './HomeReadinessSegment';
 import { MobileDashboardLineup } from './MobileDashboardLineup';
 import {
+  Archive,
   ArrowRight,
   Calendar,
   Check,
@@ -26,7 +46,8 @@ import {
   Info,
   LayoutGrid,
   Lock,
-  RotateCcw
+  RotateCcw,
+  Sparkles
 } from './Icons';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
@@ -41,11 +62,19 @@ interface HomeTabProps {
   isTeamLogged: boolean;
   isDetailsLocked: boolean;
   sessionLoggedTeamIds: Set<string>;
+  loggedMatchByTeamId?: Record<string, MatchHistoryEntry>;
+  currentUserUid?: string | null;
   doublesCourts: Court[];
   singlesCourts: Court[];
   subs: Player[];
   homeNudge: HomeNudge | null;
   openResetConfirmModal: () => void;
+  openArchiveSeasonModal?: () => void;
+  onStartNewSeason?: (teamId: string) => void;
+  isPracticeMode?: boolean;
+  onTogglePracticeMode?: (enable: boolean) => void;
+  openPastSeasons?: () => void;
+  workspaceArchivedSeasons?: ArchivedSeason[];
   logActiveTeamFromScorecard: () => void;
   navigateStep: (step: StepId) => void;
   setCheckInSubTab: (tab: CheckInSubTab) => void;
@@ -77,6 +106,8 @@ interface TeamDashboardStatus {
   isCovered: boolean;
   isSplitHourPlayable: boolean;
   isLogged: boolean;
+  isOffseason: boolean;
+  isPractice: boolean;
   isReady: boolean;
   isPendingBadge: boolean;
   statusLabel: string;
@@ -97,21 +128,54 @@ function getPlayerInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-function getTeamDashboardStatus(team: Team, sessionLoggedTeamIds: Set<string>): TeamDashboardStatus {
+function getTeamDashboardStatus(
+  team: Team,
+  sessionLoggedTeamIds: Set<string>,
+  loggedMatchByTeamId?: Record<string, MatchHistoryEntry>,
+  currentUserUid?: string | null
+): TeamDashboardStatus {
   const m = getTeamCoverageMetrics(team);
-  const hasDetails = Boolean(
-    team.matchInfo.date.trim() && team.matchInfo.opponent.trim() && team.matchInfo.location.trim()
-  );
+  const isOffseason = isTeamInOffseason(team);
+  const isPractice = isTeamInPracticeMode(team);
+  const hasDetails = isPractice
+    ? true
+    : Boolean(
+        team.matchInfo.date.trim() && team.matchInfo.opponent.trim() && team.matchInfo.location.trim()
+      );
   const checkInDone = team.players.length > 0 && m.pendingCount === 0;
   const lineupDone = m.totalMatches > 0 && m.filledMatches === m.totalMatches;
-  const isLogged = sessionLoggedTeamIds.has(team.id);
-  const isReady = m.isPlayable && checkInDone && lineupDone;
+  const loggedMatch = loggedMatchByTeamId?.[team.id] || null;
+  const isLogged =
+    !isOffseason && !isPractice && (sessionLoggedTeamIds.has(team.id) || Boolean(loggedMatch));
+  const isReady = !isOffseason && m.isPlayable && checkInDone && lineupDone;
 
   let statusLabel = 'Needs Details';
   let isPendingBadge = false;
 
-  if (isLogged) {
-    statusLabel = 'Match Logged';
+  if (isOffseason) {
+    statusLabel = 'Off-Season';
+  } else if (isPractice) {
+    if (m.isShortPlayers) {
+      const shortBy = Math.max(0, m.playableMinPlayers - m.inCount);
+      statusLabel = `Short ${shortBy} Player${shortBy === 1 ? '' : 's'}`;
+    } else if (isReady) {
+      statusLabel = m.isSplitHourPlayable ? 'Split Hr Ready' : 'Practice Ready';
+    } else if (m.pendingCount > 0) {
+      statusLabel = `${m.pendingCount} Pending`;
+      isPendingBadge = true;
+    } else if (m.openSlots > 0) {
+      const openMatches = Math.max(1, m.totalMatches - m.filledMatches);
+      statusLabel = `${openMatches} Open Court${openMatches === 1 ? '' : 's'}`;
+    } else {
+      statusLabel = 'Practice Mode';
+    }
+  } else if (isLogged) {
+    if (isLoggedByOtherCoach(loggedMatch, currentUserUid)) {
+      const byName = loggedMatch?.loggedByName ? getShortCoachName(loggedMatch.loggedByName) : 'Coach';
+      statusLabel = `Logged · ${byName}`;
+    } else {
+      statusLabel = 'Match Logged';
+    }
   } else if (m.isShortPlayers) {
     const shortBy = Math.max(0, m.playableMinPlayers - m.inCount);
     statusLabel = `Short ${shortBy} Player${shortBy === 1 ? '' : 's'}`;
@@ -137,10 +201,12 @@ function getTeamDashboardStatus(team: Team, sessionLoggedTeamIds: Set<string>): 
     standardMinPlayers: m.standardMinPlayers,
     playableMinPlayers: m.playableMinPlayers,
     hasDetails,
-    isShortPlayers: m.isShortPlayers,
+    isShortPlayers: !isOffseason && m.isShortPlayers,
     isCovered: m.isStandardCovered,
     isSplitHourPlayable: m.isSplitHourPlayable,
     isLogged,
+    isOffseason,
+    isPractice,
     isReady,
     isPendingBadge,
     statusLabel
@@ -199,11 +265,19 @@ export function HomeTab({
   isTeamLogged,
   isDetailsLocked,
   sessionLoggedTeamIds,
+  loggedMatchByTeamId,
+  currentUserUid,
   doublesCourts,
   singlesCourts,
   subs,
   homeNudge,
   openResetConfirmModal,
+  openArchiveSeasonModal,
+  onStartNewSeason,
+  isPracticeMode = false,
+  onTogglePracticeMode,
+  openPastSeasons,
+  workspaceArchivedSeasons,
   logActiveTeamFromScorecard,
   navigateStep,
   setCheckInSubTab,
@@ -232,18 +306,31 @@ export function HomeTab({
   const m = activeTeam.matchInfo;
   const { cardSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
 
+  const displayTeams = useMemo(
+    () => (isPracticeMode ? [activeTeam] : teams),
+    [isPracticeMode, activeTeam, teams]
+  );
+  const allArchivedSeasons = useMemo(
+    () => getMergedArchivedSeasons(workspaceArchivedSeasons, teams),
+    [workspaceArchivedSeasons, teams]
+  );
+
   const teamStatuses = useMemo(
-    () => teams.map((t) => getTeamDashboardStatus(t, sessionLoggedTeamIds)),
-    [teams, sessionLoggedTeamIds]
+    () =>
+      displayTeams.map((t) =>
+        getTeamDashboardStatus(t, sessionLoggedTeamIds, loggedMatchByTeamId, currentUserUid)
+      ),
+    [displayTeams, sessionLoggedTeamIds, loggedMatchByTeamId, currentUserUid]
   );
 
   const activeStatus =
     teamStatuses.find((s) => s.team.id === activeTeam.id) ||
-    getTeamDashboardStatus(activeTeam, sessionLoggedTeamIds);
+    getTeamDashboardStatus(activeTeam, sessionLoggedTeamIds, loggedMatchByTeamId, currentUserUid);
+  const activeLoggedMatch = loggedMatchByTeamId?.[activeTeam.id] || null;
 
   const activeTeamIndex = Math.max(
     0,
-    teams.findIndex((t) => t.id === activeTeam.id)
+    displayTeams.findIndex((t) => t.id === activeTeam.id)
   );
   const activePalette = TEAM_CARD_PALETTES[activeTeamIndex % TEAM_CARD_PALETTES.length];
 
@@ -379,7 +466,52 @@ export function HomeTab({
     navigateStep(3);
   };
 
+  const formatOffseasonSubtitle = (team: Team): string => {
+    const latest = team.archivedSeasons?.[0];
+    if (!latest) {
+      return `Off-Season · ${team.players.length} players saved`;
+    }
+    const { wins, losses, ties, total } = latest.record;
+    const recPart =
+      wins + losses + ties > 0
+        ? ` · ${wins}-${losses}${ties > 0 ? `-${ties}` : ''}`
+        : total > 0
+          ? ` · ${total} ${total === 1 ? 'match' : 'matches'}`
+          : '';
+    return `${latest.label} archived${recPart} · ${team.players.length} players saved`;
+  };
+
+  const formatCardSubtitle = (
+    team: Team,
+    isOffseason: boolean,
+    isPractice: boolean,
+    includeLocation = false
+  ): string => {
+    const tm = team.matchInfo;
+    if (isOffseason && !tm.opponent.trim() && !tm.date.trim()) {
+      return formatOffseasonSubtitle(team);
+    }
+    const locSuffix = includeLocation && tm.location.trim() ? ` · ${tm.location.trim()}` : '';
+    if (isPractice) {
+      const label = tm.opponent.trim() || '3-Round Matchplay';
+      return `${label} · ${tm.date || formatPracticeScheduleLine(team)}${locSuffix}`;
+    }
+    return `vs ${tm.opponent || 'Opponent TBD'} · ${tm.date || 'Date TBD'}${locSuffix}`;
+  };
+
   const getSmartNextStep = (s: TeamDashboardStatus) => {
+    if (s.isOffseason) {
+      if (isWorkspaceOwner && onStartNewSeason) {
+        return {
+          label: 'Start New Season',
+          run: () => onStartNewSeason(s.team.id)
+        };
+      }
+      return {
+        label: 'Past Seasons',
+        run: () => (openPastSeasons ? openPastSeasons() : goSeasonHistory())
+      };
+    }
     if (s.isLogged) {
       return {
         label: 'Match History',
@@ -394,7 +526,7 @@ export function HomeTab({
     }
     if (!isWorkspaceOwner && s.isShortPlayers) {
       return {
-        label: 'Match Info',
+        label: 'Match Details',
         run: () => openMatchDayInfoForTeam(s.team.id)
       };
     }
@@ -406,7 +538,7 @@ export function HomeTab({
     }
     if (!s.hasDetails) {
       return {
-        label: isWorkspaceOwner ? 'Match Details' : 'Match Info',
+        label: 'Match Details',
         run: () => goMatchDetails(s.team.id)
       };
     }
@@ -433,49 +565,98 @@ export function HomeTab({
     navigateStep(homeNudge.step);
   };
 
-  const primaryAction = isTeamLogged
+  const loggedBannerText = activeLoggedMatch
+    ? formatLoggedAttribution(activeLoggedMatch, currentUserUid)
+    : 'Match logged';
+  const latestActiveArchive = activeTeam.archivedSeasons?.[0] || null;
+
+  const primaryAction = activeStatus.isOffseason
     ? isWorkspaceOwner
       ? {
-          text: 'Match logged — ready for the next match?',
-          cta: 'Reset',
-          icon: 'reset' as const,
+          text: latestActiveArchive
+            ? `${latestActiveArchive.label} archived — roster & parent contacts are saved.`
+            : 'Paused in Off-Season — roster & parent contacts are saved.',
+          cta: 'Start New Season',
+          icon: 'arrow' as const,
           isDestructive: false,
-          onClick: openResetConfirmModal
+          onClick: () => {
+            if (onStartNewSeason) onStartNewSeason(activeTeam.id);
+            else goMatchDetails();
+          }
         }
       : {
-          text: 'Match logged — synced for Head Coach',
-          cta: 'History',
+          text: latestActiveArchive
+            ? `${latestActiveArchive.label} season archived — view stats anytime.`
+            : 'Team is paused for the Off-Season.',
+          cta: 'Past Seasons',
           icon: 'arrow' as const,
           isDestructive: false,
-          onClick: goSeasonHistory
+          onClick: () => (openPastSeasons ? openPastSeasons() : goSeasonHistory())
         }
-    : activeStatus.isShortPlayers
-      ? {
-          text: `${activeTeam.name} is short ${activeStatus.playableMinPlayers - inCount} player${
-            activeStatus.playableMinPlayers - inCount === 1 ? '' : 's'
-          }`,
-          cta: 'Roster',
-          icon: 'arrow' as const,
-          isDestructive: true,
-          onClick: () => goCheckInPlayers()
-        }
-      : homeNudge
+    : isTeamLogged
+      ? isWorkspaceOwner
         ? {
-            text: homeNudge.text,
-            cta: homeNudge.action,
-            icon: homeNudge.logNow ? ('none' as const) : ('arrow' as const),
+            text: `${loggedBannerText} — ready for the next match?`,
+            cta: 'Reset',
+            icon: 'reset' as const,
             isDestructive: false,
-            onClick: handleNudgeClick
+            onClick: openResetConfirmModal
           }
         : {
-            text: 'Lineup is full — ready to play',
-            cta: 'Scorecard',
-            icon: 'scorecard' as const,
+            text: activeLoggedMatch
+              ? `${loggedBannerText} — synced for Head Coach`
+              : 'Match logged — synced for Head Coach',
+            cta: 'History',
+            icon: 'arrow' as const,
             isDestructive: false,
-            onClick: () => goScorecard()
-          };
+            onClick: goSeasonHistory
+          }
+      : activeStatus.isShortPlayers
+        ? {
+            text: `${activeTeam.name} is short ${activeStatus.playableMinPlayers - inCount} player${
+              activeStatus.playableMinPlayers - inCount === 1 ? '' : 's'
+            }`,
+            cta: 'Roster',
+            icon: 'arrow' as const,
+            isDestructive: true,
+            onClick: () => goCheckInPlayers()
+          }
+        : homeNudge
+          ? {
+              text: homeNudge.text,
+              cta: homeNudge.action,
+              icon: homeNudge.logNow ? ('none' as const) : ('arrow' as const),
+              isDestructive: false,
+              onClick: handleNudgeClick
+            }
+          : {
+              text: activeStatus.isPractice
+                ? 'Practice courts set — scores stay off JTT record'
+                : 'Lineup is full — ready to play',
+              cta: 'Scorecard',
+              icon: 'scorecard' as const,
+              isDestructive: false,
+              onClick: () => goScorecard()
+            };
 
-  const orderedCourts = [...doublesCourts, ...singlesCourts];
+  const orderedCourts = activeStatus.isPractice
+    ? hasPracticePoolStructure(activeTeam)
+      ? [
+          ...getPracticePoolNames(activeTeam).flatMap((poolName) =>
+            PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+              activeTeam.courts.filter(
+                (c) => (c.poolName || '').trim() === poolName && c.timeSlot === slot
+              )
+            )
+          ),
+          ...PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+            activeTeam.courts.filter((c) => !c.poolName?.trim() && c.timeSlot === slot)
+          )
+        ]
+      : PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+          activeTeam.courts.filter((c) => c.timeSlot === slot)
+        )
+    : [...doublesCourts, ...singlesCourts];
 
   const readinessProps = {
     players: activeTeam.players,
@@ -493,27 +674,43 @@ export function HomeTab({
   };
 
   const renderHeroPrimaryCta = () => (
-    <button
-      type="button"
-      onClick={primaryAction.onClick}
-      className={`min-h-[40px] px-4 py-2 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition active:scale-[0.98] ${
-        primaryAction.isDestructive
-          ? 'bg-rose-500 hover:bg-rose-600 text-white'
-          : 'hover:brightness-95'
-      }`}
-      style={
-        primaryAction.isDestructive
-          ? undefined
-          : isDarkMode
-            ? { backgroundColor: theme.accent400, color: theme.accentText }
-            : { backgroundColor: theme.dark900, color: theme.accent400 }
-      }
-    >
-      {primaryAction.icon === 'reset' && <RotateCcw className="w-3.5 h-3.5" />}
-      {primaryAction.icon === 'scorecard' && <ClipboardList className="w-3.5 h-3.5" />}
-      <span>{primaryAction.cta}</span>
-      {primaryAction.icon === 'arrow' && <ArrowRight className="w-3.5 h-3.5" />}
-    </button>
+    <div className="flex items-center gap-2 shrink-0">
+      {activeStatus.isOffseason && isWorkspaceOwner && onTogglePracticeMode && (
+        <button
+          type="button"
+          onClick={() => onTogglePracticeMode(true)}
+          className={`min-h-[40px] px-3.5 py-2 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 border transition active:scale-[0.98] ${
+            isDarkMode
+              ? 'border-teal-400/40 bg-teal-500/15 hover:bg-teal-500/25 text-teal-200'
+              : 'border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Practice</span>
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={primaryAction.onClick}
+        className={`min-h-[40px] px-4 py-2 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition active:scale-[0.98] ${
+          primaryAction.isDestructive
+            ? 'bg-rose-500 hover:bg-rose-600 text-white'
+            : 'hover:brightness-95'
+        }`}
+        style={
+          primaryAction.isDestructive
+            ? undefined
+            : isDarkMode
+              ? { backgroundColor: theme.accent400, color: theme.accentText }
+              : { backgroundColor: theme.dark900, color: theme.accent400 }
+        }
+      >
+        {primaryAction.icon === 'reset' && <RotateCcw className="w-3.5 h-3.5" />}
+        {primaryAction.icon === 'scorecard' && <ClipboardList className="w-3.5 h-3.5" />}
+        <span>{primaryAction.cta}</span>
+        {primaryAction.icon === 'arrow' && <ArrowRight className="w-3.5 h-3.5" />}
+      </button>
+    </div>
   );
 
   const renderOrderOfPlayCard = (extraClassName: string) => (
@@ -530,6 +727,18 @@ export function HomeTab({
         </button>
       </div>
 
+      {activeStatus.isPractice && (
+        <div
+          className={`px-5 py-2.5 border-b ${borderLineClass} ${
+            isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/75'
+          }`}
+        >
+          <div className="text-xs font-extrabold tabular-nums">
+            {formatPracticeScheduleLine(activeTeam)}
+          </div>
+        </div>
+      )}
+
       {orderedCourts.length === 0 ? (
         <div className="p-8 text-center space-y-3">
           <p className={`text-sm font-semibold ${subtleText}`}>
@@ -542,7 +751,20 @@ export function HomeTab({
       ) : (
         <div className={`divide-y ${dividerClass}`}>
           {orderedCourts.map((court) => {
-            const courtTime = court.timeSlot === '1st Hr' ? m.doublesTime : m.singlesTime;
+            const courtTime = activeStatus.isPractice
+              ? ''
+              : court.timeSlot === '1st Hr'
+                ? m.doublesTime
+                : court.timeSlot === '2nd Hr'
+                  ? m.singlesTime
+                  : court.roundTime?.trim() || '';
+            const courtTitle =
+              activeStatus.isPractice && court.poolName?.trim()
+                ? `${court.poolName.trim()} · ${court.label}`
+                : court.label;
+            const roundTag = activeStatus.isPractice
+              ? formatPracticeRoundStamp(activeTeam, court.timeSlot, court)
+              : courtTime;
             const slotNames = court.slots.map((pid) => getPlayerName(activeTeam, pid));
             const firstOpenIdx = court.slots.findIndex((pid) => !pid);
             const isFilled = court.slots.length > 0 && firstOpenIdx === -1;
@@ -596,13 +818,13 @@ export function HomeTab({
                     />
                   </div>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-sm font-extrabold tracking-tight">
-                        {court.label}
+                        {courtTitle}
                       </span>
-                      {courtTime && (
+                      {roundTag && (
                         <span className={`text-xs font-semibold tabular-nums ${subtleText}`}>
-                          - {courtTime}
+                          - {roundTag}
                         </span>
                       )}
                     </div>
@@ -616,20 +838,31 @@ export function HomeTab({
                       </div>
                     ) : (
                       <div className="flex flex-wrap items-baseline gap-x-1.5 text-sm font-bold leading-snug mt-0.5">
-                        {slotNames.map((name, sIdx) => (
-                          <span key={sIdx} className="inline-flex items-baseline gap-x-1.5 max-w-full">
-                            <span
-                              className={`whitespace-nowrap truncate ${
-                                name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'
-                              }`}
-                            >
-                              {name || '+ Open Spot'}
+                        {(() => {
+                          const { isHeadToHead, sideSize } = splitCourtSides(court, activeTeam);
+                          return slotNames.map((name, sIdx) => (
+                            <span key={sIdx} className="inline-flex items-baseline gap-x-1.5 max-w-full">
+                              <span
+                                className={`whitespace-nowrap truncate ${
+                                  name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                                }`}
+                              >
+                                {name || '+ Open Spot'}
+                              </span>
+                              {sIdx < slotNames.length - 1 && (
+                                <span
+                                  className={`shrink-0 ${
+                                    isHeadToHead && sIdx === sideSize - 1
+                                      ? `text-xs font-black uppercase tracking-wide ${subtleText}`
+                                      : `font-normal ${subtleText}`
+                                  }`}
+                                >
+                                  {isHeadToHead && sIdx === sideSize - 1 ? 'vs' : '/'}
+                                </span>
+                              )}
                             </span>
-                            {sIdx < slotNames.length - 1 && (
-                              <span className={`font-normal shrink-0 ${subtleText}`}>/</span>
-                            )}
-                          </span>
-                        ))}
+                          ));
+                        })()}
                       </div>
                     )}
                   </div>
@@ -751,6 +984,14 @@ export function HomeTab({
   };
 
   const getStatusBadgeStyle = (s: TeamDashboardStatus) => {
+    if (s.isOffseason) {
+      return {
+        tone: 'offseason' as const,
+        pillClass: 'border-sky-300/45 bg-sky-400/16 text-sky-100',
+        iconBg: '#38BDF8',
+        iconColor: '#0B192C'
+      };
+    }
     const isComplete = s.isLogged || (s.isReady && s.hasDetails);
     if (isComplete) {
       return {
@@ -862,20 +1103,35 @@ export function HomeTab({
       {/* ================================================================ */}
       {/* PHONE & TABLET DASHBOARD (< lg)                                  */}
       {/* ================================================================ */}
-      <div className="lg:hidden space-y-5 phone-landscape:space-y-4">
-        {/* YOUR TEAMS — HORIZONTAL FEATURED CARDS CAROUSEL */}
+      <div className="lg:hidden space-y-4 phone-landscape:space-y-3.5">
+        {/* YOUR TEAMS / CLUB PRACTICE — FEATURED CARD(S) */}
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-base font-extrabold tracking-tight">Your Teams</h3>
+            <h3 className="text-base font-extrabold tracking-tight">
+              {isPracticeMode ? 'Club Practice' : 'Your Teams'}
+            </h3>
             {isWorkspaceOwner && (
-              <button
-                type="button"
-                onClick={openResetConfirmModal}
-                className={`min-h-[44px] px-2 -mr-2 text-xs font-bold transition inline-flex items-center gap-1 hover:opacity-80 ${subtleText}`}
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset</span>
-              </button>
+              <div className="flex items-center gap-1 -mr-1">
+                {isPracticeMode && onTogglePracticeMode && (
+                  <button
+                    type="button"
+                    onClick={() => onTogglePracticeMode(false)}
+                    className={`min-h-[40px] px-2.5 text-xs font-bold transition inline-flex items-center gap-1 hover:opacity-80 ${
+                      isDarkMode ? 'text-teal-300' : 'text-teal-700'
+                    }`}
+                  >
+                    <span>Exit Practice</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={openResetConfirmModal}
+                  className={`min-h-[44px] px-2 text-xs font-bold transition inline-flex items-center gap-1 hover:opacity-80 ${subtleText}`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -888,7 +1144,7 @@ export function HomeTab({
             onClickCapture={handleCarouselClickCapture}
             onScroll={handleCarouselScroll}
             className={`flex gap-3.5 overflow-x-auto snap-x snap-mandatory no-scrollbar py-1.5 ${
-              teams.length > 1
+              displayTeams.length > 1
                 ? '-mx-3.5 px-3.5 scroll-px-3.5 md:-mx-6 md:px-6 md:scroll-px-6'
                 : ''
             }`}
@@ -936,8 +1192,8 @@ export function HomeTab({
                       ? `Open ${smartNextStep.label} for ${s.team.name}`
                       : `Select ${s.team.name}`
                   }
-                  className={`relative overflow-hidden rounded-[26px] p-5 text-white select-none cursor-pointer transition-all active:scale-[0.99] flex flex-col justify-between ${
-                    teams.length === 1
+                  className={`relative overflow-hidden rounded-[24px] p-4 text-white select-none cursor-pointer transition-all active:scale-[0.99] flex flex-col justify-between ${
+                    displayTeams.length === 1
                       ? 'w-full'
                       : 'w-[calc(100%-2.25rem)] max-w-[330px] md:w-[48%] md:max-w-[360px] phone-landscape:w-[56%] shrink-0 snap-start'
                   } ${
@@ -956,10 +1212,14 @@ export function HomeTab({
                   <div className="relative z-10 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className="h-8 px-3.5 rounded-full border border-white/18 bg-white/8 inline-flex items-center text-[11px] font-extrabold uppercase tracking-[0.08em] shrink-0"
-                        style={{ color: theme.accent400 }}
+                        className={`h-8 px-3.5 rounded-full border inline-flex items-center text-[11px] font-extrabold uppercase tracking-[0.08em] shrink-0 ${
+                          s.isPractice
+                            ? 'border-teal-300/45 bg-teal-400/18 text-teal-100'
+                            : 'border-white/18 bg-white/8'
+                        }`}
+                        style={s.isPractice ? undefined : { color: theme.accent400 }}
                       >
-                        {tm.homeAway || 'Home'}
+                        {s.isOffseason ? 'Paused' : s.isPractice ? 'Practice' : tm.homeAway || 'Home'}
                       </span>
 
                       {(() => {
@@ -972,7 +1232,9 @@ export function HomeTab({
                               className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
                               style={{ backgroundColor: badge.iconBg, color: badge.iconColor }}
                             >
-                              {badge.tone === 'ready' ? (
+                              {badge.tone === 'offseason' ? (
+                                <Archive className="w-3 h-3" />
+                              ) : badge.tone === 'ready' ? (
                                 <Check className="w-3 h-3" />
                               ) : badge.tone === 'short' ? (
                                 <Info className="w-3 h-3" />
@@ -1005,24 +1267,24 @@ export function HomeTab({
                   </div>
 
                   {/* TEAM NAME & MATCH SUBTITLE */}
-                  <div className="relative z-10 mt-4 space-y-1">
+                  <div className="relative z-10 mt-3 space-y-0.5">
                     <div className="flex items-center gap-2 min-w-0">
-                      <h4 className="text-[22px] font-extrabold tracking-tight leading-tight truncate">
+                      <h4 className="text-[21px] font-extrabold tracking-tight leading-tight truncate">
                         {s.team.name}
                       </h4>
                     </div>
                     <p className="text-xs font-medium text-white/75 truncate tabular-nums">
-                      vs {tm.opponent || 'Opponent TBD'} · {tm.date || 'Date TBD'}
+                      {formatCardSubtitle(s.team, s.isOffseason, s.isPractice, true)}
                     </p>
                   </div>
 
                   {/* OVERLAPPING ROSTER STACK */}
-                  <div className="relative z-10 mt-4 flex items-center">
+                  <div className="relative z-10 mt-3 flex items-center">
                     {renderRosterInitialsStack(s.team, () => goCheckInPlayers(s.team.id), isSelected)}
                   </div>
 
                   {/* DIVIDER */}
-                  <div className="relative z-10 my-4 border-t border-white/12" />
+                  <div className="relative z-10 my-3 border-t border-white/12" />
 
                   {/* BOTTOM DUAL PILL ACTIONS */}
                   <div
@@ -1103,9 +1365,9 @@ export function HomeTab({
             })}
           </div>
 
-          {teams.length > 1 && (
+          {displayTeams.length > 1 && (
             <div className="flex items-center justify-center gap-1.5 pt-0.5" aria-label="Team pages">
-              {teams.map((t) => {
+              {displayTeams.map((t) => {
                 const isSelected = t.id === activeTeam.id;
                 return (
                   <button
@@ -1133,57 +1395,42 @@ export function HomeTab({
           )}
         </section>
 
-        {/* ACTIVE MATCH OVERVIEW & ORDER OF PLAY (REFERENCE LOWER SECTION) */}
-        <section className="space-y-3 pt-1">
-          <div className="flex items-baseline gap-2 min-w-0">
-            <h3 className="text-base font-extrabold tracking-tight shrink-0">Match Overview</h3>
-            <span className={`text-xs font-semibold truncate ${subtleText}`}>{activeTeam.name}</span>
-          </div>
+        {/* ACTIVE SQUAD READINESS & NEXT STEP CARD */}
+        <section
+          className={`rounded-[24px] border shadow-xs p-4 space-y-3 ${cardSurface}`}
+        >
+          <div className="flex items-center justify-between gap-2 text-sm tabular-nums">
+            <div className="min-w-0 flex items-center gap-1.5">
+              <h3 className="text-base font-extrabold tracking-tight truncate">Roll Call</h3>
+              {isDetailsLocked && <Lock className={`w-3.5 h-3.5 shrink-0 ${subtleText}`} />}
+            </div>
 
-          {/* ACTIVE SQUAD READINESS & NEXT STEP CARD */}
-          <div
-            className={`rounded-[24px] border shadow-xs p-4 sm:p-5 space-y-3.5 ${cardSurface}`}
-          >
-            <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-              <div className="min-w-0 flex items-center gap-1.5 font-bold truncate">
-                <span
-                  className="font-extrabold"
-                  style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-                >
-                  {m.homeAway || 'Home'}
-                </span>
-                <span className={subtleText}>·</span>
-                <span className="truncate">{m.date || 'Date TBD'}</span>
-                {m.location && (
-                  <>
-                    <span className={subtleText}>·</span>
-                    <span className={`truncate ${subtleText}`}>{m.location}</span>
-                  </>
-                )}
-                {isDetailsLocked && <Lock className={`w-3 h-3 shrink-0 ${subtleText}`} />}
-              </div>
-
+            {activeStatus.isPractice ? (
+              <span className={`font-bold shrink-0 tabular-nums ${subtleText}`}>
+                {activeTeam.players.length} Players
+              </span>
+            ) : (
               <button
                 type="button"
                 onClick={goSeasonHistory}
                 className={`inline-flex items-center gap-1 font-bold shrink-0 hover:opacity-80 transition ${subtleText}`}
               >
                 <span>Season {seasonSummary}</span>
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-4 h-4" />
               </button>
-            </div>
+            )}
+          </div>
 
-            <HomeReadinessSegment
-              {...readinessProps}
-              surface={isDarkMode ? 'dark' : 'light'}
-            />
+          <HomeReadinessSegment
+            {...readinessProps}
+            surface={isDarkMode ? 'dark' : 'light'}
+          />
 
-            <div className={`border-t pt-3.5 flex items-center justify-between gap-3 ${borderLineClass}`}>
-              <span className={`text-xs font-semibold leading-snug min-w-0 ${subtleText}`}>
-                {primaryAction.text}
-              </span>
-              {renderHeroPrimaryCta()}
-            </div>
+          <div className={`border-t pt-3 flex items-center justify-between gap-3 ${borderLineClass}`}>
+            <span className={`text-xs font-semibold leading-snug min-w-0 ${subtleText}`}>
+              {primaryAction.text}
+            </span>
+            {renderHeroPrimaryCta()}
           </div>
         </section>
 
@@ -1236,10 +1483,18 @@ export function HomeTab({
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className="h-8 px-3.5 rounded-full border border-white/18 bg-white/8 inline-flex items-center text-[11px] font-extrabold uppercase tracking-[0.08em]"
-                    style={{ color: theme.accent400 }}
+                    className={`h-8 px-3.5 rounded-full border inline-flex items-center text-[11px] font-extrabold uppercase tracking-[0.08em] ${
+                      activeStatus.isPractice
+                        ? 'border-teal-300/45 bg-teal-400/18 text-teal-100'
+                        : 'border-white/18 bg-white/8'
+                    }`}
+                    style={activeStatus.isPractice ? undefined : { color: theme.accent400 }}
                   >
-                    {m.homeAway || 'Home'}
+                    {activeStatus.isOffseason
+                      ? 'Paused'
+                      : activeStatus.isPractice
+                        ? 'Practice'
+                        : m.homeAway || 'Home'}
                   </span>
                   {(() => {
                     const badge = getStatusBadgeStyle(activeStatus);
@@ -1251,7 +1506,9 @@ export function HomeTab({
                           className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
                           style={{ backgroundColor: badge.iconBg, color: badge.iconColor }}
                         >
-                          {badge.tone === 'ready' ? (
+                          {badge.tone === 'offseason' ? (
+                            <Archive className="w-3 h-3" />
+                          ) : badge.tone === 'ready' ? (
                             <Check className="w-3 h-3" />
                           ) : badge.tone === 'short' ? (
                             <Info className="w-3 h-3" />
@@ -1270,8 +1527,7 @@ export function HomeTab({
                     {activeTeam.name}
                   </h3>
                   <p className="text-sm font-medium text-white/80 truncate tabular-nums">
-                    vs {m.opponent || 'Opponent TBD'} · {m.date || 'Date TBD'}
-                    {m.location ? ` · ${m.location}` : ''}
+                    {formatCardSubtitle(activeTeam, activeStatus.isOffseason, activeStatus.isPractice, true)}
                   </p>
                 </div>
               </div>
@@ -1329,7 +1585,7 @@ export function HomeTab({
               <div
                 className={`rounded-2xl border p-5 space-y-4 shadow-2xs ${cardSurface}`}
               >
-                <h3 className="text-sm font-extrabold tracking-tight">Squad Readiness</h3>
+                <h3 className="text-base font-extrabold tracking-tight">Roll Call</h3>
 
                 <HomeReadinessSegment
                   {...readinessProps}
@@ -1344,30 +1600,131 @@ export function HomeTab({
                 </div>
               </div>
 
-              <div className={`rounded-2xl border p-5 shadow-2xs ${cardSurface}`}>
-                <div className="flex items-start justify-between gap-3">
-                  <button type="button" onClick={goSeasonHistory} className="text-left group space-y-0.5">
-                    <div className={`text-xs font-bold flex items-center gap-1 ${subtleText}`}>
-                      <span>Season Record</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
+              <div className={`rounded-2xl border p-5 shadow-2xs space-y-3 ${cardSurface}`}>
+                {activeStatus.isPractice ? (
+                  <>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div
+                          className={`text-xs font-extrabold flex items-center gap-1.5 ${
+                            isDarkMode ? 'text-teal-300' : 'text-teal-700'
+                          }`}
+                        >
+                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                          <span>Practice Mode</span>
+                        </div>
+                        <div className="text-lg font-extrabold tracking-tight leading-snug pt-0.5">
+                          Match Play &amp; Scrimmages
+                        </div>
+                        <p className={`text-xs ${subtleText}`}>
+                          All {activeTeam.players.length} club players combined — JTT teams &amp; records stay untouched.
+                        </p>
+                      </div>
                     </div>
-                    <div className="text-3xl font-extrabold tracking-tight tabular-nums leading-none pt-1 group-hover:opacity-80 transition">
-                      {seasonSummary}
-                    </div>
-                  </button>
-
-                  {isWorkspaceOwner && (
+                    {isWorkspaceOwner && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={openResetConfirmModal}
+                          aria-label="Reset practice courts and roll call"
+                          {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Reset Practice</span>
+                        </button>
+                        {onTogglePracticeMode && (
+                          <button
+                            type="button"
+                            onClick={() => onTogglePracticeMode(false)}
+                            {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+                          >
+                            <span>Exit Practice</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-start justify-between gap-3">
                     <button
                       type="button"
-                      onClick={openResetConfirmModal}
-                      aria-label="Reset and prepare next match"
-                      {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+                      onClick={
+                        activeStatus.isOffseason && openPastSeasons ? openPastSeasons : goSeasonHistory
+                      }
+                      className="text-left group space-y-0.5 min-w-0"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reset</span>
+                      <div className={`text-xs font-bold flex items-center gap-1 ${subtleText}`}>
+                        <span>
+                          {activeStatus.isOffseason && latestActiveArchive
+                            ? `${latestActiveArchive.label} (Archived)`
+                            : 'Season Record'}
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                      </div>
+                      <div className="text-3xl font-extrabold tracking-tight tabular-nums leading-none pt-1 group-hover:opacity-80 transition">
+                        {activeStatus.isOffseason && latestActiveArchive
+                          ? latestActiveArchive.record.wins +
+                              latestActiveArchive.record.losses +
+                              latestActiveArchive.record.ties >
+                            0
+                            ? `${latestActiveArchive.record.wins}-${latestActiveArchive.record.losses}${
+                                latestActiveArchive.record.ties > 0
+                                  ? `-${latestActiveArchive.record.ties}`
+                                  : ''
+                              }`
+                            : `${latestActiveArchive.record.total} logged`
+                          : seasonSummary}
+                      </div>
                     </button>
-                  )}
-                </div>
+
+                    {isWorkspaceOwner && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!activeStatus.isOffseason &&
+                          activeTeam.history.length > 0 &&
+                          openArchiveSeasonModal && (
+                            <button
+                              type="button"
+                              onClick={openArchiveSeasonModal}
+                              aria-label="End and archive season"
+                              {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+                            >
+                              <Archive className="w-3.5 h-3.5" />
+                              <span>End Season</span>
+                            </button>
+                          )}
+                        {!activeStatus.isOffseason && (
+                          <button
+                            type="button"
+                            onClick={openResetConfirmModal}
+                            aria-label="Reset and prepare next match"
+                            {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Reset</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {allArchivedSeasons.length > 0 &&
+                  !activeStatus.isOffseason &&
+                  !activeStatus.isPractice && (
+                  <button
+                    type="button"
+                    onClick={() => (openPastSeasons ? openPastSeasons() : goSeasonHistory())}
+                    className={`w-full pt-2.5 border-t flex items-center justify-between text-xs font-bold hover:opacity-80 transition ${borderLineClass} ${subtleText}`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>
+                        {allArchivedSeasons.length}{' '}
+                        {allArchivedSeasons.length === 1 ? 'Past Season' : 'Past Seasons'}
+                      </span>
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </aside>
           </div>

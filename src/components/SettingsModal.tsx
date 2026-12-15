@@ -5,7 +5,7 @@ import type {
   AppAccessMode,
   AppState,
   AppTheme,
-  MatchHistoryEntry,
+  ArchivedSeason,
   SettingsTab,
   Team,
   TemplateKey,
@@ -13,22 +13,24 @@ import type {
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
-import { computeSeasonRecord } from '../utils/teamHelpers';
+import { getMergedArchivedSeasons } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
+  Archive,
   ChevronLeft,
   ChevronRight,
   Cloud,
   Download,
   GoogleG,
   HelpCircle,
-  History,
   LayoutGrid,
   Lock,
   MessageSquare,
   Moon,
   RefreshCw,
   RotateCcw,
+  Settings,
+  Sparkles,
   Sun,
   TennisBall,
   Unlock,
@@ -36,10 +38,6 @@ import {
   X
 } from './Icons';
 import { PWAInstallButton, PWAInstalledFooter } from './PWAControls';
-
-const MatchHistorySettingsPanel = lazy(() =>
-  import('./MatchHistorySettingsPanel').then((m) => ({ default: m.MatchHistorySettingsPanel }))
-);
 const SettingsRosterSection = lazy(() =>
   import('./settings/SettingsRosterSection').then((m) => ({ default: m.SettingsRosterSection }))
 );
@@ -51,6 +49,9 @@ const SettingsSyncSection = lazy(() =>
 );
 const SettingsTeamsSection = lazy(() =>
   import('./settings/SettingsTeamsSection').then((m) => ({ default: m.SettingsTeamsSection }))
+);
+const SettingsArchivesSection = lazy(() =>
+  import('./settings/SettingsArchivesSection').then((m) => ({ default: m.SettingsArchivesSection }))
 );
 const SettingsTemplatesSection = lazy(() =>
   import('./settings/SettingsTemplatesSection').then((m) => ({ default: m.SettingsTemplatesSection }))
@@ -120,6 +121,14 @@ interface SettingsModalProps {
   downloadBackupJson: () => void;
   handleJsonBackupUpload: (e: ChangeEvent<HTMLInputElement>) => void;
   openResetConfirmModal: () => void;
+  openArchiveSeasonModal: () => void;
+  onCopyRecap: (text: string, label?: string) => void;
+  onCreateArchivedSeason: (teamName: string, label: string) => ArchivedSeason | null;
+  onUpdateArchivedSeason: (updated: ArchivedSeason) => void;
+  onDeleteArchivedSeason: (seasonId: string) => void;
+  isPracticeMode: boolean;
+  onTogglePracticeMode: (enable: boolean) => void;
+  onSyncPracticePool: () => void;
   updateAvailable: boolean;
   isCheckingUpdate: boolean;
   isUpdatingApp: boolean;
@@ -127,11 +136,6 @@ interface SettingsModalProps {
   onCheckForUpdates: () => void;
   onApplyUpdate: () => void;
   onOpenJttGuide: () => void;
-  onUpdateLoggedMatch: (updated: MatchHistoryEntry) => void;
-  onDeleteLoggedMatch: (matchId: string) => void;
-  onRestoreDeletedMatch: (matchId: string) => void;
-  onPermanentlyDeleteMatch: (matchId: string) => void;
-  onEmptyDeletedMatches: () => void;
   showToast: (msg: string) => void;
   onClose: () => void;
   isDarkMode: boolean;
@@ -145,9 +149,10 @@ const SECTION_TITLES: Record<SettingsTab, string> = {
   roster: 'Roster & Contacts',
   templates: 'Message Templates',
   teams: 'Teams',
-  history: 'Match History',
+  archives: 'Past Seasons',
   sync: 'Co-Coaches & Workspaces',
-  backup: 'Backups & Restore'
+  backup: 'Backups & Restore',
+  advanced: 'Club Admin & Advanced'
 };
 
 function getInitials(name?: string | null, email?: string | null): string {
@@ -223,6 +228,14 @@ export function SettingsModal({
   downloadBackupJson,
   handleJsonBackupUpload,
   openResetConfirmModal,
+  openArchiveSeasonModal,
+  onCopyRecap,
+  onCreateArchivedSeason,
+  onUpdateArchivedSeason,
+  onDeleteArchivedSeason,
+  isPracticeMode,
+  onTogglePracticeMode,
+  onSyncPracticePool,
   updateAvailable,
   isCheckingUpdate,
   isUpdatingApp,
@@ -230,11 +243,6 @@ export function SettingsModal({
   onCheckForUpdates,
   onApplyUpdate,
   onOpenJttGuide,
-  onUpdateLoggedMatch,
-  onDeleteLoggedMatch,
-  onRestoreDeletedMatch,
-  onPermanentlyDeleteMatch,
-  onEmptyDeletedMatches,
   showToast,
   onClose,
   isDarkMode,
@@ -245,6 +253,7 @@ export function SettingsModal({
   const { cardSurface, subtleText, dividerClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [returnToAdvanced, setReturnToAdvanced] = useState(false);
 
   // Harmonized with the rest of the app's exact canvas, cardSurface, and border tokens
   const sheetBg = isDarkMode
@@ -261,11 +270,12 @@ export function SettingsModal({
   const isOwnerLockedTab = (tab: SettingsTab): boolean =>
     !canManageAdmin && (tab === 'roster' || tab === 'templates' || tab === 'teams' || tab === 'backup');
 
-  const navigateSection = (tab: SettingsTab) => {
+  const navigateSection = (tab: SettingsTab, fromAdvanced = false) => {
     if (isOwnerLockedTab(tab)) {
       showToast('Head Coach only');
       return;
     }
+    setReturnToAdvanced(fromAdvanced);
     setSettingsTab(tab);
     setPendingDeletePlayerId(null);
     setPendingDeleteTeamId(null);
@@ -309,6 +319,7 @@ export function SettingsModal({
   };
 
   // Hub summary metadata
+  const allArchivedSeasons = getMergedArchivedSeasons(appState.archivedSeasons, appState.teams);
   const activeIncomingInvites = incomingInvites.filter((inv) => inv.status !== 'declined');
   const pendingIncomingCount = activeIncomingInvites.filter((inv) => inv.status === 'pending').length;
   const requestedIncomingCount = activeIncomingInvites.filter((inv) => inv.status === 'requested').length;
@@ -335,15 +346,8 @@ export function SettingsModal({
                   .join(', ')}`
               : 'My Teams · Co-Coaches & Sync';
 
-  const activeSeasonRecord = computeSeasonRecord(activeTeam);
-  const matchHistorySubtitle =
-    activeSeasonRecord.total === 0
-      ? canManageAdmin
-        ? 'View & edit match logs'
-        : 'View match logs & player stats'
-      : `${activeSeasonRecord.wins}-${activeSeasonRecord.losses}${activeSeasonRecord.ties > 0 ? `-${activeSeasonRecord.ties}` : ''} · ${activeSeasonRecord.total} logged`;
-
   const isHub = settingsTab === 'hub';
+  const isAdvanced = settingsTab === 'advanced';
 
   const sortedOutgoingInvites = [...outgoingInvites].sort((a, b) => {
     const rank: Record<CoachInviteRecord['status'], number> = {
@@ -383,8 +387,18 @@ export function SettingsModal({
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => navigateSection('hub')}
-                aria-label="Back to Settings"
+                onClick={() =>
+                  navigateSection(
+                    returnToAdvanced && (settingsTab === 'templates' || settingsTab === 'backup')
+                      ? 'advanced'
+                      : 'hub'
+                  )
+                }
+                aria-label={
+                  returnToAdvanced && (settingsTab === 'templates' || settingsTab === 'backup')
+                    ? 'Back to Club Admin & Advanced'
+                    : 'Back to Settings'
+                }
                 {...btnProps('secondary', 'icon')}
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -475,42 +489,85 @@ export function SettingsModal({
                 </button>
               )}
 
-              {/* Section 1: Team Management / Match Records */}
+              {/* Section 1: Everyday Coaching */}
               <div className="space-y-1.5">
                 <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
-                  {canManageAdmin ? 'Team Management' : 'Match Records'}
+                  {isPracticeMode ? 'Practice Controls' : 'Everyday Coaching'}
                 </h3>
                 <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
                   {canManageAdmin && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isPracticeMode}
+                      aria-label="Toggle Practice Mode"
+                      onClick={() => onTogglePracticeMode(!isPracticeMode)}
+                      className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                    >
+                      <Sparkles
+                        className={`w-5 h-5 shrink-0 ${
+                          isPracticeMode
+                            ? isDarkMode
+                              ? 'text-teal-300'
+                              : 'text-teal-600'
+                            : rowIconTone
+                        }`}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-semibold truncate">Practice Mode</div>
+                        <div className={`text-xs truncate ${rowMetaTone}`}>
+                          {isPracticeMode
+                            ? 'On · All club players combined (JTT teams preserved)'
+                            : 'Combine all players for open practice & scrimmages'}
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                          isPracticeMode
+                            ? isDarkMode
+                              ? 'bg-teal-400'
+                              : 'bg-teal-600'
+                            : isDarkMode
+                              ? 'bg-slate-700'
+                              : 'bg-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                            isPracticeMode
+                              ? isDarkMode
+                                ? 'translate-x-5 bg-slate-950'
+                                : 'translate-x-5 bg-white'
+                              : 'translate-x-0 bg-white'
+                          }`}
+                        />
+                      </span>
+                    </button>
+                  )}
+
+                  {canManageAdmin && (isPracticeMode || appState.teams.length > 0) && (
                     <button
                       type="button"
                       onClick={() => navigateSection('roster')}
                       className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                     >
                       <Users className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">
-                        Roster &amp; Contacts
-                      </span>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-semibold truncate">
+                          {isPracticeMode ? 'Practice Roster & Contacts' : 'Roster & Contacts'}
+                        </div>
+                        {isPracticeMode && (
+                          <div className={`text-xs truncate tabular-nums ${rowMetaTone}`}>
+                            {activeTeam.players.length} combined club players
+                          </div>
+                        )}
+                      </div>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => navigateSection('history')}
-                    className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                  >
-                    <History className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[15px] font-semibold truncate">Match History</div>
-                      <div className={`text-xs truncate tabular-nums ${rowMetaTone}`}>
-                        {matchHistorySubtitle}
-                      </div>
-                    </div>
-                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                  </button>
-
-                  {canManageAdmin && (
+                  {canManageAdmin && !isPracticeMode && (
                     <button
                       type="button"
                       onClick={() => navigateSection('teams')}
@@ -519,72 +576,6 @@ export function SettingsModal({
                       <LayoutGrid className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                       <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">Teams</span>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                    </button>
-                  )}
-
-                  {canManageAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('templates')}
-                      className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                    >
-                      <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      <span className="flex-1 min-w-0 text-[15px] font-semibold truncate">
-                        Message Templates
-                      </span>
-                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Section 2: Quick Controls */}
-              <div className="space-y-1.5">
-                <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
-                  Quick Controls
-                </h3>
-                <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
-                  {isWorkspaceOwner && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isMatchDayMode}
-                      aria-label="Toggle Match-Day Mode"
-                      onClick={() => setIsMatchDayMode((v) => !v)}
-                      className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                    >
-                      <TennisBall className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[15px] font-semibold truncate">Match-Day Mode</div>
-                        <div className={`text-xs truncate ${rowMetaTone}`}>
-                          Preview Match-Day Coach view
-                        </div>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
-                          isMatchDayMode
-                            ? ''
-                            : isDarkMode
-                              ? 'bg-slate-700'
-                              : 'bg-slate-300'
-                        }`}
-                        style={
-                          isMatchDayMode
-                            ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
-                            : undefined
-                        }
-                      >
-                        <span
-                          className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
-                            isMatchDayMode
-                              ? isDarkMode
-                                ? 'translate-x-5 bg-slate-950'
-                                : 'translate-x-5 bg-white'
-                              : 'translate-x-0 bg-white'
-                          }`}
-                        />
-                      </span>
                     </button>
                   )}
 
@@ -621,63 +612,249 @@ export function SettingsModal({
                       />
                     </span>
                   </button>
-
-                  {isAppOwner && canManageAdmin && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={accessMode === 'private'}
-                      aria-label="Toggle Private Club Mode"
-                      disabled={isUpdatingAccessMode}
-                      onClick={() => onSetAppAccessMode(accessMode === 'private' ? 'open' : 'private')}
-                      className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-60 ${rowInteractive}`}
-                    >
-                      {accessMode === 'private' ? (
-                        <Lock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      ) : (
-                        <Unlock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[15px] font-semibold truncate">Private Club Mode</div>
-                        <div className={`text-xs truncate ${rowMetaTone}`}>
-                          {isUpdatingAccessMode
-                            ? 'Updating access...'
-                            : accessMode === 'private'
-                              ? 'Invite only · Off allows open coach sign-ups'
-                              : 'Off · Open Coach Mode active'}
-                        </div>
-                      </div>
-                      <span
-                        aria-hidden="true"
-                        className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
-                          accessMode === 'private'
-                            ? ''
-                            : isDarkMode
-                              ? 'bg-slate-700'
-                              : 'bg-slate-300'
-                        }`}
-                        style={
-                          accessMode === 'private'
-                            ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
-                            : undefined
-                        }
-                      >
-                        <span
-                          className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
-                            accessMode === 'private'
-                              ? isDarkMode
-                                ? 'translate-x-5 bg-slate-950'
-                                : 'translate-x-5 bg-white'
-                              : 'translate-x-0 bg-white'
-                          }`}
-                        />
-                      </span>
-                    </button>
-                  )}
                 </div>
               </div>
 
-              {/* Section 3: App & Data */}
+              {/* Section 2: Season & Reset (Head Coach only) */}
+              {canManageAdmin && (isPracticeMode || appState.teams.length > 0) && (
+                <div className="space-y-1.5">
+                  <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
+                    {isPracticeMode ? 'Session Reset' : 'Season & Reset'}
+                  </h3>
+                  <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        openResetConfirmModal();
+                      }}
+                      className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                    >
+                      <RotateCcw className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-semibold truncate">
+                          {isPracticeMode ? 'Reset Practice' : 'Reset Week'}
+                        </div>
+                        <div className={`text-xs truncate ${rowMetaTone}`}>
+                          {isPracticeMode
+                            ? 'Clear practice courts, scores & roll call'
+                            : 'Log results, reset courts & load next match'}
+                        </div>
+                      </div>
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    </button>
+
+                    {!isPracticeMode && appState.teams.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          openArchiveSeasonModal();
+                        }}
+                        className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                      >
+                        <Archive className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[15px] font-semibold truncate">End &amp; Archive Season</div>
+                          <div className={`text-xs truncate ${rowMetaTone}`}>
+                            Save season stats &amp; remove finished teams
+                          </div>
+                        </div>
+                        <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Past Seasons Archive Access (always accessible, including in Practice Mode or with 0 active teams) */}
+              {allArchivedSeasons.length > 0 && (
+                <div className="pt-0.5">
+                  <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
+                    <button
+                      type="button"
+                      onClick={() => navigateSection('archives')}
+                      className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                    >
+                      <Archive className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-semibold truncate">
+                          Past Seasons ({allArchivedSeasons.length})
+                        </div>
+                        <div className={`text-xs truncate ${rowMetaTone}`}>
+                          View archived team records, matches &amp; player stats
+                        </div>
+                      </div>
+                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Section 3: Club Admin & Advanced */}
+              <div className="pt-0.5">
+                <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('advanced')}
+                    className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                  >
+                    <Settings className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[15px] font-semibold truncate">
+                          Club Admin &amp; Advanced
+                        </span>
+                        {updateAvailable && (
+                          <span
+                            aria-label="Update ready"
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                          />
+                        )}
+                      </div>
+                      <div className={`text-xs truncate ${rowMetaTone}`}>
+                        {updateAvailable
+                          ? 'Update ready · Templates, previews, backups & help'
+                          : 'Templates, previews, backups, help & updates'}
+                      </div>
+                    </div>
+                    <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Quiet installed status footer (only when installed on home screen) */}
+              <PWAInstalledFooter isDarkMode={isDarkMode} />
+            </div>
+          )}
+
+          {/* CLUB ADMIN & ADVANCED SUB-VIEW */}
+          {isAdvanced && (
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 pt-3.5 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] space-y-4">
+              {(canManageAdmin || isWorkspaceOwner) && (
+                <div className="space-y-1.5">
+                  <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
+                    Coaching Setup &amp; Access
+                  </h3>
+                  <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
+                    {canManageAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => navigateSection('templates', true)}
+                        className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                      >
+                        <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[15px] font-semibold truncate">Message Templates</div>
+                          <div className={`text-xs truncate ${rowMetaTone}`}>
+                            Customize check-in, follow-up &amp; lineup text
+                          </div>
+                        </div>
+                        <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
+                      </button>
+                    )}
+
+                    {isWorkspaceOwner && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isMatchDayMode}
+                        aria-label="Toggle Match-Day Preview Mode"
+                        onClick={() => setIsMatchDayMode((v) => !v)}
+                        className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
+                      >
+                        <TennisBall className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[15px] font-semibold truncate">Match-Day Preview Mode</div>
+                          <div className={`text-xs truncate ${rowMetaTone}`}>
+                            Device preview · test the co-coach view safely
+                          </div>
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                            isMatchDayMode
+                              ? ''
+                              : isDarkMode
+                                ? 'bg-slate-700'
+                                : 'bg-slate-300'
+                          }`}
+                          style={
+                            isMatchDayMode
+                              ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
+                              : undefined
+                          }
+                        >
+                          <span
+                            className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                              isMatchDayMode
+                                ? isDarkMode
+                                  ? 'translate-x-5 bg-slate-950'
+                                  : 'translate-x-5 bg-white'
+                                : 'translate-x-0 bg-white'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    )}
+
+                    {isAppOwner && canManageAdmin && (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={accessMode === 'private'}
+                        aria-label="Toggle Private Club Mode"
+                        disabled={isUpdatingAccessMode}
+                        onClick={() => onSetAppAccessMode(accessMode === 'private' ? 'open' : 'private')}
+                        className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition disabled:opacity-60 ${rowInteractive}`}
+                      >
+                        {accessMode === 'private' ? (
+                          <Lock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                        ) : (
+                          <Unlock className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[15px] font-semibold truncate">Private Club Mode</div>
+                          <div className={`text-xs truncate ${rowMetaTone}`}>
+                            {isUpdatingAccessMode
+                              ? 'Updating access...'
+                              : accessMode === 'private'
+                                ? 'Club access · require invite approval to join'
+                                : 'Off · Open Coach Mode active'}
+                          </div>
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                            accessMode === 'private'
+                              ? ''
+                              : isDarkMode
+                                ? 'bg-slate-700'
+                                : 'bg-slate-300'
+                          }`}
+                          style={
+                            accessMode === 'private'
+                              ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
+                              : undefined
+                          }
+                        >
+                          <span
+                            className={`w-5 h-5 rounded-full shadow-sm transition-transform ${
+                              accessMode === 'private'
+                                ? isDarkMode
+                                  ? 'translate-x-5 bg-slate-950'
+                                  : 'translate-x-5 bg-white'
+                                : 'translate-x-0 bg-white'
+                            }`}
+                          />
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
                   {canManageAdmin ? 'App & Data' : 'App'}
@@ -686,7 +863,7 @@ export function SettingsModal({
                   {canManageAdmin && (
                     <button
                       type="button"
-                      onClick={() => navigateSection('backup')}
+                      onClick={() => navigateSection('backup', true)}
                       className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                     >
                       <Download className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
@@ -707,7 +884,7 @@ export function SettingsModal({
                   >
                     <HelpCircle className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                     <div className="flex-1 min-w-0">
-                      <div className="text-[15px] font-semibold truncate">Help</div>
+                      <div className="text-[15px] font-semibold truncate">Help &amp; JTT Guide</div>
                       <div className={`text-xs truncate ${rowMetaTone}`}>
                         Guidelines, weekly checklist &amp; terms
                       </div>
@@ -790,39 +967,11 @@ export function SettingsModal({
                   />
                 </div>
               </div>
-
-              {/* Separated Destructive Action Card (Head Coach only) */}
-              {canManageAdmin && (
-                <div className="pt-1">
-                  <div className={`rounded-2xl overflow-hidden ${groupCardBg}`}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        openResetConfirmModal();
-                      }}
-                      className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
-                    >
-                      <RotateCcw className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[15px] font-semibold truncate">Reset</div>
-                        <div className={`text-xs truncate ${rowMetaTone}`}>
-                          Log results, reset courts &amp; load next match
-                        </div>
-                      </div>
-                      <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Quiet installed status footer (only when installed on home screen) */}
-              <PWAInstalledFooter isDarkMode={isDarkMode} />
             </div>
           )}
 
           {/* DETAIL VIEWS (Lazy-loaded per Settings section) */}
-          {!isHub && (
+          {!isHub && !isAdvanced && (
             <Suspense
               fallback={
                 <div className={`flex-1 flex items-center justify-center p-8 text-xs font-semibold ${rowMetaTone}`}>
@@ -837,6 +986,8 @@ export function SettingsModal({
                   updateActiveTeam={updateActiveTeam}
                   selectTeam={selectTeam}
                   canManageAdmin={canManageAdmin}
+                  isPracticeMode={isPracticeMode}
+                  onSyncPracticePool={onSyncPracticePool}
                   newPlayerName={newPlayerName}
                   setNewPlayerName={setNewPlayerName}
                   newPlayerGender={newPlayerGender}
@@ -881,6 +1032,24 @@ export function SettingsModal({
                   createTeam={createTeam}
                   deleteTeam={deleteTeam}
                   isWorkspaceOwner={canManageAdmin}
+                  isDarkMode={isDarkMode}
+                  theme={theme}
+                  ui={ui}
+                  groupCardBg={groupCardBg}
+                  groupDivide={groupDivide}
+                  rowMetaTone={rowMetaTone}
+                />
+              )}
+
+              {settingsTab === 'archives' && (
+                <SettingsArchivesSection
+                  archivedSeasons={allArchivedSeasons}
+                  isWorkspaceOwner={canManageAdmin}
+                  onCopyRecap={onCopyRecap}
+                  onCreateArchivedSeason={onCreateArchivedSeason}
+                  onUpdateArchivedSeason={onUpdateArchivedSeason}
+                  onDeleteArchivedSeason={onDeleteArchivedSeason}
+                  showToast={showToast}
                   isDarkMode={isDarkMode}
                   theme={theme}
                   ui={ui}
@@ -946,24 +1115,6 @@ export function SettingsModal({
                 />
               )}
 
-              {settingsTab === 'history' && (
-                <MatchHistorySettingsPanel
-                  appState={appState}
-                  activeTeam={activeTeam}
-                  updateActiveTeam={updateActiveTeam}
-                  selectTeam={selectTeam}
-                  isWorkspaceOwner={canManageAdmin}
-                  onUpdateMatch={onUpdateLoggedMatch}
-                  onDeleteMatch={onDeleteLoggedMatch}
-                  onRestoreDeletedMatch={onRestoreDeletedMatch}
-                  onPermanentlyDeleteMatch={onPermanentlyDeleteMatch}
-                  onEmptyDeletedMatches={onEmptyDeletedMatches}
-                  showToast={showToast}
-                  isDarkMode={isDarkMode}
-                  theme={theme}
-                  ui={ui}
-                />
-              )}
             </Suspense>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import type {
   AppTheme,
   CheckInSubTab,
@@ -7,6 +8,7 @@ import type {
   Team,
   UiStyles
 } from '../../types';
+import { isTeamInPracticeMode } from '../../utils/teamHelpers';
 import { ArrowRight, MessageSquare, X } from '../Icons';
 import { AvailabilitySlideToggle } from './CheckInControls';
 
@@ -48,6 +50,40 @@ export function CheckInPlayersSection({
   ui
 }: CheckInPlayersSectionProps) {
   const { cardSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, btnProps } = ui;
+  const isPractice = isTeamInPracticeMode(activeTeam);
+  const [selectedSquadTag, setSelectedSquadTag] = useState<string>('all');
+
+  const squadTagCounts = useMemo(() => {
+    if (!isPractice) return [] as Array<{ tag: string; count: number }>;
+    const counts = new Map<string, number>();
+    activeTeam.players.forEach((p) => {
+      if (!p.squadTag) return;
+      p.squadTag
+        .split(' · ')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .forEach((tag) => {
+          counts.set(tag, (counts.get(tag) || 0) + 1);
+        });
+    });
+    return [...counts.entries()].map(([tag, count]) => ({ tag, count }));
+  }, [isPractice, activeTeam.players]);
+
+  const activeFilterTag =
+    selectedSquadTag !== 'all' && squadTagCounts.some((item) => item.tag === selectedSquadTag)
+      ? selectedSquadTag
+      : 'all';
+
+  const displayedPlayers = useMemo(() => {
+    if (!isPractice || activeFilterTag === 'all') return activeTeam.players;
+    return activeTeam.players.filter((p) =>
+      (p.squadTag || '')
+        .split(' · ')
+        .map((t) => t.trim())
+        .includes(activeFilterTag)
+    );
+  }, [isPractice, activeFilterTag, activeTeam.players]);
+
   const noteCount = activeTeam.players.filter((p) => Boolean(p.rsvpNote)).length;
 
   return (
@@ -101,41 +137,106 @@ export function CheckInPlayersSection({
           </div>
         </div>
 
+        {isPractice && squadTagCounts.length >= 2 && (
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+            role="tablist"
+            aria-label="Filter players by former squad"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFilterTag === 'all'}
+              onClick={() => setSelectedSquadTag('all')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition shrink-0 ${
+                activeFilterTag === 'all'
+                  ? isDarkMode
+                    ? 'bg-slate-200 text-slate-950'
+                    : 'bg-slate-900 text-white'
+                  : isDarkMode
+                    ? 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+              }`}
+            >
+              All ({activeTeam.players.length})
+            </button>
+            {squadTagCounts.map(({ tag, count }) => {
+              const selected = activeFilterTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setSelectedSquadTag(tag)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition shrink-0 ${
+                    selected
+                      ? isDarkMode
+                        ? 'bg-slate-200 text-slate-950'
+                        : 'bg-slate-900 text-white'
+                      : isDarkMode
+                        ? 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                  }`}
+                >
+                  {tag} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         <div className={`divide-y md:divide-y-0 md:grid md:grid-cols-2 md:gap-x-6 phone-landscape:divide-y-0 phone-landscape:grid phone-landscape:grid-cols-2 phone-landscape:gap-x-4 lg:block lg:divide-y xl:grid xl:grid-cols-2 xl:divide-y-0 xl:gap-x-8 ${dividerClass}`}>
-          {activeTeam.players.length === 0 ? (
+          {displayedPlayers.length === 0 ? (
             <p className={`py-6 text-center text-sm md:col-span-2 phone-landscape:col-span-2 ${subtleText}`}>
               No players on roster yet. Add players in Settings.
             </p>
           ) : (
-            activeTeam.players.map((p) => (
+            displayedPlayers.map((p) => (
               <div
                 key={p.id}
                 className={`py-3 md:py-3.5 phone-landscape:py-2 md:border-b phone-landscape:border-b lg:border-b-0 xl:border-b space-y-2 ${borderLineClass}`}
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-1.5 flex-wrap">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
                       {p.gender && (
                         <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
                           {p.gender}
                         </span>
                       )}
-                      {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
-                        <button
-                          type="button"
-                          onClick={() => onClearPlayerWindow(p.id)}
-                          title="Tap to clear hour restriction (mark available both hours)"
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
-                            isDarkMode
-                              ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                              : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
-                          }`}
-                        >
-                          {p.availabilityWindow} only ×
-                        </button>
-                      )}
                     </div>
+                    {(p.squadTag ||
+                      (p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full')) && (
+                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                        {p.squadTag && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
+                              isDarkMode
+                                ? 'bg-slate-700/60 text-slate-300'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {p.squadTag}
+                          </span>
+                        )}
+                        {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
+                          <button
+                            type="button"
+                            onClick={() => onClearPlayerWindow(p.id)}
+                            title="Tap to clear hour restriction (mark available both hours)"
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
+                              isDarkMode
+                                ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                                : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
+                            }`}
+                          >
+                            {p.availabilityWindow} only ×
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <AvailabilitySlideToggle
                     value={p.status}

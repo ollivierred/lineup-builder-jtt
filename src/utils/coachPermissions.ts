@@ -25,6 +25,8 @@ export const OWNER_CLOUD_TEAM_KEYS = [
   'deletedHistory',
   'schedule',
   'rsvpPollId',
+  'seasonStatus',
+  'archivedSeasons',
   'editorEmails',
   'updatedByUid',
   'updatedAt'

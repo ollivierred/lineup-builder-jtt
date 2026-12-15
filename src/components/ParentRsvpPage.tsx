@@ -358,7 +358,7 @@ export function ParentRsvpPage({
                   <TennisBall className="w-4 h-4" />
                 </span>
                 <span className="text-xs font-extrabold uppercase tracking-[0.14em] text-slate-300 truncate">
-                  JTT Match RSVP
+                  Court Captain · Match RSVP
                 </span>
               </div>
               {poll && (

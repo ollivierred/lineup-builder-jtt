@@ -20,10 +20,10 @@ export default defineConfig({
       injectRegister: null,
       manifest: {
         id: './',
-        name: 'JTT Lineup Builder',
-        short_name: 'JTT Lineup',
+        name: 'Court Captain',
+        short_name: 'Court Captain',
         description:
-          'Mobile-first USTA Junior Team Tennis lineup builder, check-in manager, live scorecard, and season match logger.',
+          'Mobile-first tennis matchday assistant for team check-ins, smart lineups, live scorecards, and season match tracking.',
         theme_color: '#0B192C',
         background_color: '#0B192C',
         display: 'standalone',
@@ -115,8 +115,8 @@ export default defineConfig({
       transformIndexHtml: {
         order: 'post',
         handler(html, ctx) {
-          const ogRsvpImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-rsvp-v2.jpg` : '../og-rsvp-v2.jpg';
-          const ogAppImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-app-v2.jpg` : './og-app-v2.jpg';
+          const ogRsvpImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-rsvp-v3.jpg` : '../og-rsvp-v3.jpg';
+          const ogAppImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-app-v3.jpg` : './og-app-v3.jpg';
           const ogRsvpUrlTag = PUBLIC_SITE_URL
             ? `<meta property="og:url" content="${PUBLIC_SITE_URL}/rsvp/" />`
             : '';

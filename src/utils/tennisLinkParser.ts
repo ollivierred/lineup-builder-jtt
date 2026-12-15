@@ -1,4 +1,5 @@
 import type {
+  ArchivedSeason,
   HomeAway,
   MatchHistoryEntry,
   MatchHistoryPlayerEntry,
@@ -7,6 +8,7 @@ import type {
 } from '../types';
 import { formatMatchDateValue, parseMatchDateValue } from './dateUtils';
 import { uid } from './storage';
+import { archivedSeasonToVirtualTeam, recomputeArchivedSeason } from './teamHelpers';
 
 export interface ParsedTennisLinkCourt {
   format: 'Doubles' | 'Singles' | 'Mixed';
@@ -755,6 +757,73 @@ export function applyTennisLinkImport(
       ...team,
       history: nextHistory
     },
+    updatedCount,
+    addedCount
+  };
+}
+
+export function applyTennisLinkImportToArchivedSeason(
+  season: ArchivedSeason,
+  previews: TennisLinkImportPreview[]
+): { season: ArchivedSeason; updatedCount: number; addedCount: number } {
+  const approved = previews.filter((p) => p.selected);
+  if (approved.length === 0) {
+    return { season, updatedCount: 0, addedCount: 0 };
+  }
+
+  // Track existing archived players + auto-created players by normalized name
+  const createdByNorm = new Map<string, { id: string; name: string }>();
+  const extraPlayers: Array<{ id: string; name: string }> = [];
+
+  (season.playerSummaries || []).forEach((p) => {
+    const norm = normalizeAlpha(p.name);
+    if (norm && p.playerId) {
+      createdByNorm.set(norm, { id: p.playerId, name: p.name });
+    }
+  });
+
+  const resolvedPreviews: TennisLinkImportPreview[] = previews.map((preview) => {
+    if (!preview.selected) return preview;
+    const nextSlots = preview.slots.map((slot) => {
+      if (slot.playerId) return slot;
+      const cleanName = String(slot.rawName || '').trim();
+      if (!cleanName) return slot;
+      const norm = normalizeAlpha(cleanName) || cleanName.toLowerCase();
+      let existing = createdByNorm.get(norm);
+      if (!existing) {
+        existing = { id: uid('p'), name: cleanName };
+        createdByNorm.set(norm, existing);
+        extraPlayers.push(existing);
+      }
+      return {
+        ...slot,
+        playerId: existing.id,
+        matchedName: existing.name
+      };
+    });
+    return {
+      ...preview,
+      slots: nextSlots,
+      unmatchedNames: []
+    };
+  });
+
+  const virtualTeam = archivedSeasonToVirtualTeam(season);
+  const { team: updatedTeam, updatedCount, addedCount } = applyTennisLinkImport(
+    virtualTeam,
+    resolvedPreviews
+  );
+
+  const nextSeason = recomputeArchivedSeason(
+    {
+      ...season,
+      matches: updatedTeam.history
+    },
+    extraPlayers
+  );
+
+  return {
+    season: nextSeason,
     updatedCount,
     addedCount
   };

@@ -34,22 +34,10 @@ interface NotificationsModalProps {
   onDisablePushNotifications: () => void;
   onUpdateNotificationPrefs: (patch: Partial<NotificationPrefs>) => void;
   onSendTestNotification: () => void;
-  updateAvailable: boolean;
-  isCheckingUpdate: boolean;
-  lastUpdateCheckAt: number | null;
-  onCheckForUpdates: () => void;
   onClose: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
   ui: UiStyles;
-}
-
-function formatCheckTime(ts: number): string {
-  try {
-    return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  } catch {
-    return 'just now';
-  }
 }
 
 export function NotificationsModal({
@@ -65,10 +53,6 @@ export function NotificationsModal({
   onDisablePushNotifications,
   onUpdateNotificationPrefs,
   onSendTestNotification,
-  updateAvailable,
-  isCheckingUpdate,
-  lastUpdateCheckAt,
-  onCheckForUpdates,
   onClose,
   isDarkMode,
   theme,
@@ -305,7 +289,7 @@ export function NotificationsModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-5 pt-4 pb-[calc(1rem+max(1rem,env(safe-area-inset-bottom)))] sm:pb-5 space-y-4">
           {/* Device Notification Controls */}
           <div
             className={`rounded-2xl border p-3.5 space-y-2.5 ${
@@ -505,32 +489,6 @@ export function NotificationsModal({
                 </section>
               )}
             </>
-          )}
-        </div>
-
-        {/* Footer: manual update check */}
-        <div
-          className={`px-5 pt-3.5 pb-[calc(0.875rem+max(1.25rem,env(safe-area-inset-bottom)))] sm:pb-4 border-t flex items-center justify-between gap-3 shrink-0 ${
-            isDarkMode ? 'border-slate-800/80 bg-slate-950/40' : 'border-slate-200/80 bg-slate-50/70'
-          }`}
-        >
-          <span className={`text-xs truncate ${subtleText}`}>
-            {updateAvailable
-              ? 'New version ready to install'
-              : lastUpdateCheckAt
-                ? `Checked at ${formatCheckTime(lastUpdateCheckAt)}`
-                : 'Checks automatically when online'}
-          </span>
-          {!updateAvailable && (
-            <button
-              type="button"
-              disabled={isCheckingUpdate}
-              onClick={onCheckForUpdates}
-              {...btnProps('secondary', 'sm', 'shrink-0')}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-              <span>{isCheckingUpdate ? 'Checking...' : 'Check Updates'}</span>
-            </button>
           )}
         </div>
       </div>

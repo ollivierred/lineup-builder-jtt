@@ -10,6 +10,8 @@ import {
 } from '../constants';
 import type {
   AppState,
+  ArchivedPlayerSummary,
+  ArchivedSeason,
   CoachContact,
   Court,
   CourtType,
@@ -20,6 +22,7 @@ import type {
   Player,
   PlayerStatus,
   ScheduledMatch,
+  SeasonStatus,
   Team,
   TimeSlot
 } from '../types';
@@ -28,6 +31,9 @@ export const TRASH_RETENTION_DAYS = 30;
 export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 export const MAX_DELETED_HISTORY = 50;
 export const MAX_SCHEDULE = 50;
+export const MAX_ARCHIVED_SEASONS = 20;
+export const MAX_WORKSPACE_ARCHIVED_SEASONS = 60;
+export const CLUB_PRACTICE_TEAM_ID = 'club_practice';
 
 export const pruneDeletedHistory = (
   entries: DeletedMatchEntry[],
@@ -156,36 +162,45 @@ export const applyCourtScoreDrafts = (state: AppState): AppState => {
   const keys = Object.keys(drafts);
   if (keys.length === 0) return state;
 
+  const applyToTeam = (team: Team): Team => ({
+    ...team,
+    courts: team.courts.map((court) => {
+      const draft = drafts[draftKey(team.id, court.id)];
+      if (!draft) return court;
+      return {
+        ...court,
+        oppNames: court.slots.map((_, i) => (Array.isArray(draft.oppNames) ? draft.oppNames[i] || '' : '')),
+        ourScore: typeof draft.ourScore === 'string' ? draft.ourScore : court.ourScore,
+        oppScore: typeof draft.oppScore === 'string' ? draft.oppScore : court.oppScore,
+        ourTb: typeof draft.ourTb === 'string' ? draft.ourTb : court.ourTb,
+        oppTb: typeof draft.oppTb === 'string' ? draft.oppTb : court.oppTb,
+        showTb: Boolean(draft.showTb || draft.ourTb || draft.oppTb)
+      };
+    })
+  });
+
   return {
     ...state,
-    teams: state.teams.map((team) => ({
-      ...team,
-      courts: team.courts.map((court) => {
-        const draft = drafts[draftKey(team.id, court.id)];
-        if (!draft) return court;
-        return {
-          ...court,
-          oppNames: court.slots.map((_, i) => (Array.isArray(draft.oppNames) ? draft.oppNames[i] || '' : '')),
-          ourScore: typeof draft.ourScore === 'string' ? draft.ourScore : court.ourScore,
-          oppScore: typeof draft.oppScore === 'string' ? draft.oppScore : court.oppScore,
-          ourTb: typeof draft.ourTb === 'string' ? draft.ourTb : court.ourTb,
-          oppTb: typeof draft.oppTb === 'string' ? draft.oppTb : court.oppTb,
-          showTb: Boolean(draft.showTb || draft.ourTb || draft.oppTb)
-        };
-      })
-    }))
+    teams: state.teams.map(applyToTeam),
+    ...(state.practiceSession ? { practiceSession: applyToTeam(state.practiceSession) } : {})
   };
 };
 
-export const createCourt = (type: CourtType = 'Doubles', num = 1): Court => {
+export const createCourt = (
+  type: CourtType = 'Doubles',
+  num = 1,
+  headToHead = false
+): Court => {
   const isSingles = type === 'Singles';
+  const sideSize = isSingles ? 1 : 2;
+  const totalSlots = headToHead ? sideSize * 2 : sideSize;
   return {
     id: uid('crt'),
     type,
     label: `${type} #${num}`,
     timeSlot: isSingles ? '2nd Hr' : '1st Hr',
-    slots: isSingles ? [''] : ['', ''],
-    oppNames: isSingles ? [''] : ['', ''],
+    slots: Array.from({ length: totalSlots }, () => ''),
+    oppNames: Array.from({ length: sideSize }, () => ''),
     ourScore: '',
     oppScore: '',
     ourTb: '',
@@ -194,11 +209,11 @@ export const createCourt = (type: CourtType = 'Doubles', num = 1): Court => {
   };
 };
 
-export const createDefaultCourts = (): Court[] => [
-  createCourt('Doubles', 1),
-  createCourt('Doubles', 2),
-  createCourt('Singles', 1),
-  createCourt('Singles', 2)
+export const createDefaultCourts = (headToHead = false): Court[] => [
+  createCourt('Doubles', 1, headToHead),
+  createCourt('Doubles', 2, headToHead),
+  createCourt('Singles', 1, headToHead),
+  createCourt('Singles', 2, headToHead)
 ];
 
 export const createSeedTeams = (): Team[] => {
@@ -287,22 +302,176 @@ const asRecord = (val: unknown): Record<string, unknown> =>
 const asString = (val: unknown, fallback = ''): string =>
   typeof val === 'string' ? val : fallback;
 
+const toNonNegInt = (val: unknown): number =>
+  typeof val === 'number' && Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+
+const normalizeMatchEntry = (rawMatch: unknown): MatchHistoryEntry => {
+  const m = asRecord(rawMatch);
+  const rawResult = m.result;
+  const result = rawResult === 'W' || rawResult === 'L' || rawResult === 'T' ? rawResult : '';
+  const loggedByUid = typeof m.loggedByUid === 'string' && m.loggedByUid.trim()
+    ? m.loggedByUid.trim().slice(0, 128)
+    : undefined;
+  const loggedByName = typeof m.loggedByName === 'string' && m.loggedByName.trim()
+    ? m.loggedByName.trim().slice(0, 80)
+    : undefined;
+  const loggedAtMs =
+    typeof m.loggedAtMs === 'number' && Number.isFinite(m.loggedAtMs) && m.loggedAtMs > 0
+      ? Math.round(m.loggedAtMs)
+      : undefined;
+  return {
+    id: asString(m.id) || uid('match'),
+    date: asString(m.date),
+    opponent: asString(m.opponent),
+    homeAway: m.homeAway === 'Away' ? 'Away' : 'Home',
+    result,
+    scoreSummary: asString(m.scoreSummary),
+    entries: Array.isArray(m.entries)
+      ? m.entries
+          .map((rawEntry): MatchHistoryPlayerEntry | null => {
+            if (!rawEntry || typeof rawEntry !== 'object') return null;
+            const e = asRecord(rawEntry);
+            return {
+              playerId: asString(e.playerId),
+              format: asString(e.format) || 'Doubles',
+              ...(typeof e.court === 'string' && e.court ? { court: e.court } : {}),
+              ...(typeof e.ourScore === 'string' && e.ourScore ? { ourScore: e.ourScore } : {}),
+              ...(typeof e.oppScore === 'string' && e.oppScore ? { oppScore: e.oppScore } : {})
+            };
+          })
+          .filter((entry): entry is MatchHistoryPlayerEntry => Boolean(entry))
+      : [],
+    ...(Array.isArray(m.availablePlayerIds)
+      ? {
+          availablePlayerIds: m.availablePlayerIds.filter(
+            (id): id is string => typeof id === 'string'
+          )
+        }
+      : {}),
+    ...(loggedByUid ? { loggedByUid } : {}),
+    ...(loggedByName ? { loggedByName } : {}),
+    ...(loggedAtMs ? { loggedAtMs } : {})
+  };
+};
+
+const normalizeArchivedSeasonsList = (rawList: unknown, maxLen: number): ArchivedSeason[] =>
+  Array.isArray(rawList)
+    ? rawList
+        .map((rawSeason): ArchivedSeason | null => {
+          if (!rawSeason || typeof rawSeason !== 'object') return null;
+          const s = asRecord(rawSeason);
+          const label = asString(s.label).trim().slice(0, 80) || 'Past Season';
+          const teamId =
+            typeof s.teamId === 'string' && s.teamId.trim()
+              ? sanitizeFirestoreId(s.teamId, 'team')
+              : undefined;
+          const teamName =
+            typeof s.teamName === 'string' && s.teamName.trim()
+              ? s.teamName.trim().slice(0, 120)
+              : undefined;
+          const archivedAt =
+            typeof s.archivedAt === 'string' && Number.isFinite(Date.parse(s.archivedAt))
+              ? s.archivedAt
+              : new Date().toISOString();
+          const matches = Array.isArray(s.matches)
+            ? s.matches.slice(0, 200).map(normalizeMatchEntry)
+            : [];
+          const rawRec = asRecord(s.record);
+          const record = {
+            wins: toNonNegInt(rawRec.wins),
+            losses: toNonNegInt(rawRec.losses),
+            ties: toNonNegInt(rawRec.ties),
+            total: toNonNegInt(rawRec.total) || matches.length
+          };
+          const playerSummaries: ArchivedPlayerSummary[] = Array.isArray(s.playerSummaries)
+            ? s.playerSummaries
+                .map((rawPs): ArchivedPlayerSummary | null => {
+                  if (!rawPs || typeof rawPs !== 'object') return null;
+                  const ps = asRecord(rawPs);
+                  const name = asString(ps.name).trim().slice(0, 100);
+                  if (!name) return null;
+                  return {
+                    playerId: sanitizeFirestoreId(ps.playerId, 'p'),
+                    name,
+                    totalPlayed: toNonNegInt(ps.totalPlayed),
+                    doubles: toNonNegInt(ps.doubles),
+                    singles: toNonNegInt(ps.singles),
+                    mixed: toNonNegInt(ps.mixed),
+                    timesOut: toNonNegInt(ps.timesOut),
+                    gamesWon: toNonNegInt(ps.gamesWon)
+                  };
+                })
+                .filter((item): item is ArchivedPlayerSummary => Boolean(item))
+                .slice(0, 100)
+            : [];
+          return {
+            id: sanitizeFirestoreId(s.id, 'season'),
+            ...(teamId ? { teamId } : {}),
+            ...(teamName ? { teamName } : {}),
+            label,
+            archivedAt,
+            record,
+            matches,
+            playerSummaries
+          };
+        })
+        .filter((item): item is ArchivedSeason => Boolean(item))
+        .slice(0, maxLen)
+    : [];
+
 export const normalizeState = (raw: unknown): AppState => {
   const state = asRecord(raw);
+  const rawTeamsInput: unknown[] = Array.isArray(state.teams) ? state.teams : [];
+  const extractedPracticeFromTeams = rawTeamsInput.find(
+    (item) => sanitizeFirestoreId(asRecord(item).id, 'team') === CLUB_PRACTICE_TEAM_ID
+  );
+  const filteredRawTeams = rawTeamsInput.filter(
+    (item) => sanitizeFirestoreId(asRecord(item).id, 'team') !== CLUB_PRACTICE_TEAM_ID
+  );
+  const workspaceArchivedSeasons = normalizeArchivedSeasonsList(
+    state.archivedSeasons,
+    MAX_WORKSPACE_ARCHIVED_SEASONS
+  );
+  const rawPracticeCandidate =
+    state.practiceSession && typeof state.practiceSession === 'object'
+      ? state.practiceSession
+      : extractedPracticeFromTeams;
+  const hasExplicitEmptyTeams =
+    Array.isArray(state.teams) &&
+    filteredRawTeams.length === 0 &&
+    (workspaceArchivedSeasons.length > 0 ||
+      Boolean(rawPracticeCandidate) ||
+      state.activeTeamId === '' ||
+      (typeof state.syncCode === 'string' && state.syncCode.trim().length > 0));
   const rawTeams: unknown[] =
-    Array.isArray(state.teams) && state.teams.length > 0 ? state.teams : createSeedTeams();
+    filteredRawTeams.length > 0
+      ? filteredRawTeams
+      : hasExplicitEmptyTeams
+        ? []
+        : createSeedTeams();
 
-  const teams: Team[] = rawTeams.map((rawTeam) => {
+  const normalizeTeam = (rawTeam: unknown, isPracticeDoc = false): Team => {
     const t = asRecord(rawTeam);
+    const isHeadToHeadTeam = isPracticeDoc || t.seasonStatus === 'practice';
     const rawMatchInfo = asRecord(t.matchInfo);
     const homeAway: HomeAway = rawMatchInfo.homeAway === 'Away' ? 'Away' : 'Home';
+    const rawCheckIn = asString(rawMatchInfo.checkInTime);
+    const rawDoubles = asString(rawMatchInfo.doublesTime);
+    const rawSingles = asString(rawMatchInfo.singlesTime);
+    const normCi = rawCheckIn.trim().toUpperCase();
+    const normDt = rawDoubles.trim().toUpperCase();
+    const normSt = rawSingles.trim().toUpperCase();
+    const upgradeLegacyPracticeTimes =
+      isHeadToHeadTeam &&
+      ((normCi === '3:45 PM' && normDt === '4:00 PM' && normSt === '5:00 PM') ||
+        normCi === '2:45 PM');
     const matchInfo = {
       date: asString(rawMatchInfo.date),
       opponent: asString(rawMatchInfo.opponent),
       location: asString(rawMatchInfo.location),
-      checkInTime: asString(rawMatchInfo.checkInTime),
-      doublesTime: asString(rawMatchInfo.doublesTime),
-      singlesTime: asString(rawMatchInfo.singlesTime),
+      checkInTime: upgradeLegacyPracticeTimes ? '3:00 PM' : rawCheckIn,
+      doublesTime: upgradeLegacyPracticeTimes ? '3:30 PM' : rawDoubles,
+      singlesTime: upgradeLegacyPracticeTimes ? '4:00 PM' : rawSingles,
       homeAway,
       locked: Boolean(rawMatchInfo.locked),
       lineupLocked: Boolean(rawMatchInfo.lineupLocked)
@@ -356,6 +525,14 @@ export const normalizeState = (raw: unknown): AppState => {
             typeof p.rsvpUpdatedAtMs === 'number' && Number.isFinite(p.rsvpUpdatedAtMs) && p.rsvpUpdatedAtMs > 0
               ? p.rsvpUpdatedAtMs
               : undefined;
+          const squadTag =
+            typeof p.squadTag === 'string' && p.squadTag.trim()
+              ? p.squadTag.trim().slice(0, 60)
+              : undefined;
+          const practicePool =
+            typeof p.practicePool === 'string' && p.practicePool.trim()
+              ? p.practicePool.trim().slice(0, 32)
+              : undefined;
           return {
             id: asString(p.id) || uid('p'),
             name: asString(p.name) || 'Player',
@@ -366,7 +543,9 @@ export const normalizeState = (raw: unknown): AppState => {
             available: status === 'in',
             ...(availabilityWindow ? { availabilityWindow } : {}),
             ...(rsvpNote ? { rsvpNote } : {}),
-            ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {})
+            ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {}),
+            ...(squadTag ? { squadTag } : {}),
+            ...(practicePool ? { practicePool } : {})
           };
         })
       : [];
@@ -384,15 +563,42 @@ export const normalizeState = (raw: unknown): AppState => {
                 ? c.number
                 : typeCounts[type];
             const timeSlot: TimeSlot =
-              c.timeSlot === '1st Hr' || c.timeSlot === '2nd Hr'
+              c.timeSlot === '1st Hr' || c.timeSlot === '2nd Hr' || c.timeSlot === '3rd Hr'
                 ? c.timeSlot
                 : type === 'Singles'
                   ? '2nd Hr'
                   : '1st Hr';
+            const sideSize = type === 'Singles' ? 1 : 2;
+            const expectedSlots = isHeadToHeadTeam ? sideSize * 2 : sideSize;
+            const rawSlots = Array.isArray(c.slots)
+              ? c.slots.map((s) => (typeof s === 'string' ? s : ''))
+              : [];
+            const normalizedSlots = Array.from(
+              { length: expectedSlots },
+              (_, idx) => rawSlots[idx] || ''
+            );
             const ourScore = c.ourScore != null ? String(c.ourScore) : '';
             const oppScore = c.oppScore != null ? String(c.oppScore) : '';
             const ourTb = c.ourTb != null ? String(c.ourTb) : '';
             const oppTb = c.oppTb != null ? String(c.oppTb) : '';
+            const poolName =
+              typeof c.poolName === 'string' && c.poolName.trim()
+                ? c.poolName.trim().slice(0, 32)
+                : undefined;
+            const rawRoundTime =
+              typeof c.roundTime === 'string' && c.roundTime.trim()
+                ? c.roundTime.trim().slice(0, 40)
+                : undefined;
+            const roundTime =
+              isHeadToHeadTeam && rawRoundTime
+                ? timeSlot === '1st Hr'
+                  ? matchInfo.doublesTime || '3:30 PM'
+                  : timeSlot === '2nd Hr'
+                    ? matchInfo.singlesTime || '4:00 PM'
+                    : upgradeLegacyPracticeTimes
+                      ? '4:30 PM'
+                      : rawRoundTime
+                : rawRoundTime;
             return {
               id: asString(c.id) || uid('crt'),
               type,
@@ -401,59 +607,21 @@ export const normalizeState = (raw: unknown): AppState => {
                   ? c.label.trim()
                   : `${type} #${courtNum}`,
               timeSlot,
-              slots: Array.isArray(c.slots)
-                ? c.slots.map((s) => (typeof s === 'string' ? s : ''))
-                : type === 'Singles'
-                  ? ['']
-                  : ['', ''],
+              slots: normalizedSlots,
               oppNames: Array.isArray(c.oppNames)
                 ? c.oppNames.map((n) => (typeof n === 'string' ? n : ''))
-                : type === 'Singles'
-                  ? ['']
-                  : ['', ''],
+                : Array.from({ length: sideSize }, () => ''),
               ourScore,
               oppScore,
               ourTb,
               oppTb,
               showTb: Boolean(c.showTb || ourTb || oppTb),
-              ...(c.isDefaulted ? { isDefaulted: true } : {})
+              ...(c.isDefaulted ? { isDefaulted: true } : {}),
+              ...(poolName ? { poolName } : {}),
+              ...(roundTime ? { roundTime } : {})
             };
           })
-        : createDefaultCourts();
-
-    const normalizeMatchEntry = (rawMatch: unknown): MatchHistoryEntry => {
-      const m = asRecord(rawMatch);
-      const entryResult: '' | 'W' | 'L' | 'T' =
-        m.result === 'W' || m.result === 'L' || m.result === 'T' ? m.result : '';
-      const entries: MatchHistoryPlayerEntry[] = Array.isArray(m.entries)
-        ? m.entries.map((rawEntry) => {
-            const e = asRecord(rawEntry);
-            return {
-              playerId: asString(e.playerId),
-              format: typeof e.format === 'string' && e.format ? e.format : 'Doubles',
-              ...(typeof e.court === 'string' && e.court ? { court: e.court } : {}),
-              ...(typeof e.ourScore === 'string' && e.ourScore ? { ourScore: e.ourScore } : {}),
-              ...(typeof e.oppScore === 'string' && e.oppScore ? { oppScore: e.oppScore } : {})
-            };
-          })
-        : [];
-      return {
-        id: typeof m.id === 'string' && m.id ? m.id : uid('match'),
-        date: asString(m.date),
-        opponent: asString(m.opponent),
-        homeAway: m.homeAway === 'Away' ? 'Away' : 'Home',
-        result: entryResult,
-        scoreSummary: asString(m.scoreSummary),
-        entries,
-        ...(Array.isArray(m.availablePlayerIds)
-          ? {
-              availablePlayerIds: m.availablePlayerIds.filter(
-                (id): id is string => typeof id === 'string'
-              )
-            }
-          : {})
-      };
-    };
+        : createDefaultCourts(isHeadToHeadTeam);
 
     const history: MatchHistoryEntry[] = Array.isArray(t.history)
       ? t.history.map(normalizeMatchEntry)
@@ -506,24 +674,46 @@ export const normalizeState = (raw: unknown): AppState => {
         ? t.rsvpPollId
         : undefined;
 
+    const seasonStatus: SeasonStatus | undefined = isPracticeDoc
+      ? 'practice'
+      : t.seasonStatus === 'offseason'
+        ? 'offseason'
+        : undefined;
+
+    const archivedSeasons = normalizeArchivedSeasonsList(
+      t.archivedSeasons,
+      MAX_ARCHIVED_SEASONS
+    );
+
     return {
-      id: sanitizeFirestoreId(t.id, 'team'),
-      name: asString(t.name) || 'My JTT Team',
+      id: isPracticeDoc ? CLUB_PRACTICE_TEAM_ID : sanitizeFirestoreId(t.id, 'team'),
+      name: asString(t.name) || (isPracticeDoc ? 'Club Practice' : 'My JTT Team'),
       matchInfo,
       players,
       courts,
       history,
       deletedHistory,
       schedule,
-      ...(rsvpPollId ? { rsvpPollId } : {})
+      ...(rsvpPollId ? { rsvpPollId } : {}),
+      ...(seasonStatus ? { seasonStatus } : {}),
+      ...(archivedSeasons.length > 0 ? { archivedSeasons } : {})
     };
-  });
+  };
+
+  const teams: Team[] = rawTeams.map((rawTeam) => normalizeTeam(rawTeam, false));
+  const practiceSession = rawPracticeCandidate ? normalizeTeam(rawPracticeCandidate, true) : undefined;
+  const practiceMode = Boolean(state.practiceMode);
 
   const normalizedActiveRaw =
     typeof state.activeTeamId === 'string' && state.activeTeamId.trim()
       ? sanitizeFirestoreId(state.activeTeamId, 'team')
       : '';
-  const activeTeamId = teams.some((t) => t.id === normalizedActiveRaw) ? normalizedActiveRaw : teams[0].id;
+  const activeTeamId =
+    teams.length === 0
+      ? ''
+      : teams.some((t) => t.id === normalizedActiveRaw)
+        ? normalizedActiveRaw
+        : teams[0].id;
   // Support legacy backups where custom templates were stored inside each team object
   const activeRawTeam = asRecord(rawTeams.find((rawTeam) => asRecord(rawTeam).id === activeTeamId));
   const fallbackRawTeam = asRecord(
@@ -591,5 +781,39 @@ export const normalizeState = (raw: unknown): AppState => {
         .slice(0, 100)
     : [];
 
-  return { teams, activeTeamId, templates, syncCode, coachContacts };
+  const mergedWorkspaceArchives: ArchivedSeason[] = (() => {
+    const byId = new Map<string, ArchivedSeason>();
+    workspaceArchivedSeasons.forEach((s) => {
+      if (s?.id) byId.set(s.id, s);
+    });
+    teams.forEach((t) => {
+      (t.archivedSeasons || []).forEach((s) => {
+        if (s?.id && !byId.has(s.id)) {
+          byId.set(s.id, {
+            ...s,
+            teamId: s.teamId || t.id,
+            teamName: s.teamName || t.name
+          });
+        }
+      });
+    });
+    return Array.from(byId.values())
+      .sort((a, b) => {
+        const ta = Date.parse(a.archivedAt || '');
+        const tb = Date.parse(b.archivedAt || '');
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      })
+      .slice(0, MAX_WORKSPACE_ARCHIVED_SEASONS);
+  })();
+
+  return {
+    teams,
+    activeTeamId,
+    templates,
+    syncCode,
+    coachContacts,
+    ...(practiceMode ? { practiceMode: true } : {}),
+    ...(practiceSession ? { practiceSession } : {}),
+    ...(mergedWorkspaceArchives.length > 0 ? { archivedSeasons: mergedWorkspaceArchives } : {})
+  };
 };

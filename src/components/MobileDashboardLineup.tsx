@@ -1,5 +1,12 @@
 import type { AppTheme, Court, Player, Team, TimeSlot, UiStyles } from '../types';
-import { getPlayerName } from '../utils/teamHelpers';
+import { getPlayerName, isTeamInPracticeMode, splitCourtSides } from '../utils/teamHelpers';
+import {
+  PRACTICE_ROUND_SLOTS,
+  formatPracticeRoundStamp,
+  formatPracticeScheduleLine,
+  getPracticePoolNames,
+  hasPracticePoolStructure
+} from '../utils/practicePools';
 import { ChevronRight } from './Icons';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
@@ -16,10 +23,11 @@ interface MobileDashboardLineupProps {
 }
 
 interface WaveGroup {
-  wave: TimeSlot;
+  key: string;
   label: string;
   time: string;
   courts: Court[];
+  isPoolGroup?: boolean;
 }
 
 function getCourtScoreLabel(court: Court): string {
@@ -27,13 +35,13 @@ function getCourtScoreLabel(court: Court): string {
   if (!hasScore) return '';
   return `${court.ourScore || '0'}-${court.oppScore || '0'}${
     court.showTb && (court.ourTb.trim() || court.oppTb.trim())
-      ? ` (${court.ourTb || '0'}-${court.oppTb || '0'})`
+      ? ` (${court.ourTb || '0'}-${court.oppTb.trim() || '0'})`
       : ''
   }`;
 }
 
 function getShortCourtTag(court: Court, waveIdx: number, isMixedWave: boolean): string {
-  const numMatch = court.label.match(/#(\d+)/);
+  const numMatch = court.label.match(/#(\d+)/) || court.label.match(/Court\s+(\d+)/i);
   const num = numMatch ? numMatch[1] : String(waveIdx + 1);
   if (isMixedWave) {
     return court.type === 'Singles' ? `#${num}S` : `#${num}D`;
@@ -54,28 +62,74 @@ export function MobileDashboardLineup({
 }: MobileDashboardLineupProps) {
   const { cardSurface, subtleText, borderLineClass, dividerClass, btnProps } = ui;
   const m = activeTeam.matchInfo;
+  const isPractice = isTeamInPracticeMode(activeTeam);
+  const practiceHasPools = isPractice && hasPracticePoolStructure(activeTeam);
+  const practicePoolNames = practiceHasPools ? getPracticePoolNames(activeTeam) : [];
 
-  const waves: WaveGroup[] = (['1st Hr', '2nd Hr'] as TimeSlot[])
-    .map((wave) => {
-      const waveCourts = activeTeam.courts.filter((c) => c.timeSlot === wave);
-      const hasDoubles = waveCourts.some((c) => c.type !== 'Singles');
-      const hasSingles = waveCourts.some((c) => c.type === 'Singles');
-      const label =
-        hasDoubles && hasSingles
-          ? 'Doubles/Singles'
-          : hasDoubles
-            ? 'Doubles'
-            : hasSingles
-              ? 'Singles'
-              : wave;
-      return {
-        wave,
-        label,
-        time: wave === '1st Hr' ? m.doublesTime : m.singlesTime,
-        courts: waveCourts
-      };
-    })
-    .filter((w) => w.courts.length > 0);
+  const waves: WaveGroup[] =
+    practiceHasPools && practicePoolNames.length > 0
+      ? [
+          ...practicePoolNames
+            .map((poolName) => {
+              const poolCourts = PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+                activeTeam.courts.filter(
+                  (c) => c.timeSlot === slot && (c.poolName || '').trim() === poolName
+                )
+              );
+              if (poolCourts.length === 0) return null;
+              const courtNums = Array.from(
+                new Set(
+                  poolCourts
+                    .map((c) => c.label.split('·')[0]?.trim() || c.label.trim())
+                    .filter(Boolean)
+                )
+              );
+              return {
+                key: `pool:${poolName}`,
+                label: courtNums.length > 0 ? `${poolName} · ${courtNums.join(' & ')}` : poolName,
+                time: '',
+                courts: poolCourts,
+                isPoolGroup: true
+              };
+            })
+            .filter((g): g is NonNullable<typeof g> => Boolean(g)),
+          ...(() => {
+            const unpooled = PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+              activeTeam.courts.filter((c) => !c.poolName?.trim() && c.timeSlot === slot)
+            );
+            return unpooled.length > 0
+              ? [{ key: 'pool:open', label: 'Open Courts', time: '', courts: unpooled, isPoolGroup: true }]
+              : [];
+          })()
+        ]
+      : (['1st Hr', '2nd Hr', '3rd Hr'] as TimeSlot[])
+          .map((wave) => {
+            const waveCourts = activeTeam.courts.filter((c) => c.timeSlot === wave);
+            const hasDoubles = waveCourts.some((c) => c.type !== 'Singles');
+            const hasSingles = waveCourts.some((c) => c.type === 'Singles');
+            const label = isPractice
+              ? formatPracticeRoundStamp(activeTeam, wave, waveCourts[0])
+              : hasDoubles && hasSingles
+                ? 'Doubles/Singles'
+                : hasDoubles
+                  ? 'Doubles'
+                  : hasSingles
+                    ? 'Singles'
+                    : wave;
+            return {
+              key: `wave:${wave}`,
+              label,
+              time: isPractice
+                ? ''
+                : wave === '1st Hr'
+                  ? m.doublesTime
+                  : wave === '2nd Hr'
+                    ? m.singlesTime
+                    : waveCourts.find((c) => c.roundTime?.trim())?.roundTime?.trim() || '',
+              courts: waveCourts
+            };
+          })
+          .filter((w) => w.courts.length > 0);
 
   const handleCourtTap = (court: Court) => {
     if (court.isDefaulted) {
@@ -106,6 +160,18 @@ export function MobileDashboardLineup({
         </button>
       </div>
 
+      {isPractice && (
+        <div
+          className={`px-4 py-2.5 border-b ${borderLineClass} ${
+            isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/75'
+          }`}
+        >
+          <div className="text-xs font-extrabold tabular-nums">
+            {formatPracticeScheduleLine(activeTeam)}
+          </div>
+        </div>
+      )}
+
       {/* WAVE-GROUPED MINI-COURT ROWS */}
       {waves.length === 0 ? (
         <div className="p-6 text-center space-y-3">
@@ -119,10 +185,14 @@ export function MobileDashboardLineup({
       ) : (
         <div className={`divide-y ${dividerClass}`}>
           {waves.map((wave) => {
-            const isMixed = wave.label === 'Doubles/Singles';
+            const isMixed =
+              wave.label === 'Doubles/Singles' ||
+              (isPractice &&
+                wave.courts.some((c) => c.type !== 'Singles') &&
+                wave.courts.some((c) => c.type === 'Singles'));
 
             return (
-              <div key={wave.wave} className="px-4 py-3.5 space-y-2">
+              <div key={wave.key} className="px-4 py-3.5 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide min-w-0">
                   <span style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}>
                     {wave.label}
@@ -141,7 +211,9 @@ export function MobileDashboardLineup({
                     const isFilled = !isDefaulted && court.slots.length > 0 && firstOpenIdx === -1;
                     const scoreLabel = getCourtScoreLabel(court);
                     const names = court.slots.map((pid) => getPlayerName(activeTeam, pid));
-                    const tag = getShortCourtTag(court, idx, isMixed);
+                    const tag = wave.isPoolGroup
+                      ? formatPracticeRoundStamp(activeTeam, court.timeSlot, court)
+                      : getShortCourtTag(court, idx, isMixed);
 
                     return (
                       <button
@@ -183,7 +255,11 @@ export function MobileDashboardLineup({
                                 className="tabular-nums"
                                 style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
                               >
-                                {tag}
+                                {wave.isPoolGroup
+                                  ? tag
+                                  : court.poolName?.trim()
+                                    ? `${court.poolName.trim()} · ${tag}`
+                                    : tag}
                               </span>
                               <span className={`font-semibold truncate ${subtleText}`}>
                                 {court.type}
@@ -199,23 +275,60 @@ export function MobileDashboardLineup({
                               </div>
                             ) : (
                               <div className="flex flex-col text-[13px] font-bold leading-snug mt-0.5">
-                                {names.map((name, sIdx) => (
-                                  <span
-                                    key={sIdx}
-                                    className="inline-flex items-baseline gap-x-1.5 max-w-full"
-                                  >
-                                    <span
-                                      className={`truncate ${
-                                        name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'
-                                      }`}
-                                    >
-                                      {name || '+ Open Spot'}
+                                {(() => {
+                                  const { isHeadToHead, sideSize } = splitCourtSides(court, activeTeam);
+                                  if (!isHeadToHead) {
+                                    return names.map((name, sIdx) => (
+                                      <span
+                                        key={sIdx}
+                                        className="inline-flex items-baseline gap-x-1.5 max-w-full"
+                                      >
+                                        <span
+                                          className={`truncate ${
+                                            name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                                          }`}
+                                        >
+                                          {name || '+ Open Spot'}
+                                        </span>
+                                        {sIdx < names.length - 1 && (
+                                          <span className={`font-normal shrink-0 ${subtleText}`}>/</span>
+                                        )}
+                                      </span>
+                                    ));
+                                  }
+                                  const sideANames = names.slice(0, sideSize);
+                                  const sideBNames = names.slice(sideSize);
+                                  const renderSide = (sideNames: string[]) => (
+                                    <span className="inline-flex flex-wrap items-baseline gap-x-1 max-w-full">
+                                      {sideNames.map((name, idxInSide) => (
+                                        <span
+                                          key={idxInSide}
+                                          className="inline-flex items-baseline gap-x-1 max-w-full"
+                                        >
+                                          <span
+                                            className={`truncate ${
+                                              name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                                            }`}
+                                          >
+                                            {name || '+ Open'}
+                                          </span>
+                                          {idxInSide < sideNames.length - 1 && (
+                                            <span className={`font-normal shrink-0 ${subtleText}`}>/</span>
+                                          )}
+                                        </span>
+                                      ))}
                                     </span>
-                                    {sIdx < names.length - 1 && (
-                                      <span className={`font-normal shrink-0 ${subtleText}`}>/</span>
-                                    )}
-                                  </span>
-                                ))}
+                                  );
+                                  return (
+                                    <>
+                                      {renderSide(sideANames)}
+                                      <span className={`text-[10px] font-black uppercase tracking-wider ${subtleText}`}>
+                                        vs
+                                      </span>
+                                      {renderSide(sideBNames)}
+                                    </>
+                                  );
+                                })()}
                               </div>
                             )}
                           </div>

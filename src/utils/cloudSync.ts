@@ -19,8 +19,8 @@ import {
   DEFAULT_SYNC_CODE
 } from '../constants';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import type { AppAccessMode, AppState, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, ScheduledMatch, Team, Templates } from '../types';
-import { MAX_DELETED_HISTORY, MAX_SCHEDULE, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
+import type { AppAccessMode, AppState, ArchivedSeason, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, ScheduledMatch, Team, Templates } from '../types';
+import { CLUB_PRACTICE_TEAM_ID, MAX_ARCHIVED_SEASONS, MAX_DELETED_HISTORY, MAX_SCHEDULE, MAX_WORKSPACE_ARCHIVED_SEASONS, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
 import {
   MAX_EDITOR_EMAILS,
   computeAllTeamSignatures,
@@ -61,6 +61,8 @@ export interface CloudWorkspaceDoc {
   syncCode: string;
   templates: Templates;
   coachContacts?: CoachContact[];
+  practiceMode?: boolean;
+  archivedSeasons?: ArchivedSeason[];
   editorEmails: string[];
 }
 
@@ -116,6 +118,8 @@ const sanitizePlayer = (p: Player): Player => {
     typeof p.rsvpUpdatedAtMs === 'number' && Number.isFinite(p.rsvpUpdatedAtMs) && p.rsvpUpdatedAtMs > 0
       ? p.rsvpUpdatedAtMs
       : undefined;
+  const squadTag = clampStr(p.squadTag, 60).trim();
+  const practicePool = clampStr(p.practicePool, 32).trim();
   return {
     id: sanitizeFirestoreId(p.id, 'p'),
     name: clampStr(p.name, 100) || 'Player',
@@ -126,43 +130,62 @@ const sanitizePlayer = (p: Player): Player => {
     available: status === 'in',
     ...(availabilityWindow ? { availabilityWindow } : {}),
     ...(rsvpNote ? { rsvpNote } : {}),
-    ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {})
+    ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {}),
+    ...(squadTag ? { squadTag } : {}),
+    ...(practicePool ? { practicePool } : {})
   };
 };
 
-const sanitizeCourt = (c: Court): Court => ({
-  id: sanitizeFirestoreId(c.id, 'crt'),
-  type: c.type === 'Singles' || c.type === 'Mixed' ? c.type : 'Doubles',
-  label: clampStr(c.label, 64) || 'Doubles #1',
-  timeSlot: c.timeSlot === '2nd Hr' ? '2nd Hr' : '1st Hr',
-  slots: (Array.isArray(c.slots) ? c.slots : []).slice(0, 4).map((s) => clampStr(s, MAX_ID_LEN)),
-  oppNames: (Array.isArray(c.oppNames) ? c.oppNames : []).slice(0, 4).map((n) => clampStr(n, 100)),
-  ourScore: clampStr(c.ourScore, 8),
-  oppScore: clampStr(c.oppScore, 8),
-  ourTb: clampStr(c.ourTb, 8),
-  oppTb: clampStr(c.oppTb, 8),
-  showTb: Boolean(c.showTb || c.ourTb || c.oppTb),
-  ...(c.isDefaulted ? { isDefaulted: true } : {})
-});
+const sanitizeCourt = (c: Court): Court => {
+  const poolName = clampStr(c.poolName, 32).trim();
+  const roundTime = clampStr(c.roundTime, 40).trim();
+  return {
+    id: sanitizeFirestoreId(c.id, 'crt'),
+    type: c.type === 'Singles' || c.type === 'Mixed' ? c.type : 'Doubles',
+    label: clampStr(c.label, 64) || 'Doubles #1',
+    timeSlot: c.timeSlot === '3rd Hr' ? '3rd Hr' : c.timeSlot === '2nd Hr' ? '2nd Hr' : '1st Hr',
+    slots: (Array.isArray(c.slots) ? c.slots : []).slice(0, 4).map((s) => clampStr(s, MAX_ID_LEN)),
+    oppNames: (Array.isArray(c.oppNames) ? c.oppNames : []).slice(0, 4).map((n) => clampStr(n, 100)),
+    ourScore: clampStr(c.ourScore, 8),
+    oppScore: clampStr(c.oppScore, 8),
+    ourTb: clampStr(c.ourTb, 8),
+    oppTb: clampStr(c.oppTb, 8),
+    showTb: Boolean(c.showTb || c.ourTb || c.oppTb),
+    ...(c.isDefaulted ? { isDefaulted: true } : {}),
+    ...(poolName ? { poolName } : {}),
+    ...(roundTime ? { roundTime } : {})
+  };
+};
 
-const sanitizeHistory = (h: MatchHistoryEntry): MatchHistoryEntry => ({
-  id: sanitizeFirestoreId(h.id, 'match'),
-  date: clampStr(h.date, 64),
-  opponent: clampStr(h.opponent, 120),
-  homeAway: h.homeAway === 'Away' ? 'Away' : 'Home',
-  result: h.result === 'W' || h.result === 'L' || h.result === 'T' ? h.result : '',
-  scoreSummary: clampStr(h.scoreSummary, 32),
-  entries: (Array.isArray(h.entries) ? h.entries : []).slice(0, 60).map((e) => ({
-    playerId: clampStr(e.playerId, MAX_ID_LEN),
-    format: clampStr(e.format, 32) || 'Doubles',
-    ...(typeof e.court === 'string' && e.court ? { court: clampStr(e.court, 64) } : {}),
-    ...(typeof e.ourScore === 'string' && e.ourScore ? { ourScore: clampStr(e.ourScore, 8) } : {}),
-    ...(typeof e.oppScore === 'string' && e.oppScore ? { oppScore: clampStr(e.oppScore, 8) } : {})
-  })),
-  ...(Array.isArray(h.availablePlayerIds)
-    ? { availablePlayerIds: h.availablePlayerIds.slice(0, MAX_PLAYERS).map((id) => clampStr(id, MAX_ID_LEN)) }
-    : {})
-});
+const sanitizeHistory = (h: MatchHistoryEntry): MatchHistoryEntry => {
+  const loggedByUid = typeof h.loggedByUid === 'string' ? clampStr(h.loggedByUid.trim(), MAX_ID_LEN) : '';
+  const loggedByName = typeof h.loggedByName === 'string' ? clampStr(h.loggedByName.trim(), 80) : '';
+  const loggedAtMs =
+    typeof h.loggedAtMs === 'number' && Number.isFinite(h.loggedAtMs) && h.loggedAtMs > 0
+      ? Math.round(h.loggedAtMs)
+      : undefined;
+  return {
+    id: sanitizeFirestoreId(h.id, 'match'),
+    date: clampStr(h.date, 64),
+    opponent: clampStr(h.opponent, 120),
+    homeAway: h.homeAway === 'Away' ? 'Away' : 'Home',
+    result: h.result === 'W' || h.result === 'L' || h.result === 'T' ? h.result : '',
+    scoreSummary: clampStr(h.scoreSummary, 32),
+    entries: (Array.isArray(h.entries) ? h.entries : []).slice(0, 60).map((e) => ({
+      playerId: clampStr(e.playerId, MAX_ID_LEN),
+      format: clampStr(e.format, 32) || 'Doubles',
+      ...(typeof e.court === 'string' && e.court ? { court: clampStr(e.court, 64) } : {}),
+      ...(typeof e.ourScore === 'string' && e.ourScore ? { ourScore: clampStr(e.ourScore, 8) } : {}),
+      ...(typeof e.oppScore === 'string' && e.oppScore ? { oppScore: clampStr(e.oppScore, 8) } : {})
+    })),
+    ...(Array.isArray(h.availablePlayerIds)
+      ? { availablePlayerIds: h.availablePlayerIds.slice(0, MAX_PLAYERS).map((id) => clampStr(id, MAX_ID_LEN)) }
+      : {}),
+    ...(loggedByUid ? { loggedByUid } : {}),
+    ...(loggedByName ? { loggedByName } : {}),
+    ...(loggedAtMs ? { loggedAtMs } : {})
+  };
+};
 
 const sanitizeDeletedHistory = (h: DeletedMatchEntry): DeletedMatchEntry => ({
   ...sanitizeHistory(h),
@@ -188,15 +211,61 @@ const sanitizeScheduledMatch = (s: ScheduledMatch): ScheduledMatch => {
   };
 };
 
+const sanitizeArchivedSeason = (s: ArchivedSeason): ArchivedSeason => {
+  const nonNegInt = (n: unknown): number =>
+    typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+  const matches = (Array.isArray(s.matches) ? s.matches : []).slice(0, MAX_HISTORY).map(sanitizeHistory);
+  const teamId =
+    typeof s.teamId === 'string' && s.teamId.trim()
+      ? sanitizeFirestoreId(s.teamId, 'team')
+      : undefined;
+  const teamName =
+    typeof s.teamName === 'string' && s.teamName.trim()
+      ? clampStr(s.teamName.trim(), MAX_TEAM_NAME)
+      : undefined;
+  return {
+    id: sanitizeFirestoreId(s.id, 'season'),
+    ...(teamId ? { teamId } : {}),
+    ...(teamName ? { teamName } : {}),
+    label: clampStr(s.label, 80).trim() || 'Past Season',
+    archivedAt:
+      typeof s.archivedAt === 'string' && Number.isFinite(Date.parse(s.archivedAt))
+        ? clampStr(s.archivedAt, 64)
+        : new Date().toISOString(),
+    record: {
+      wins: nonNegInt(s.record?.wins),
+      losses: nonNegInt(s.record?.losses),
+      ties: nonNegInt(s.record?.ties),
+      total: nonNegInt(s.record?.total) || matches.length
+    },
+    matches,
+    playerSummaries: (Array.isArray(s.playerSummaries) ? s.playerSummaries : [])
+      .slice(0, MAX_PLAYERS)
+      .map((ps) => ({
+        playerId: sanitizeFirestoreId(ps.playerId, 'p'),
+        name: clampStr(ps.name, 100).trim() || 'Player',
+        totalPlayed: nonNegInt(ps.totalPlayed),
+        doubles: nonNegInt(ps.doubles),
+        singles: nonNegInt(ps.singles),
+        mixed: nonNegInt(ps.mixed),
+        timesOut: nonNegInt(ps.timesOut),
+        gamesWon: nonNegInt(ps.gamesWon)
+      }))
+  };
+};
+
 export const sanitizeStateForCloud = (state: AppState): AppState => {
   const normalized = normalizeState(state);
   const idMap = new Map<string, string>();
-  const teams: Team[] = normalized.teams.slice(0, 100).map((t) => {
-    const cleanId = sanitizeFirestoreId(t.id, 'team');
-    idMap.set(t.id, cleanId);
+  const sanitizeTeam = (t: Team, isPracticeDoc = false): Team => {
+    const cleanId = isPracticeDoc ? CLUB_PRACTICE_TEAM_ID : sanitizeFirestoreId(t.id, 'team');
+    if (!isPracticeDoc) idMap.set(t.id, cleanId);
+    const archivedSeasons = (t.archivedSeasons || [])
+      .slice(0, MAX_ARCHIVED_SEASONS)
+      .map(sanitizeArchivedSeason);
     return {
       id: cleanId,
-      name: clampStr(t.name.trim(), MAX_TEAM_NAME) || 'My JTT Team',
+      name: clampStr(t.name.trim(), MAX_TEAM_NAME) || (isPracticeDoc ? 'Club Practice' : 'My JTT Team'),
       matchInfo: {
         date: clampStr(t.matchInfo.date, 64),
         opponent: clampStr(t.matchInfo.opponent, 120),
@@ -217,13 +286,35 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
       schedule: (t.schedule || []).slice(0, MAX_SCHEDULE).map(sanitizeScheduledMatch),
       ...(typeof t.rsvpPollId === 'string' && /^[a-zA-Z0-9_\-]{16,64}$/.test(t.rsvpPollId)
         ? { rsvpPollId: t.rsvpPollId }
-        : {})
+        : {}),
+      ...(isPracticeDoc
+        ? { seasonStatus: 'practice' as const }
+        : t.seasonStatus === 'offseason'
+          ? { seasonStatus: 'offseason' as const }
+          : {}),
+      ...(archivedSeasons.length > 0 ? { archivedSeasons } : {})
     };
-  });
+  };
+
+  const teams: Team[] = normalized.teams
+    .filter((t) => t.id !== CLUB_PRACTICE_TEAM_ID)
+    .slice(0, 99)
+    .map((t) => sanitizeTeam(t, false));
+
+  const practiceSession = normalized.practiceSession
+    ? sanitizeTeam(normalized.practiceSession, true)
+    : undefined;
 
   const mappedActiveId = idMap.get(normalized.activeTeamId);
   const activeTeamId =
-    mappedActiveId && teams.some((t) => t.id === mappedActiveId) ? mappedActiveId : teams[0].id;
+    teams.length === 0
+      ? ''
+      : mappedActiveId && teams.some((t) => t.id === mappedActiveId)
+        ? mappedActiveId
+        : teams[0].id;
+  const workspaceArchivedSeasons = (normalized.archivedSeasons || [])
+    .slice(0, MAX_WORKSPACE_ARCHIVED_SEASONS)
+    .map(sanitizeArchivedSeason);
 
   const sanitizeCoachContacts = (list: unknown): CoachContact[] => {
     if (!Array.isArray(list)) return [];
@@ -255,7 +346,10 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
       followup: clampStr(normalized.templates.followup || DEFAULT_FOLLOWUP_TEMPLATE, MAX_TEMPLATE_LEN),
       lineup: clampStr(normalized.templates.lineup || DEFAULT_LINEUP_TEMPLATE, MAX_TEMPLATE_LEN)
     },
-    coachContacts: sanitizeCoachContacts(normalized.coachContacts)
+    coachContacts: sanitizeCoachContacts(normalized.coachContacts),
+    ...(normalized.practiceMode ? { practiceMode: true } : {}),
+    ...(practiceSession ? { practiceSession } : {}),
+    ...(workspaceArchivedSeasons.length > 0 ? { archivedSeasons: workspaceArchivedSeasons } : {})
   };
 };
 
@@ -309,6 +403,8 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
         syncCode: clean.syncCode,
         templates: clean.templates,
         coachContacts: clean.coachContacts || [],
+        practiceMode: Boolean(clean.practiceMode),
+        archivedSeasons: clean.archivedSeasons || [],
         editorEmails: cleanEditors,
         updatedByUid: actorUid,
         createdAt: serverTimestamp(),
@@ -325,6 +421,8 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
         syncCode: clean.syncCode,
         templates: clean.templates,
         coachContacts: clean.coachContacts || [],
+        practiceMode: Boolean(clean.practiceMode),
+        archivedSeasons: clean.archivedSeasons || [],
         editorEmails: cleanEditors,
         updatedByUid: actorUid,
         updatedAt: serverTimestamp()
@@ -336,9 +434,16 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
 
   const nextCloudIds = new Set<string>();
   const nextTeamSigs = new Map<string, string>(options.lastSyncedTeamSigs);
+  const teamsToSync: Array<{ team: Team; order: number }> = clean.teams.map((team, idx) => ({
+    team,
+    order: idx
+  }));
+  if (clean.practiceSession) {
+    teamsToSync.push({ team: clean.practiceSession, order: 99 });
+  }
 
-  for (let idx = 0; idx < clean.teams.length; idx++) {
-    const team = clean.teams[idx];
+  for (let i = 0; i < teamsToSync.length; i++) {
+    const { team, order: idx } = teamsToSync[i];
     const teamPath = `users/${workspaceOwnerId}/teams/${team.id}`;
     const teamRef = doc(db, 'users', workspaceOwnerId, 'teams', team.id);
     const teamSig = computeTeamSignature(team, idx);
@@ -358,6 +463,8 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
               deletedHistory: team.deletedHistory || [],
               schedule: team.schedule || [],
               rsvpPollId: team.rsvpPollId || '',
+              seasonStatus: team.seasonStatus || 'active',
+              archivedSeasons: team.archivedSeasons || [],
               editorEmails: cleanEditors,
               updatedByUid: actorUid,
               updatedAt: serverTimestamp()
@@ -390,6 +497,8 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
           deletedHistory: team.deletedHistory || [],
           schedule: team.schedule || [],
           rsvpPollId: team.rsvpPollId || '',
+          seasonStatus: team.seasonStatus || 'active',
+          archivedSeasons: team.archivedSeasons || [],
           editorEmails: cleanEditors,
           updatedByUid: actorUid,
           createdAt: serverTimestamp(),
@@ -512,7 +621,12 @@ export async function bootstrapCloudWorkspace(
   const existingIds = new Set<string>();
   teamsSnap.forEach((d) => existingIds.add(d.id));
 
-  if (existingIds.size === 0 && isOwner) {
+  const hasCloudWorkspaceHistory =
+    (Array.isArray(workspaceData.archivedSeasons) && workspaceData.archivedSeasons.length > 0) ||
+    workspaceData.activeTeamId === '' ||
+    Boolean(workspaceData.practiceMode);
+
+  if (existingIds.size === 0 && isOwner && !hasCloudWorkspaceHistory) {
     const pushed = await pushStateToCloud(localState, {
       workspaceOwnerId,
       actorUid,
@@ -568,21 +682,36 @@ export function subscribeToCloudWorkspace(
   let latestTeamIds = new Set<string>();
 
   const emitIfReady = (fromLocalPendingWrite: boolean) => {
-    if (!latestWorkspace || !latestTeams || latestTeams.length === 0) return;
-    const orderedTeams = [...latestTeams].sort((a, b) => a.order - b.order);
+    if (!latestWorkspace || !latestTeams) return;
+    const regularTeams = latestTeams
+      .filter((t) => t.id !== CLUB_PRACTICE_TEAM_ID)
+      .sort((a, b) => a.order - b.order);
+    const practiceDoc = latestTeams.find((t) => t.id === CLUB_PRACTICE_TEAM_ID);
+    const workspaceArchivedSeasons = Array.isArray(latestWorkspace.archivedSeasons)
+      ? latestWorkspace.archivedSeasons
+      : [];
+    const hasValidEmptyWorkspace =
+      workspaceArchivedSeasons.length > 0 ||
+      Boolean(practiceDoc) ||
+      latestWorkspace.activeTeamId === '' ||
+      Boolean(latestWorkspace.practiceMode);
+    if (regularTeams.length === 0 && !hasValidEmptyWorkspace) return;
     const reconstructed = normalizeState({
       activeTeamId: latestWorkspace.activeTeamId,
       syncCode: latestWorkspace.syncCode,
       templates: latestWorkspace.templates,
       coachContacts: latestWorkspace.coachContacts || [],
-      teams: orderedTeams
+      practiceMode: Boolean(latestWorkspace.practiceMode),
+      ...(workspaceArchivedSeasons.length > 0 ? { archivedSeasons: workspaceArchivedSeasons } : {}),
+      ...(practiceDoc ? { practiceSession: practiceDoc } : {}),
+      teams: regularTeams
     });
     callbacks.onState({
       nextState: reconstructed,
       cloudTeamIds: new Set(latestTeamIds),
       editorEmails: latestWorkspace.editorEmails,
       workspaceSig: computeWorkspaceMetaSignature(reconstructed, isOwner),
-      teamSigs: computeAllTeamSignatures(reconstructed.teams),
+      teamSigs: computeAllTeamSignatures(reconstructed.teams, reconstructed.practiceSession),
       fromLocalPendingWrite
     });
   };
@@ -606,6 +735,8 @@ export function subscribeToCloudWorkspace(
         syncCode: data.syncCode || DEFAULT_SYNC_CODE,
         editorEmails,
         coachContacts: Array.isArray(data.coachContacts) ? data.coachContacts : [],
+        practiceMode: Boolean(data.practiceMode),
+        archivedSeasons: Array.isArray(data.archivedSeasons) ? data.archivedSeasons : [],
         templates: {
           availability: data.templates?.availability || DEFAULT_AVAILABILITY_TEMPLATE,
           followup: data.templates?.followup || DEFAULT_FOLLOWUP_TEMPLATE,
@@ -663,6 +794,12 @@ export function subscribeToCloudWorkspace(
           history: Array.isArray(d.history) ? d.history : [],
           deletedHistory: Array.isArray(d.deletedHistory) ? d.deletedHistory : [],
           schedule: Array.isArray(d.schedule) ? d.schedule : [],
+          ...(d.seasonStatus === 'offseason' || d.seasonStatus === 'practice'
+            ? { seasonStatus: d.seasonStatus }
+            : {}),
+          ...(Array.isArray(d.archivedSeasons) && d.archivedSeasons.length > 0
+            ? { archivedSeasons: d.archivedSeasons }
+            : {}),
           ...(typeof d.rsvpPollId === 'string' && d.rsvpPollId ? { rsvpPollId: d.rsvpPollId } : {})
         });
       });

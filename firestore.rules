@@ -121,13 +121,15 @@ service cloud.firestore {
     function isValidUserWorkspace(data, userId) {
       return data is map
         && data.keys().hasAll(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'coachContacts', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'coachContacts', 'practiceMode', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && data.ownerId == userId
-        && isValidId(data.activeTeamId)
+        && (data.activeTeamId == '' || isValidId(data.activeTeamId))
         && data.syncCode is string && data.syncCode.size() <= 128
         && isValidTemplates(data.templates)
         && (!('coachContacts' in data) || isBoundedMapList(data.coachContacts, 100))
+        && (!('practiceMode' in data) || data.practiceMode is bool)
+        && (!('archivedSeasons' in data) || isBoundedMapList(data.archivedSeasons, 60))
         && isValidEditorEmails(data.editorEmails)
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
@@ -138,7 +140,7 @@ service cloud.firestore {
     function isValidTeamDocument(data, userId, teamId) {
       return data is map
         && data.keys().hasAll(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'seasonStatus', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.id == teamId
         && isValidId(data.ownerId)
@@ -152,6 +154,8 @@ service cloud.firestore {
         && (!('deletedHistory' in data) || isBoundedMapList(data.deletedHistory, 50))
         && (!('schedule' in data) || isBoundedMapList(data.schedule, 50))
         && (!('rsvpPollId' in data) || data.rsvpPollId == '' || isValidPollToken(data.rsvpPollId))
+        && (!('seasonStatus' in data) || data.seasonStatus in ['active', 'offseason', 'practice'])
+        && (!('archivedSeasons' in data) || isBoundedMapList(data.archivedSeasons, 20))
         && isValidEditorEmails(data.editorEmails)
         && isValidId(data.updatedByUid)
         && data.updatedByUid == request.auth.uid
@@ -317,8 +321,8 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        // Head Coach (Owner) only: workspace templates, coach contacts, syncCode, and co-coach editorEmails
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'coachContacts', 'editorEmails', 'updatedByUid', 'updatedAt']);
+        // Head Coach (Owner) only: workspace templates, coach contacts, practiceMode, archivedSeasons, syncCode, and co-coach editorEmails
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'coachContacts', 'practiceMode', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'updatedAt']);
 
       allow delete: if isOwner(userId)
         && isValidId(userId)
@@ -371,11 +375,11 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && parentExists()
           && (
-            // Tier 1 (Owner / Head Coach): Update all team data, schedule, RSVP link, deletedHistory, or co-coach editorEmails
+            // Tier 1 (Owner / Head Coach): Update all team data, schedule, RSVP link, season archive/status, deletedHistory, or co-coach editorEmails
             (
               request.auth.uid == userId
               && parentDoc().ownerId == request.auth.uid
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'editorEmails', 'updatedByUid', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'matchInfo', 'players', 'courts', 'history', 'deletedHistory', 'schedule', 'rsvpPollId', 'seasonStatus', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'updatedAt'])
             ) ||
             // Tier 2 (Invited Co-Coach / Match-Day Coach Mode): Update match-day fields only (full lineup editing, live scores, match log)
             (

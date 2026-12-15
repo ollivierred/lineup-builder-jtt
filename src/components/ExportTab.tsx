@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type {
   AppTheme,
+  ArchivedSeason,
   CoachContact,
   Court,
   ExportMessageMode,
@@ -13,6 +15,7 @@ import type {
   TemplateKey,
   UiStyles
 } from '../types';
+import { isTeamInPracticeMode } from '../utils/teamHelpers';
 import { ExportHistorySection } from './export/ExportHistorySection';
 import { ExportMessagesSection } from './export/ExportMessagesSection';
 import { ExportScorecardSection } from './export/ExportScorecardSection';
@@ -20,6 +23,7 @@ import { ExportScorecardSection } from './export/ExportScorecardSection';
 interface ExportTabProps {
   activeTeam: Team;
   teams: Team[];
+  updateActiveTeam: (updater: (t: Team) => Team) => void;
   doublesCourts: Court[];
   singlesCourts: Court[];
   subs: Player[];
@@ -58,11 +62,21 @@ interface ExportTabProps {
   setSettingsTemplateTab: (tab: TemplateKey) => void;
   openSettingsModal: (tab?: SettingsTab) => void;
   isTeamLogged: boolean;
+  activeLoggedMatch?: MatchHistoryEntry | null;
+  loggedMatchByTeamId?: Record<string, MatchHistoryEntry>;
+  currentUserUid?: string | null;
   logActiveTeamFromScorecard: () => void;
+  clearPracticeScores: () => void;
   isDetailsLocked: boolean;
   isLineupLocked: boolean;
   onOpenMatchDetails: () => void;
   onOpenLineup: () => void;
+  onLockForMessaging: () => void;
+  onOpenArchiveSeason?: () => void;
+  onCreateArchivedSeason?: (teamName: string, label: string) => ArchivedSeason | null;
+  onUpdateArchivedSeason?: (updated: ArchivedSeason) => void;
+  onDeleteArchivedSeason?: (seasonId: string) => void;
+  workspaceArchivedSeasons?: ArchivedSeason[];
   isWorkspaceOwner?: boolean;
   showToast: (msg: string) => void;
   isDarkMode: boolean;
@@ -73,6 +87,7 @@ interface ExportTabProps {
 export function ExportTab({
   activeTeam,
   teams,
+  updateActiveTeam,
   doublesCourts,
   singlesCourts,
   subs,
@@ -111,11 +126,21 @@ export function ExportTab({
   setSettingsTemplateTab,
   openSettingsModal,
   isTeamLogged,
+  activeLoggedMatch,
+  loggedMatchByTeamId,
+  currentUserUid,
   logActiveTeamFromScorecard,
+  clearPracticeScores,
   isDetailsLocked,
   isLineupLocked,
   onOpenMatchDetails,
   onOpenLineup,
+  onLockForMessaging,
+  onOpenArchiveSeason,
+  onCreateArchivedSeason,
+  onUpdateArchivedSeason,
+  onDeleteArchivedSeason,
+  workspaceArchivedSeasons,
   isWorkspaceOwner = true,
   showToast,
   isDarkMode,
@@ -123,49 +148,65 @@ export function ExportTab({
   ui
 }: ExportTabProps) {
   const m = activeTeam.matchInfo;
+  const isPractice = isTeamInPracticeMode(activeTeam);
   const { cardSurface } = ui;
 
   const subTabs: Array<[ExportSubTab, string]> = isWorkspaceOwner
-    ? [
-        ['messages', 'Messages'],
-        ['scorecard', 'Scorecard'],
-        ['history', 'History']
-      ]
-    : [
-        ['scorecard', 'Scorecard'],
-        ['history', 'History']
-      ];
+    ? isPractice
+      ? [
+          ['messages', 'Messages'],
+          ['scorecard', 'Scorecard']
+        ]
+      : [
+          ['messages', 'Messages'],
+          ['scorecard', 'Scorecard'],
+          ['history', 'History']
+        ]
+    : isPractice
+      ? [['scorecard', 'Scorecard']]
+      : [
+          ['scorecard', 'Scorecard'],
+          ['history', 'History']
+        ];
+
+  useEffect(() => {
+    if (isPractice && exportSubTab === 'history') {
+      setExportSubTab(isWorkspaceOwner ? 'messages' : 'scorecard');
+    }
+  }, [isPractice, exportSubTab, isWorkspaceOwner, setExportSubTab]);
 
   return (
     <div className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0">
       {/* MOBILE & TABLET PORTRAIT SUB-TAB BAR (< lg) */}
-      <div
-        role="tablist"
-        aria-label="Matchday sections"
-        className={`lg:hidden shrink-0 w-full grid ${
-          subTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
-        } p-1 phone-landscape:p-0.5 rounded-2xl phone-landscape:rounded-xl border shadow-sm gap-1 ${cardSurface}`}
-      >
-        {subTabs.map(([id, lbl]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={exportSubTab === id}
-            onClick={() => setExportSubTab(id)}
-            className="min-h-[38px] phone-landscape:min-h-[32px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition truncate font-bold"
-            style={
-              exportSubTab === id
-                ? isDarkMode
-                  ? { backgroundColor: theme.accent400, color: theme.accentText }
-                  : { backgroundColor: theme.dark900, color: theme.accent400 }
-                : { color: isDarkMode ? '#94A3B8' : '#475569' }
-            }
-          >
-            {lbl}
-          </button>
-        ))}
-      </div>
+      {subTabs.length > 1 && (
+        <div
+          role="tablist"
+          aria-label="Matchday sections"
+          className={`lg:hidden shrink-0 w-full grid ${
+            subTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+          } p-1 phone-landscape:p-0.5 rounded-2xl phone-landscape:rounded-xl border shadow-sm gap-1 ${cardSurface}`}
+        >
+          {subTabs.map(([id, lbl]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={exportSubTab === id}
+              onClick={() => setExportSubTab(id)}
+              className="min-h-[38px] phone-landscape:min-h-[32px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition truncate font-bold"
+              style={
+                exportSubTab === id
+                  ? isDarkMode
+                    ? { backgroundColor: theme.accent400, color: theme.accentText }
+                    : { backgroundColor: theme.dark900, color: theme.accent400 }
+                  : { color: isDarkMode ? '#94A3B8' : '#475569' }
+              }
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* DESKTOP TOP UNDERLINE SUB-NAV BAR (lg+) */}
       <div
@@ -211,7 +252,15 @@ export function ExportTab({
         <div className="flex items-center gap-2.5 text-xs font-bold tabular-nums min-w-0">
           <span className="truncate font-extrabold">{activeTeam.name}</span>
           <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
-          <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{m.homeAway || 'Home'}</span>
+          {isTeamInPracticeMode(activeTeam) ? (
+            <span className={isDarkMode ? 'text-teal-300 font-extrabold' : 'text-teal-700 font-extrabold'}>
+              Practice Mode
+            </span>
+          ) : (
+            <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>
+              {m.homeAway || 'Home'}
+            </span>
+          )}
           {m.date && (
             <>
               <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
@@ -237,7 +286,10 @@ export function ExportTab({
           handleQuickScoreInput={handleQuickScoreInput}
           setActiveScorecardCourtId={setActiveScorecardCourtId}
           isTeamLogged={isTeamLogged}
+          activeLoggedMatch={activeLoggedMatch}
+          currentUserUid={currentUserUid}
           logActiveTeamFromScorecard={logActiveTeamFromScorecard}
+          clearPracticeScores={clearPracticeScores}
           isWorkspaceOwner={isWorkspaceOwner}
           showToast={showToast}
           isDarkMode={isDarkMode}
@@ -247,10 +299,11 @@ export function ExportTab({
       )}
 
       {/* SUB-TAB: HISTORY */}
-      {exportSubTab === 'history' && (
+      {!isPractice && exportSubTab === 'history' && (
         <ExportHistorySection
           activeTeam={activeTeam}
           teams={teams}
+          updateActiveTeam={updateActiveTeam}
           playerStats={playerStats}
           isLogTeamPickerOpen={isLogTeamPickerOpen}
           setIsLogTeamPickerOpen={setIsLogTeamPickerOpen}
@@ -266,6 +319,14 @@ export function ExportTab({
           onDismissDeletedMatch={onDismissDeletedMatch}
           updateLoggedMatch={updateLoggedMatch}
           addPastMatch={addPastMatch}
+          onOpenArchiveSeason={onOpenArchiveSeason}
+          onCreateArchivedSeason={onCreateArchivedSeason}
+          onUpdateArchivedSeason={onUpdateArchivedSeason}
+          onDeleteArchivedSeason={onDeleteArchivedSeason}
+          workspaceArchivedSeasons={workspaceArchivedSeasons}
+          copyPlainText={copyPlainText}
+          loggedMatchByTeamId={loggedMatchByTeamId}
+          currentUserUid={currentUserUid}
           isWorkspaceOwner={isWorkspaceOwner}
           showToast={showToast}
           isDarkMode={isDarkMode}
@@ -294,6 +355,7 @@ export function ExportTab({
           isLineupLocked={isLineupLocked}
           onOpenMatchDetails={onOpenMatchDetails}
           onOpenLineup={onOpenLineup}
+          onLockForMessaging={onLockForMessaging}
           isWorkspaceOwner={isWorkspaceOwner}
           showToast={showToast}
           isDarkMode={isDarkMode}

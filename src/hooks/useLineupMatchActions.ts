@@ -13,8 +13,24 @@ import type {
 } from '../types';
 import { isMatchDetailsLocked } from '../utils/coachPermissions';
 import { applyScheduledMatchToInfo } from '../utils/scheduleHelpers';
-import { MAX_SCHEDULE, createCourt, pruneDeletedHistory } from '../utils/storage';
-import { buildAutoFilledCourts, buildMatchHistoryEntry } from '../utils/teamHelpers';
+import { CLUB_PRACTICE_TEAM_ID, MAX_SCHEDULE, createCourt, pruneDeletedHistory } from '../utils/storage';
+import {
+  MAX_TEAM_COURTS,
+  buildAutoFilledCourts,
+  buildConfiguredCourts,
+  buildMatchHistoryEntry,
+  formatLoggedAttribution,
+  isTeamInPracticeMode,
+  type CourtSetupConfig,
+  type MatchLoggerInfo
+} from '../utils/teamHelpers';
+import {
+  DEFAULT_PRACTICE_TIMES,
+  buildPracticePoolCourts,
+  getPracticeRoundTimes,
+  hasLegacyJttPracticeTimes,
+  hasPracticePoolStructure
+} from '../utils/practicePools';
 import type { ToastAction } from './useCloudSync';
 
 export interface DeletedMatchSnapshot {
@@ -37,6 +53,8 @@ export interface UseLineupMatchActionsParams {
   setActiveSlotPicker: Dispatch<SetStateAction<SlotRef | null>>;
   sessionLoggedTeamIds: Set<string>;
   setSessionLoggedTeamIds: Dispatch<SetStateAction<Set<string>>>;
+  loggedMatchByTeamId: Record<string, MatchHistoryEntry>;
+  currentLogger?: MatchLoggerInfo;
   selectedLogTeamIds: Set<string>;
   setIsLogTeamPickerOpen: Dispatch<SetStateAction<boolean>>;
   setLastDeletedMatch: Dispatch<SetStateAction<DeletedMatchSnapshot | null>>;
@@ -58,12 +76,21 @@ export function useLineupMatchActions({
   setActiveSlotPicker,
   sessionLoggedTeamIds,
   setSessionLoggedTeamIds,
+  loggedMatchByTeamId,
+  currentLogger,
   selectedLogTeamIds,
   setIsLogTeamPickerOpen,
   setLastDeletedMatch,
   quickScoreRefs,
   showToast
 }: UseLineupMatchActionsParams) {
+  const reactivateIfOffseason = (t: Team): Team => {
+    if (t.seasonStatus !== 'offseason') return t;
+    const { seasonStatus: _cleared, ...rest } = t;
+    void _cleared;
+    return rest;
+  };
+
   const addScheduledMatches = (matches: ScheduledMatch[]) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (matches.length === 0) return;
@@ -75,7 +102,7 @@ export function useLineupMatchActions({
     }
     const toAdd = matches.slice(0, room);
     updateActiveTeam((t) => ({
-      ...t,
+      ...reactivateIfOffseason(t),
       schedule: [...(t.schedule || []), ...toAdd]
     }));
     showToast(
@@ -108,9 +135,10 @@ export function useLineupMatchActions({
     if (!target) return;
     const prevMatchInfo = { ...activeTeam.matchInfo };
     const prevSchedule = [...(activeTeam.schedule || [])];
+    const prevSeasonStatus = activeTeam.seasonStatus;
     const teamId = activeTeam.id;
     updateActiveTeam((t) => ({
-      ...t,
+      ...reactivateIfOffseason(t),
       matchInfo: applyScheduledMatchToInfo(t.matchInfo, target),
       schedule: (t.schedule || []).filter((m) => m.id !== matchId)
     }));
@@ -121,7 +149,14 @@ export function useLineupMatchActions({
         setAppState((prev) => ({
           ...prev,
           teams: prev.teams.map((t) =>
-            t.id === teamId ? { ...t, matchInfo: prevMatchInfo, schedule: prevSchedule } : t
+            t.id === teamId
+              ? {
+                  ...t,
+                  matchInfo: prevMatchInfo,
+                  schedule: prevSchedule,
+                  ...(prevSeasonStatus ? { seasonStatus: prevSeasonStatus } : {})
+                }
+              : t
           )
         }));
         showToast('Restored previous match details');
@@ -137,10 +172,45 @@ export function useLineupMatchActions({
 
   const toggleDetailsLock = () => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
+    const nextLocked = !activeTeam.matchInfo.locked;
     updateActiveTeam((t) => ({
       ...t,
-      matchInfo: { ...t.matchInfo, locked: !t.matchInfo.locked }
+      matchInfo: { ...t.matchInfo, locked: nextLocked }
     }));
+    showToast(nextLocked ? 'Match details saved & locked' : 'Editing match details');
+  };
+
+  const lockDetailsNow = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
+    if (activeTeam.matchInfo.locked) return;
+    updateActiveTeam((t) => ({
+      ...t,
+      matchInfo: { ...t.matchInfo, locked: true }
+    }));
+    showToast('Match details locked — ready to send');
+  };
+
+  const lockForMessaging = () => {
+    if (!isWorkspaceOwner) return showToast('Head Coach only');
+    const needDetails = !activeTeam.matchInfo.locked;
+    const needLineup = !activeTeam.matchInfo.lineupLocked;
+    if (!needDetails && !needLineup) return;
+    updateActiveTeam((t) => ({
+      ...t,
+      matchInfo: { ...t.matchInfo, locked: true, lineupLocked: true }
+    }));
+    if (needLineup) {
+      setSwapSource(null);
+      setOpenCourtMenuId(null);
+      setActiveSlotPicker(null);
+    }
+    showToast(
+      needDetails && needLineup
+        ? 'Details & lineup locked — ready to send'
+        : needDetails
+          ? 'Match details locked — ready to send'
+          : 'Lineup locked — ready to send'
+    );
   };
 
   const toggleLineupLock = () => {
@@ -154,31 +224,64 @@ export function useLineupMatchActions({
       setOpenCourtMenuId(null);
       setActiveSlotPicker(null);
     }
-    showToast(nextLocked ? 'Lineup locked' : 'Lineup unlocked');
+    showToast(nextLocked ? 'Lineup saved & locked' : 'Editing lineup');
   };
 
   const updateMatchInfo = <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.locked) return showToast('Match details are locked');
-    updateActiveTeam((t) => ({
-      ...t,
-      matchInfo: { ...t.matchInfo, [field]: value }
-    }));
+    const shouldReactivate =
+      (field === 'opponent' || field === 'date' || field === 'location') &&
+      typeof value === 'string' &&
+      value.trim().length > 0;
+    updateActiveTeam((t) => {
+      const nextBase = shouldReactivate ? reactivateIfOffseason(t) : t;
+      const nextMatchInfo = { ...nextBase.matchInfo, [field]: value };
+      if (isTeamInPracticeMode(nextBase) && (field === 'doublesTime' || field === 'singlesTime')) {
+        const nextTimes = getPracticeRoundTimes({
+          ...nextBase,
+          matchInfo: nextMatchInfo,
+          courts: nextBase.courts.map(({ roundTime: _rt, ...rest }) => rest)
+        });
+        return {
+          ...nextBase,
+          matchInfo: nextMatchInfo,
+          courts: nextBase.courts.map((c) =>
+            c.roundTime
+              ? {
+                  ...c,
+                  roundTime:
+                    c.timeSlot === '3rd Hr'
+                      ? nextTimes.r3
+                      : c.timeSlot === '2nd Hr'
+                        ? nextTimes.r2
+                        : nextTimes.r1
+                }
+              : c
+          )
+        };
+      }
+      return {
+        ...nextBase,
+        matchInfo: nextMatchInfo
+      };
+    });
   };
 
   const updateMatchDate = (nextDate: string, applyAll = false) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
     if (activeTeam.matchInfo.locked) return showToast('Match details are locked');
-    if (applyAll && appState.teams.length > 1) {
+    if (applyAll && !appState.practiceMode && appState.teams.length > 1) {
       const unlockedCount = appState.teams.filter((t) => !t.matchInfo.locked).length;
       const lockedCount = appState.teams.length - unlockedCount;
+      const hasDate = nextDate.trim().length > 0;
       setAppState((prev) => ({
         ...prev,
         teams: prev.teams.map((t) =>
           t.matchInfo.locked
             ? t
             : {
-                ...t,
+                ...(hasDate ? reactivateIfOffseason(t) : t),
                 matchInfo: { ...t.matchInfo, date: nextDate }
               }
         )
@@ -431,13 +534,38 @@ export function useLineupMatchActions({
       return;
     }
 
-    const result = buildAutoFilledCourts(activeTeam);
+    const isPractice = isTeamInPracticeMode(activeTeam);
+    if (isPractice) {
+      if (inCountNow < 2) {
+        showToast('Mark at least 2 players IN on Check-In to build pools');
+        return;
+      }
+      const shuffleWithinPools = hasPracticePoolStructure(activeTeam);
+      const built = buildPracticePoolCourts(activeTeam, { shuffleWithinPools });
+      updateActiveTeam((t) => ({
+        ...t,
+        matchInfo: hasLegacyJttPracticeTimes(t.matchInfo)
+          ? { ...t.matchInfo, ...DEFAULT_PRACTICE_TIMES }
+          : t.matchInfo,
+        players: built.players,
+        courts: built.courts
+      }));
+      showToast(
+        shuffleWithinPools
+          ? `Shuffled 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'pool' : 'pools'} (${built.courts.length} matches)`
+          : `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'pool' : 'pools'} (${built.courts.length} matches)`
+      );
+      return;
+    }
+
+    const result = buildAutoFilledCourts(activeTeam, { shufflePairings: false });
     updateActiveTeam((t) => ({
       ...t,
       courts: result.courts
     }));
 
     const subsLeft = Math.max(0, result.inCount - result.distinctPlayersScheduled);
+
     if (result.autoSplitHours) {
       showToast('Auto-split 1D + 1S per hour for 3 players — different Doubles & Singles each hour');
     } else if (result.filledSlots < result.totalSlots && result.inCount === 3) {
@@ -457,9 +585,98 @@ export function useLineupMatchActions({
 
   const addCourt = (type: CourtType = 'Doubles') => {
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
+    if (activeTeam.courts.length >= MAX_TEAM_COURTS) {
+      return showToast(`Maximum ${MAX_TEAM_COURTS} matches reached`);
+    }
+    const isPractice = isTeamInPracticeMode(activeTeam);
     updateActiveTeam((t) => ({
       ...t,
-      courts: [...t.courts, createCourt(type, t.courts.filter((c) => c.type === type).length + 1)]
+      courts: [
+        ...t.courts,
+        createCourt(type, t.courts.filter((c) => c.type === type).length + 1, isPractice)
+      ]
+    }));
+  };
+
+  const configureCourts = (
+    config: CourtSetupConfig,
+    options?: { autoFillAfter?: boolean }
+  ) => {
+    if (activeTeam.matchInfo.lineupLocked) {
+      return showToast('Lineup is locked — tap Edit to change matches');
+    }
+    const isPractice = isTeamInPracticeMode(activeTeam);
+    const nextCourts = buildConfiguredCourts(activeTeam.courts, config, isPractice);
+    setSwapSource(null);
+    setOpenCourtMenuId(null);
+    setActiveSlotPicker(null);
+
+    if (options?.autoFillAfter) {
+      const inCountNow = activeTeam.players.filter((p) => p.status === 'in').length;
+      if (inCountNow === 0) {
+        updateActiveTeam((t) => ({ ...t, courts: nextCourts }));
+        showToast(
+          `Set ${nextCourts.length} ${nextCourts.length === 1 ? 'match' : 'matches'} — mark players IN to auto-fill`
+        );
+        return;
+      }
+      const result = buildAutoFilledCourts(
+        { ...activeTeam, courts: nextCourts },
+        { shufflePairings: isPractice }
+      );
+      updateActiveTeam((t) => ({ ...t, courts: result.courts }));
+      const countLabel = `${result.courts.length} ${result.courts.length === 1 ? 'match' : 'matches'}`;
+      if (isPractice) {
+        showToast(`Set ${countLabel} & mixed ${result.distinctPlayersScheduled} players`);
+      } else {
+        showToast(`Set ${countLabel} & filled ${result.distinctPlayersScheduled} players`);
+      }
+      return;
+    }
+
+    updateActiveTeam((t) => ({ ...t, courts: nextCourts }));
+    showToast(
+      `Updated to ${nextCourts.length} ${nextCourts.length === 1 ? 'match' : 'matches'}`
+    );
+  };
+
+  const applyPracticePools = (
+    updatedPlayers: Team['players'],
+    poolFormats: Record<string, 'Doubles' | 'Singles'>
+  ) => {
+    if (activeTeam.matchInfo.lineupLocked) {
+      return showToast('Lineup is locked — tap Edit to update pools');
+    }
+    const built = buildPracticePoolCourts(activeTeam, {
+      playersOverride: updatedPlayers,
+      poolFormats,
+      shuffleWithinPools: false
+    });
+    setSwapSource(null);
+    setOpenCourtMenuId(null);
+    setActiveSlotPicker(null);
+    updateActiveTeam((t) => ({
+      ...t,
+      matchInfo: hasLegacyJttPracticeTimes(t.matchInfo)
+        ? { ...t.matchInfo, ...DEFAULT_PRACTICE_TIMES }
+        : t.matchInfo,
+      players: built.players,
+      courts: built.courts
+    }));
+    showToast(
+      `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'pool' : 'pools'} (${built.courts.length} matches)`
+    );
+  };
+
+  const updatePracticeRound3Time = (nextTime: string) => {
+    const clean = nextTime.trim();
+    updateActiveTeam((t) => ({
+      ...t,
+      courts: t.courts.map((c) =>
+        c.timeSlot === '3rd Hr'
+          ? { ...c, ...(clean ? { roundTime: clean } : { roundTime: undefined }) }
+          : c
+      )
     }));
   };
 
@@ -550,15 +767,18 @@ export function useLineupMatchActions({
       showToast(`Removed ${removedCourt.label}`, {
         label: 'Undo',
         onClick: () => {
-          setAppState((prev) => ({
-            ...prev,
-            teams: prev.teams.map((t) => {
+          setAppState((prev) => {
+            const restoreCourtOnTeam = (t: Team): Team => {
               if (t.id !== teamId || t.courts.some((c) => c.id === removedCourt.id)) return t;
               const nextCourts = [...t.courts];
               nextCourts.splice(Math.min(removedIdx, nextCourts.length), 0, removedCourt);
               return { ...t, courts: nextCourts };
-            })
-          }));
+            };
+            if (teamId === CLUB_PRACTICE_TEAM_ID && prev.practiceSession) {
+              return { ...prev, practiceSession: restoreCourtOnTeam(prev.practiceSession) };
+            }
+            return { ...prev, teams: prev.teams.map(restoreCourtOnTeam) };
+          });
           showToast(`Restored ${removedCourt.label}`);
         }
       });
@@ -574,23 +794,52 @@ export function useLineupMatchActions({
     }
   };
 
+  const clearPracticeScores = () => {
+    updateActiveTeam((t) => ({
+      ...t,
+      courts: t.courts.map((c) => ({
+        ...c,
+        ourScore: '',
+        oppScore: '',
+        ourTb: '',
+        oppTb: '',
+        showTb: false
+      }))
+    }));
+    showToast('Cleared practice scores');
+  };
+
   const logActiveTeamFromScorecard = () => {
-    if (sessionLoggedTeamIds.has(activeTeam.id)) return;
-    const record = buildMatchHistoryEntry(activeTeam);
+    if (isTeamInPracticeMode(activeTeam)) {
+      showToast("Practice Mode — scrimmage scores aren't logged to JTT history");
+      return;
+    }
+    const existingLog = loggedMatchByTeamId[activeTeam.id];
+    if (existingLog || sessionLoggedTeamIds.has(activeTeam.id)) {
+      showToast(
+        existingLog
+          ? `Already ${formatLoggedAttribution(existingLog, currentLogger?.uid).replace(/^L/, 'l')}`
+          : 'Already logged to History'
+      );
+      return;
+    }
+    const record = buildMatchHistoryEntry(activeTeam, currentLogger);
     updateActiveTeam((t) => ({ ...t, history: [record, ...t.history] }));
     setSessionLoggedTeamIds((prev) => new Set(prev).add(activeTeam.id));
     showToast(`Logged ${activeTeam.name} to History`);
   };
 
   const confirmLogSelectedTeams = () => {
-    const targetIds = appState.teams.filter((t) => selectedLogTeamIds.has(t.id)).map((t) => t.id);
+    const targetIds = appState.teams
+      .filter((t) => selectedLogTeamIds.has(t.id) && !isTeamInPracticeMode(t))
+      .map((t) => t.id);
     if (targetIds.length === 0) return;
     const idSet = new Set(targetIds);
     setAppState((prev) => ({
       ...prev,
       teams: prev.teams.map((t) => {
         if (!idSet.has(t.id)) return t;
-        return { ...t, history: [buildMatchHistoryEntry(t), ...t.history] };
+        return { ...t, history: [buildMatchHistoryEntry(t, currentLogger), ...t.history] };
       })
     }));
     setSessionLoggedTeamIds((prev) => {
@@ -635,6 +884,14 @@ export function useLineupMatchActions({
         : t.deletedHistory || [];
       return { ...t, history: nextHistory, deletedHistory: nextDeleted };
     });
+    if (removedMatch && loggedMatchByTeamId[teamId]?.id === removedMatch.id) {
+      setSessionLoggedTeamIds((prev) => {
+        if (!prev.has(teamId)) return prev;
+        const next = new Set(prev);
+        next.delete(teamId);
+        return next;
+      });
+    }
     if (removedMatch) {
       const snapshot = { teamId, index: removedIdx, match: removedMatch };
       setLastDeletedMatch(snapshot);
@@ -693,11 +950,22 @@ export function useLineupMatchActions({
 
   const addPastMatch = (entry: MatchHistoryEntry, position: 'top' | 'bottom' = 'bottom') => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
+    const loggerUid = (currentLogger?.uid || '').trim();
+    const loggerName = (currentLogger?.name || '').trim();
+    const stampedEntry: MatchHistoryEntry = {
+      ...entry,
+      loggedAtMs:
+        typeof entry.loggedAtMs === 'number' && Number.isFinite(entry.loggedAtMs) && entry.loggedAtMs > 0
+          ? Math.round(entry.loggedAtMs)
+          : Date.now(),
+      ...(!entry.loggedByUid && loggerUid ? { loggedByUid: loggerUid } : {}),
+      ...(!entry.loggedByName && loggerName ? { loggedByName: loggerName } : {})
+    };
     updateActiveTeam((t) => ({
       ...t,
-      history: position === 'top' ? [entry, ...t.history] : [...t.history, entry]
+      history: position === 'top' ? [stampedEntry, ...t.history] : [...t.history, stampedEntry]
     }));
-    showToast(`Added match vs ${entry.opponent || 'Opponent'}`);
+    showToast(`Added match vs ${stampedEntry.opponent || 'Opponent'}`);
   };
 
   return {
@@ -709,6 +977,8 @@ export function useLineupMatchActions({
     isActiveLineupLocked,
     toggleDetailsLock,
     toggleLineupLock,
+    lockDetailsNow,
+    lockForMessaging,
     updateMatchInfo,
     updateMatchDate,
     setPlayerStatus,
@@ -720,10 +990,14 @@ export function useLineupMatchActions({
     handleLineupDrop,
     smartAutoFillLineup,
     addCourt,
+    configureCourts,
+    applyPracticePools,
+    updatePracticeRound3Time,
     moveCourtTimeSlot,
     toggleCourtDefault,
     removeCourt,
     handleQuickScoreInput,
+    clearPracticeScores,
     logActiveTeamFromScorecard,
     confirmLogSelectedTeams,
     restoreLoggedMatchSnapshot,

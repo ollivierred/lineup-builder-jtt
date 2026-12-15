@@ -121,7 +121,7 @@ export function CoCoachInviteModal({
           {mode === 'signin' && (
             <>
               <p className={`text-sm leading-relaxed ${subtleText}`}>
-                You&apos;ve been invited to co-manage JTT lineups, parent RSVPs, and matchday scores.
+                You&apos;ve been invited to co-manage lineups, parent RSVPs, and matchday scores in Court Captain.
                 Sign in with your Google account to continue.
               </p>
               <div className="flex flex-col gap-2">
