@@ -408,8 +408,9 @@ export function ExportMessagesSection({
       }`}
     >
       <section
-        className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} lg:bg-transparent`}
+        className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 ${cardSurface} lg:bg-transparent`}
       >
+        <div className="flex flex-col gap-3.5 phone-landscape:gap-2.5 lg:sticky lg:top-6">
         <div className="flex items-start justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <h2 className="text-base md:text-lg font-black tracking-tight">
@@ -553,22 +554,8 @@ export function ExportMessagesSection({
           />
         )}
 
-        {effectiveMode === 'lineup' ? (
-          <HighlightedMessagePreview
-            message={activeLineupMessage}
-            isDarkMode={isDarkMode}
-            theme={theme}
-            mutedSurface={mutedSurface}
-            className="flex-1"
-          />
-        ) : (
-          <pre className={`flex-1 p-4 rounded-xl border text-sm font-sans whitespace-pre-wrap leading-relaxed select-all ${mutedSurface}`}>
-            {coachTextMessage}
-          </pre>
-        )}
-
-        <div className={`mt-auto pt-3 border-t flex justify-end shrink-0 ${borderLineClass}`}>
-          {canSendMessages ? (
+        {(() => {
+          const copyButton = canSendMessages ? (
             <button
               type="button"
               onClick={() =>
@@ -612,7 +599,28 @@ export function ExportMessagesSection({
                   : 'Copy Message'}
               </span>
             </button>
-          )}
+          );
+
+          return effectiveMode === 'lineup' ? (
+            <HighlightedMessagePreview
+              message={activeLineupMessage}
+              isDarkMode={isDarkMode}
+              theme={theme}
+              mutedSurface={mutedSurface}
+              borderLineClass={borderLineClass}
+              footer={copyButton}
+            />
+          ) : (
+            <div className={`rounded-xl border overflow-hidden ${mutedSurface}`}>
+              <pre className="p-4 text-sm font-sans whitespace-pre-wrap leading-relaxed select-all">
+                {coachTextMessage}
+              </pre>
+              <div className={`px-3.5 py-2.5 border-t flex items-center justify-end gap-2 ${borderLineClass}`}>
+                {copyButton}
+              </div>
+            </div>
+          );
+        })()}
         </div>
       </section>
 

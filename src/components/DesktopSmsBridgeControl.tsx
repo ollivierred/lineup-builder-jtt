@@ -111,50 +111,71 @@ export function DesktopSmsBridgeControl({
     }
   };
 
+  const hasUpdate = Boolean(
+    isConnected && bridgeVersion && bridgeVersion !== DESKTOP_SMS_BRIDGE_VERSION
+  );
+
   return (
     <>
       <div
         className={`hidden lg:flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs shrink-0 ${
-          isConnected
+          hasUpdate
             ? isDarkMode
-              ? 'bg-emerald-500/8 border-emerald-500/25 text-emerald-200'
-              : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
-            : `${mutedSurface} ${borderLineClass}`
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+              : 'bg-amber-50/90 border-amber-200 text-amber-900'
+            : isConnected
+              ? isDarkMode
+                ? 'bg-emerald-500/8 border-emerald-500/25 text-emerald-200'
+                : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+              : `${mutedSurface} ${borderLineClass}`
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
           <span
             aria-hidden="true"
             className={`w-2 h-2 rounded-full shrink-0 ${
-              isConnected ? 'bg-emerald-500' : isDarkMode ? 'bg-slate-500' : 'bg-slate-400'
+              hasUpdate
+                ? 'bg-amber-400'
+                : isConnected
+                  ? 'bg-emerald-500'
+                  : isDarkMode
+                    ? 'bg-slate-500'
+                    : 'bg-slate-400'
             }`}
           />
           <span className="font-bold truncate">
-            {isConnected
-              ? 'Google Messages connected — click Text to compose on desktop'
-              : 'Text from desktop with Google Messages'}
+            {hasUpdate
+              ? `Google Messages update available (v${DESKTOP_SMS_BRIDGE_VERSION})`
+              : isConnected
+                ? 'Google Messages connected — click Text to compose on desktop'
+                : 'Text from desktop with Google Messages'}
           </span>
         </div>
         <button
           type="button"
           onClick={() => setIsModalOpen(true)}
           className={`text-xs font-extrabold underline underline-offset-2 shrink-0 transition hover:opacity-80 ${
-            isConnected
+            hasUpdate
               ? isDarkMode
-                ? 'text-emerald-300'
-                : 'text-emerald-800'
-              : isDarkMode
-                ? 'text-slate-200'
-                : 'text-slate-800'
+                ? 'text-amber-300'
+                : 'text-amber-800'
+              : isConnected
+                ? isDarkMode
+                  ? 'text-emerald-300'
+                  : 'text-emerald-800'
+                : isDarkMode
+                  ? 'text-slate-200'
+                  : 'text-slate-800'
           }`}
         >
-          {isConnected ? 'Manage' : 'Setup'}
+          {hasUpdate ? 'Update' : isConnected ? 'Manage' : 'Setup'}
         </button>
       </div>
 
       {isModalOpen && (
         <DesktopSmsBridgeModal
           isConnected={isConnected}
+          hasUpdate={hasUpdate}
           bridgeVersion={bridgeVersion}
           isDarkMode={isDarkMode}
           cardSurface={cardSurface}
@@ -174,6 +195,7 @@ export function DesktopSmsBridgeControl({
 
 interface DesktopSmsBridgeModalProps {
   isConnected: boolean;
+  hasUpdate: boolean;
   bridgeVersion: string | null;
   isDarkMode: boolean;
   cardSurface: string;
@@ -189,6 +211,7 @@ interface DesktopSmsBridgeModalProps {
 
 function DesktopSmsBridgeModal({
   isConnected,
+  hasUpdate,
   bridgeVersion,
   isDarkMode,
   cardSurface,
@@ -242,26 +265,32 @@ function DesktopSmsBridgeModal({
         <div className="p-5 space-y-4 overflow-y-auto">
           <div
             className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
-              isConnected
+              hasUpdate
                 ? isDarkMode
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : `${mutedSurface} ${borderLineClass}`
+                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
+                : isConnected
+                  ? isDarkMode
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : `${mutedSurface} ${borderLineClass}`
             }`}
           >
             <div className="flex items-center gap-2 text-xs font-extrabold">
               <span
                 className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                  isConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                  hasUpdate ? 'bg-amber-400' : isConnected ? 'bg-emerald-500' : 'bg-amber-400'
                 }`}
               />
               <span>
-                {isConnected
-                  ? `Connected (v${bridgeVersion || DESKTOP_SMS_BRIDGE_VERSION})`
-                  : 'Extension not detected in this tab yet'}
+                {hasUpdate
+                  ? `Update available: v${bridgeVersion} → v${DESKTOP_SMS_BRIDGE_VERSION} (reuses existing group chats)`
+                  : isConnected
+                    ? `Connected (v${bridgeVersion || DESKTOP_SMS_BRIDGE_VERSION})`
+                    : 'Extension not detected in this tab yet'}
               </span>
             </div>
-            {isConnected && <Check className="w-4 h-4 text-emerald-500 shrink-0" />}
+            {isConnected && !hasUpdate && <Check className="w-4 h-4 text-emerald-500 shrink-0" />}
           </div>
 
           <div className="space-y-2.5">
@@ -271,10 +300,16 @@ function DesktopSmsBridgeModal({
               {...btnProps('primary', 'md', 'w-full justify-center')}
             >
               <Download className="w-4 h-4 shrink-0" />
-              <span>Download Chrome Extension (.zip)</span>
+              <span>
+                {hasUpdate
+                  ? `Download Updated Extension (v${DESKTOP_SMS_BRIDGE_VERSION})`
+                  : `Download Chrome Extension (.zip)`}
+              </span>
             </button>
             <p className={`text-[11px] leading-relaxed ${subtleText}`}>
-              Runs 100% locally in Chrome — no third-party servers, and it always pauses so you can review the recipient and press Enter to send.
+              {hasUpdate
+                ? 'Unzip and replace your old extension folder, click the Reload icon on chrome://extensions, then refresh this tab.'
+                : 'Runs 100% locally in Chrome — no third-party servers, and it always pauses so you can review the recipient and press Enter to send.'}
             </p>
           </div>
 

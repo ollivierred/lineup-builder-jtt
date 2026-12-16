@@ -6,7 +6,7 @@
  * Chrome extension. Mobile devices continue using native `sms:` links untouched.
  */
 
-export const DESKTOP_SMS_BRIDGE_VERSION = '1.0.0';
+export const DESKTOP_SMS_BRIDGE_VERSION = '1.1.0';
 
 export const BRIDGE_MSG_PING = 'COURT_CAPTAIN_SMS_BRIDGE_PING';
 export const BRIDGE_MSG_PONG = 'COURT_CAPTAIN_SMS_BRIDGE_PONG';
@@ -49,6 +49,107 @@ export function normalizeBridgePhones(phones: string[]): string[] {
     }
   }
   return out;
+}
+
+export function toPhoneMatchDigits(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length >= 10) return digits.slice(-10);
+  return digits;
+}
+
+export function buildGroupThreadKey(phones: string[]): string {
+  const keys = Array.from(
+    new Set(
+      phones
+        .map((p) => toPhoneMatchDigits(p))
+        .filter((d) => d.length >= 7)
+    )
+  ).sort();
+  return keys.join('|');
+}
+
+export interface GroupMatchTarget {
+  phone: string;
+  resolvedName?: string;
+}
+
+function normalizeNameToken(raw: string): string {
+  return String(raw || '')
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function splitConversationParticipants(title: string): string[] {
+  const cleaned = String(title || '')
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .trim();
+  if (!cleaned) return [];
+  return cleaned
+    .split(/\s*(?:,|&|\band\b)\s*/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function participantMatchesTarget(token: string, target: GroupMatchTarget): boolean {
+  const targetDigits = toPhoneMatchDigits(target.phone);
+  const tokenDigits = toPhoneMatchDigits(token);
+  if (targetDigits.length >= 7 && tokenDigits.length >= 7 && tokenDigits === targetDigits) {
+    return true;
+  }
+
+  const resolvedNorm = normalizeNameToken(target.resolvedName || '');
+  const tokenNorm = normalizeNameToken(token);
+  if (!resolvedNorm || !tokenNorm) return false;
+
+  if (tokenNorm === resolvedNorm) return true;
+
+  const resolvedWords = resolvedNorm.split(' ').filter(Boolean);
+  const tokenWords = tokenNorm.split(' ').filter(Boolean);
+  if (resolvedWords.length === 0 || tokenWords.length === 0) return false;
+
+  // Google Messages shortens group titles to first names (e.g. "Dave, Sarah")
+  if (tokenWords.length === 1 && tokenWords[0].length >= 2 && tokenWords[0] === resolvedWords[0]) {
+    return true;
+  }
+
+  // Handle "Dave M" or "Dave Mick (Dad)" matching "Dave Mick"
+  if (
+    resolvedWords.length >= 2 &&
+    tokenWords.length >= 2 &&
+    tokenWords[0] === resolvedWords[0] &&
+    (resolvedWords[1].startsWith(tokenWords[1]) || tokenWords[1].startsWith(resolvedWords[1]))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function matchesExistingGroupTitle(title: string, targets: GroupMatchTarget[]): boolean {
+  if (!targets || targets.length < 2) return false;
+  let tokens = splitConversationParticipants(title);
+  if (tokens.length === targets.length + 1) {
+    tokens = tokens.filter((t) => normalizeNameToken(t) !== 'you');
+  }
+  if (tokens.length !== targets.length) return false;
+
+  const used = new Array<boolean>(tokens.length).fill(false);
+  const assign = (targetIdx: number): boolean => {
+    if (targetIdx >= targets.length) return true;
+    for (let i = 0; i < tokens.length; i++) {
+      if (used[i]) continue;
+      if (participantMatchesTarget(tokens[i], targets[targetIdx])) {
+        used[i] = true;
+        if (assign(targetIdx + 1)) return true;
+        used[i] = false;
+      }
+    }
+    return false;
+  };
+  return assign(0);
 }
 
 export function readDetectedBridgeVersion(): string | null {
@@ -178,8 +279,22 @@ function buildExtensionManifestJson(): string {
 function buildBackgroundJs(): string {
   return `// Court Captain — Google Messages Bridge (Background Service Worker)
 const PENDING_KEY = 'ccPendingSmsDraft';
-const MESSAGES_BASE = 'https://messages.google.com/web/';
+const GROUP_MAP_KEY = 'ccGroupThreadMap';
 const MESSAGES_NEW = 'https://messages.google.com/web/conversations/new';
+
+function buildGroupKey(phones) {
+  const digits = Array.from(
+    new Set(
+      (phones || [])
+        .map((p) => {
+          const d = String(p || '').replace(/\\D/g, '');
+          return d.length >= 10 ? d.slice(-10) : d;
+        })
+        .filter((d) => d.length >= 7)
+    )
+  ).sort();
+  return digits.join('|');
+}
 
 async function findMessagesTab() {
   const tabs = await chrome.tabs.query({ url: ['https://messages.google.com/web/*'] });
@@ -231,7 +346,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         await chrome.tabs.update(tab.id, { active: true });
         await deliverToTab(tab.id, draft);
       } else {
-        tab = await chrome.tabs.create({ url: MESSAGES_NEW, active: true });
+        let initialUrl = MESSAGES_NEW;
+        if (phones.length > 1) {
+          const groupKey = buildGroupKey(phones);
+          const stored = await chrome.storage.local.get([GROUP_MAP_KEY]).catch(() => ({}));
+          const map = stored && stored[GROUP_MAP_KEY] && typeof stored[GROUP_MAP_KEY] === 'object'
+            ? stored[GROUP_MAP_KEY]
+            : {};
+          if (groupKey && typeof map[groupKey] === 'string' && map[groupKey].includes('/web/conversations/')) {
+            initialUrl = map[groupKey];
+          }
+        }
+        tab = await chrome.tabs.create({ url: initialUrl, active: true });
         if (tab && typeof tab.windowId === 'number') {
           await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
         }
@@ -325,13 +451,194 @@ function buildBridgeAppJs(): string {
 }
 
 function buildBridgeMessagesJs(): string {
-  return `// Court Captain — Google Messages for Web Composer Automation
+  return `// Court Captain — Google Messages for Web Composer Automation (v${DESKTOP_SMS_BRIDGE_VERSION})
 (() => {
   const PENDING_KEY = 'ccPendingSmsDraft';
+  const GROUP_MAP_KEY = 'ccGroupThreadMap';
   const DRAFT_TTL_MS = 90000;
   let activeDraftId = null;
+  let urlWatchTimer = null;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function toPhoneMatchDigits(raw) {
+    const digits = String(raw || '').replace(/\\D/g, '');
+    if (digits.length >= 10) return digits.slice(-10);
+    return digits;
+  }
+
+  function buildGroupThreadKey(phones) {
+    const keys = Array.from(
+      new Set(
+        (phones || [])
+          .map((p) => toPhoneMatchDigits(p))
+          .filter((d) => d.length >= 7)
+      )
+    ).sort();
+    return keys.join('|');
+  }
+
+  function normalizeNameToken(raw) {
+    return String(raw || '')
+      .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\\s]/g, ' ')
+      .replace(/\\s+/g, ' ')
+      .trim();
+  }
+
+  function splitConversationParticipants(title) {
+    const cleaned = String(title || '')
+      .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+      .trim();
+    if (!cleaned) return [];
+    return cleaned
+      .split(/\\s*(?:,|&|\\band\\b)\\s*/i)
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
+
+  function participantMatchesTarget(token, target) {
+    const targetDigits = toPhoneMatchDigits(target.phone);
+    const tokenDigits = toPhoneMatchDigits(token);
+    if (targetDigits.length >= 7 && tokenDigits.length >= 7 && tokenDigits === targetDigits) {
+      return true;
+    }
+
+    const resolvedNorm = normalizeNameToken(target.resolvedName || '');
+    const tokenNorm = normalizeNameToken(token);
+    if (!resolvedNorm || !tokenNorm) return false;
+    if (tokenNorm === resolvedNorm) return true;
+
+    const resolvedWords = resolvedNorm.split(' ').filter(Boolean);
+    const tokenWords = tokenNorm.split(' ').filter(Boolean);
+    if (resolvedWords.length === 0 || tokenWords.length === 0) return false;
+
+    if (tokenWords.length === 1 && tokenWords[0].length >= 2 && tokenWords[0] === resolvedWords[0]) {
+      return true;
+    }
+
+    if (
+      resolvedWords.length >= 2 &&
+      tokenWords.length >= 2 &&
+      tokenWords[0] === resolvedWords[0] &&
+      (resolvedWords[1].startsWith(tokenWords[1]) || tokenWords[1].startsWith(resolvedWords[1]))
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
+  function matchesExistingGroupTitle(title, targets) {
+    if (!targets || targets.length < 2) return false;
+    let tokens = splitConversationParticipants(title);
+    if (tokens.length === targets.length + 1) {
+      tokens = tokens.filter((t) => normalizeNameToken(t) !== 'you');
+    }
+    if (tokens.length !== targets.length) return false;
+
+    const used = new Array(tokens.length).fill(false);
+    function assign(idx) {
+      if (idx >= targets.length) return true;
+      for (let i = 0; i < tokens.length; i++) {
+        if (used[i]) continue;
+        if (participantMatchesTarget(tokens[i], targets[idx])) {
+          used[i] = true;
+          if (assign(idx + 1)) return true;
+          used[i] = false;
+        }
+      }
+      return false;
+    }
+    return assign(0);
+  }
+
+  function isConcreteConversationUrl(urlStr) {
+    try {
+      const u = new URL(urlStr, window.location.origin);
+      const m = u.pathname.match(/^\\/web\\/conversations\\/([^/?#]+)/);
+      if (!m) return false;
+      const id = m[1];
+      return Boolean(id && id !== 'new' && id !== 'archived');
+    } catch {
+      return false;
+    }
+  }
+
+  function getConversationIdFromUrl(urlStr) {
+    try {
+      const u = new URL(urlStr, window.location.origin);
+      const m = u.pathname.match(/^\\/web\\/conversations\\/([^/?#]+)/);
+      if (!m || m[1] === 'new' || m[1] === 'archived') return null;
+      return m[1];
+    } catch {
+      return null;
+    }
+  }
+
+  async function readGroupThreadMap() {
+    try {
+      const res = await chrome.storage.local.get([GROUP_MAP_KEY]);
+      const map = res && res[GROUP_MAP_KEY];
+      return map && typeof map === 'object' ? { ...map } : {};
+    } catch {
+      return {};
+    }
+  }
+
+  async function saveGroupThreadUrl(groupKey, urlStr) {
+    if (!groupKey || !isConcreteConversationUrl(urlStr)) return;
+    try {
+      const map = await readGroupThreadMap();
+      const cleanUrl = urlStr.split('?')[0].split('#')[0];
+      if (map[groupKey] === cleanUrl) return;
+      map[groupKey] = cleanUrl;
+      await chrome.storage.local.set({ [GROUP_MAP_KEY]: map });
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  async function clearGroupThreadUrl(groupKey) {
+    if (!groupKey) return;
+    try {
+      const map = await readGroupThreadMap();
+      if (groupKey in map) {
+        delete map[groupKey];
+        await chrome.storage.local.set({ [GROUP_MAP_KEY]: map });
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function watchAndRememberGroupThread(groupKey) {
+    if (!groupKey) return;
+    if (urlWatchTimer) {
+      window.clearInterval(urlWatchTimer);
+      urlWatchTimer = null;
+    }
+    const startHref = window.location.href;
+    const deadline = Date.now() + 45000;
+    urlWatchTimer = window.setInterval(() => {
+      if (Date.now() > deadline) {
+        window.clearInterval(urlWatchTimer);
+        urlWatchTimer = null;
+        return;
+      }
+      if (isConcreteConversationUrl(window.location.href)) {
+        // Save immediately if Google Messages transitioned from /new (or another chat) into the target thread
+        if (window.location.href !== startHref || !startHref.includes('/conversations/new')) {
+          void saveGroupThreadUrl(groupKey, window.location.href);
+          if (window.location.href !== startHref) {
+            window.clearInterval(urlWatchTimer);
+            urlWatchTimer = null;
+          }
+        }
+      }
+    }, 500);
+  }
 
   function isVisible(el) {
     if (!el || !el.isConnected) return false;
@@ -409,14 +716,14 @@ function buildBridgeMessagesJs(): string {
     el.dispatchEvent(new KeyboardEvent('keyup', opts));
   }
 
-  function showBanner(title, subtitle, copyText) {
+  function showBanner(title, subtitle, copyText, extraAction) {
     const existing = document.getElementById('cc-messages-bridge-banner');
     if (existing) existing.remove();
 
     const wrap = document.createElement('div');
     wrap.id = 'cc-messages-bridge-banner';
     wrap.style.cssText =
-      'position:fixed;bottom:20px;left:20px;z-index:2147483647;max-width:360px;background:#0B192C;color:#FFFFFF;' +
+      'position:fixed;bottom:20px;left:20px;z-index:2147483647;max-width:390px;background:#0B192C;color:#FFFFFF;' +
       'border:1px solid rgba(196,230,45,0.45);border-radius:14px;padding:12px 14px;box-shadow:0 14px 32px rgba(0,0,0,0.38);' +
       'font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:flex-start;gap:10px;';
 
@@ -438,21 +745,38 @@ function buildBridgeMessagesJs(): string {
     body.appendChild(h);
     body.appendChild(p);
 
-    if (copyText) {
+    if (copyText || extraAction) {
       const actions = document.createElement('div');
-      actions.style.cssText = 'margin-top:8px;display:flex;gap:8px;';
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.textContent = 'Copy text';
-      copyBtn.style.cssText =
-        'background:#C4E62D;color:#0B192C;border:none;border-radius:999px;padding:4px 10px;' +
-        'font-size:11px;font-weight:800;cursor:pointer;';
-      copyBtn.addEventListener('click', () => {
-        navigator.clipboard.writeText(copyText).then(() => {
-          copyBtn.textContent = 'Copied!';
-        }).catch(() => {});
-      });
-      actions.appendChild(copyBtn);
+      actions.style.cssText = 'margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+
+      if (copyText) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.textContent = 'Copy text';
+        copyBtn.style.cssText =
+          'background:#C4E62D;color:#0B192C;border:none;border-radius:999px;padding:4px 10px;' +
+          'font-size:11px;font-weight:800;cursor:pointer;';
+        copyBtn.addEventListener('click', () => {
+          navigator.clipboard.writeText(copyText).then(() => {
+            copyBtn.textContent = 'Copied!';
+          }).catch(() => {});
+        });
+        actions.appendChild(copyBtn);
+      }
+
+      if (extraAction && typeof extraAction.onClick === 'function') {
+        const altBtn = document.createElement('button');
+        altBtn.type = 'button';
+        altBtn.textContent = extraAction.label;
+        altBtn.style.cssText =
+          'background:rgba(255,255,255,0.1);color:#E2E8F0;border:1px solid rgba(255,255,255,0.18);' +
+          'border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;';
+        altBtn.addEventListener('click', () => {
+          extraAction.onClick(altBtn);
+        });
+        actions.appendChild(altBtn);
+      }
+
       body.appendChild(actions);
     }
 
@@ -471,7 +795,7 @@ function buildBridgeMessagesJs(): string {
 
     window.setTimeout(() => {
       if (wrap.isConnected) wrap.remove();
-    }, 9000);
+    }, 12000);
   }
 
   const CONTACT_INPUT_SELECTORS = [
@@ -507,6 +831,138 @@ function buildBridgeMessagesJs(): string {
     '[role="option"]'
   ];
 
+  function getSidebarConversationLinks() {
+    const links = Array.from(document.querySelectorAll('a[href*="/web/conversations/"]'));
+    return links.filter((el) => {
+      if (!isVisible(el)) return false;
+      const href = el.getAttribute('href') || '';
+      return isConcreteConversationUrl(href);
+    });
+  }
+
+  function extractConversationTitle(linkEl) {
+    const titleEl = linkEl.querySelector(
+      '[data-e2e-conversation-name], mws-conversation-name, mw-conversation-name, h2, h3, .name'
+    );
+    if (titleEl && titleEl.textContent && titleEl.textContent.trim()) {
+      return titleEl.textContent.trim();
+    }
+    const text = (linkEl.innerText || linkEl.textContent || '').trim();
+    const firstLine = text
+      .split('\\n')
+      .map((s) => s.trim())
+      .find(Boolean);
+    return firstLine || (linkEl.getAttribute('aria-label') || '').trim();
+  }
+
+  function findSidebarScrollContainer() {
+    const firstLink = getSidebarConversationLinks()[0];
+    let el = firstLink ? firstLink.parentElement : null;
+    while (el && el !== document.body) {
+      const style = window.getComputedStyle(el);
+      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 40) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  async function findExistingGroupLinkInSidebar(targets) {
+    const scanVisible = () => {
+      const links = getSidebarConversationLinks();
+      for (const link of links) {
+        const title = extractConversationTitle(link);
+        if (title && matchesExistingGroupTitle(title, targets)) {
+          return link;
+        }
+      }
+      return null;
+    };
+
+    const immediate = scanVisible();
+    if (immediate) return immediate;
+
+    // Scroll down a few pages through recent conversations to find older group threads
+    const scroller = findSidebarScrollContainer();
+    if (!scroller) return null;
+    const originalTop = scroller.scrollTop;
+    let found = null;
+    for (let step = 0; step < 4; step++) {
+      const nextTop = scroller.scrollTop + Math.max(scroller.clientHeight * 0.85, 420);
+      if (nextTop >= scroller.scrollHeight) break;
+      scroller.scrollTop = nextTop;
+      await sleep(160);
+      found = scanVisible();
+      if (found) break;
+    }
+    if (!found) {
+      scroller.scrollTop = originalTop;
+    }
+    return found;
+  }
+
+  function extractResolvedContactNameFromSuggestions(phone) {
+    const targetDigits = toPhoneMatchDigits(phone);
+    const rows = document.querySelectorAll(
+      'mw-contact-row, mws-contact-row, [data-e2e-contact-row], [role="option"], mw-contact-selector-button, mws-contact-selector-button'
+    );
+    for (const row of rows) {
+      if (!isVisible(row)) continue;
+      const lines = (row.innerText || row.textContent || '')
+        .split('\\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (lines.length === 0) continue;
+
+      // Ignore "Send to (xxx) xxx-xxxx" fallback row that has no saved contact name
+      const firstLine = lines[0];
+      if (/^send to\\b/i.test(firstLine) || /^create a group\\b/i.test(firstLine)) continue;
+
+      const rowDigits = toPhoneMatchDigits(lines.join(' '));
+      const lineDigits = toPhoneMatchDigits(firstLine);
+      // Must not be just a raw phone number
+      if (lineDigits.length >= 7 && firstLine.replace(/[\\d\\s()+-]/g, '').length === 0) continue;
+      if (targetDigits && rowDigits && !lines.join(' ').replace(/\\D/g, '').includes(targetDigits)) {
+        // Still allow if there's only 1 contact row rendered for this phone query
+        if (rows.length > 2) continue;
+      }
+      return firstLine;
+    }
+    return '';
+  }
+
+  async function resolveContactNamesOnNewChat(phones) {
+    const targets = [];
+    for (const phone of phones) {
+      const contactInput = await waitFor(() => queryVisible(CONTACT_INPUT_SELECTORS), 4500);
+      if (!contactInput) {
+        targets.push({ phone, resolvedName: '' });
+        continue;
+      }
+      setNativeValue(contactInput, phone);
+      await sleep(420);
+      const resolvedName = extractResolvedContactNameFromSuggestions(phone);
+      targets.push({ phone, resolvedName });
+      setNativeValue(contactInput, '');
+      await sleep(120);
+    }
+    return targets;
+  }
+
+  async function fillComposerMessage(message) {
+    const composer = await waitFor(() => queryVisible(COMPOSER_SELECTORS), 7000);
+    if (!composer) return false;
+    await sleep(180);
+    if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
+      setNativeValue(composer, message);
+    } else {
+      setEditableText(composer, message);
+    }
+    composer.focus();
+    return true;
+  }
+
   async function openNewChatScreen() {
     if (queryVisible(CONTACT_INPUT_SELECTORS)) return true;
 
@@ -532,6 +988,58 @@ function buildBridgeMessagesJs(): string {
     return Boolean(await waitFor(() => queryVisible(CONTACT_INPUT_SELECTORS), 6000));
   }
 
+  async function openExistingGroupAndFill(linkOrUrl, draft, groupKey, sourceLabel) {
+    const label = draft.recipientLabel || draft.phones.join(', ');
+    if (typeof linkOrUrl === 'string') {
+      const targetId = getConversationIdFromUrl(linkOrUrl);
+      const currentId = getConversationIdFromUrl(window.location.href);
+      if (targetId && currentId !== targetId) {
+        const sidebarLink = targetId
+          ? getSidebarConversationLinks().find((a) => (a.getAttribute('href') || '').includes(targetId))
+          : null;
+        if (sidebarLink) {
+          sidebarLink.click();
+          await sleep(400);
+        } else {
+          // Persist draft so the target conversation page picks it up immediately on load
+          await chrome.storage.local.set({
+            [PENDING_KEY]: { ...draft, navigatedToSavedUrl: linkOrUrl }
+          }).catch(() => {});
+          window.location.assign(linkOrUrl);
+          return 'navigating';
+        }
+      }
+    } else if (linkOrUrl && typeof linkOrUrl.click === 'function') {
+      linkOrUrl.click();
+      await sleep(400);
+    }
+
+    const filled = await fillComposerMessage(draft.message);
+    if (!filled) return 'failed';
+
+    await saveGroupThreadUrl(groupKey, window.location.href);
+    showBanner(
+      'Existing group chat ready for ' + label,
+      sourceLabel + ' · Review and press Enter to send.',
+      draft.message,
+      {
+        label: 'Wrong chat? Start new',
+        onClick: () => {
+          void clearGroupThreadUrl(groupKey).then(() => {
+            activeDraftId = null;
+            void processDraft({
+              ...draft,
+              id: 'retry_' + Date.now(),
+              forceNewGroup: true,
+              createdAt: Date.now()
+            });
+          });
+        }
+      }
+    );
+    return 'filled';
+  }
+
   async function processDraft(draft) {
     if (!draft || !draft.id || activeDraftId === draft.id) return;
     if (Date.now() - (draft.createdAt || 0) > DRAFT_TTL_MS) {
@@ -541,11 +1049,63 @@ function buildBridgeMessagesJs(): string {
     activeDraftId = draft.id;
 
     const label = draft.recipientLabel || draft.phones.join(', ');
-    showBanner('Court Captain', 'Opening chat for ' + label + '…', draft.message);
+    const isGroup = draft.phones.length > 1;
+    const groupKey = isGroup ? buildGroupThreadKey(draft.phones) : '';
 
+    showBanner(
+      'Court Captain',
+      isGroup && !draft.forceNewGroup
+        ? 'Checking for existing group chat for ' + label + '…'
+        : 'Opening chat for ' + label + '…',
+      draft.message
+    );
+
+    // ------------------------------------------------------------------
+    // GROUP CHAT: CHECK FOR EXISTING THREAD BEFORE CREATING A NEW ONE
+    // ------------------------------------------------------------------
+    if (isGroup && !draft.forceNewGroup) {
+      // 1) Try remembered thread URL from chrome.storage.local
+      const threadMap = await readGroupThreadMap();
+      const savedUrl = groupKey ? threadMap[groupKey] : null;
+      if (savedUrl && isConcreteConversationUrl(savedUrl)) {
+        const res = await openExistingGroupAndFill(
+          savedUrl,
+          draft,
+          groupKey,
+          'Reused existing group thread'
+        );
+        if (res === 'navigating') {
+          activeDraftId = null;
+          return;
+        }
+        if (res === 'filled') {
+          await chrome.storage.local.remove(PENDING_KEY).catch(() => {});
+          return;
+        }
+        // Saved thread no longer valid; prune and keep searching
+        await clearGroupThreadUrl(groupKey);
+      }
+
+      // 2) Scan sidebar immediately by raw phone digits (handles unsaved numbers)
+      const phoneOnlyTargets = draft.phones.map((phone) => ({ phone, resolvedName: '' }));
+      const directSidebarMatch = await findExistingGroupLinkInSidebar(phoneOnlyTargets);
+      if (directSidebarMatch) {
+        const res = await openExistingGroupAndFill(
+          directSidebarMatch,
+          draft,
+          groupKey,
+          'Matched existing group thread'
+        );
+        if (res === 'filled') {
+          await chrome.storage.local.remove(PENDING_KEY).catch(() => {});
+          return;
+        }
+      }
+    }
+
+    // Open Start Chat screen (needed either for contact-name lookup or creating the chat)
     const readyForContact = await openNewChatScreen();
     if (!readyForContact) {
-      // Navigating to /conversations/new; keep draft in storage for the next load
       activeDraftId = null;
       return;
     }
@@ -553,7 +1113,27 @@ function buildBridgeMessagesJs(): string {
     // Clear storage now that we are actively driving the composer
     await chrome.storage.local.remove(PENDING_KEY).catch(() => {});
 
-    const isGroup = draft.phones.length > 1;
+    // 3) For groups, resolve saved contact names via Start Chat suggestions and re-scan sidebar
+    if (isGroup && !draft.forceNewGroup) {
+      const resolvedTargets = await resolveContactNamesOnNewChat(draft.phones);
+      const hasAnyName = resolvedTargets.some((t) => Boolean(t.resolvedName));
+      if (hasAnyName) {
+        const namedSidebarMatch = await findExistingGroupLinkInSidebar(resolvedTargets);
+        if (namedSidebarMatch) {
+          const res = await openExistingGroupAndFill(
+            namedSidebarMatch,
+            draft,
+            groupKey,
+            'Matched existing group thread'
+          );
+          if (res === 'filled') {
+            return;
+          }
+        }
+      }
+    }
+
+    // 4) Standard compose flow (1-on-1 or no existing group thread found)
     if (isGroup) {
       const groupBtn =
         queryVisible(['[data-e2e-start-group-chat-button]', 'button[data-e2e-create-group-button]']) ||
@@ -589,19 +1169,32 @@ function buildBridgeMessagesJs(): string {
       }
     }
 
-    const composer = await waitFor(() => queryVisible(COMPOSER_SELECTORS), 7000);
-    if (composer) {
-      await sleep(180);
-      if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
-        setNativeValue(composer, draft.message);
-      } else {
-        setEditableText(composer, draft.message);
-      }
-      composer.focus();
+    const filled = await fillComposerMessage(draft.message);
+    if (isGroup) {
+      watchAndRememberGroupThread(groupKey);
+    }
+
+    if (filled) {
       showBanner(
         'Ready for ' + label,
-        'Review the recipient & message, then press Enter to send.',
-        draft.message
+        isGroup
+          ? 'Review recipients & message, then press Enter to send.'
+          : 'Review the recipient & message, then press Enter to send.',
+        draft.message,
+        isGroup
+          ? {
+              label: 'Remember this chat',
+              onClick: (btn) => {
+                if (isConcreteConversationUrl(window.location.href)) {
+                  void saveGroupThreadUrl(groupKey, window.location.href).then(() => {
+                    btn.textContent = 'Saved!';
+                  });
+                } else {
+                  btn.textContent = 'Open existing chat first';
+                }
+              }
+            }
+          : null
       );
     } else {
       showBanner(
@@ -638,13 +1231,15 @@ function buildReadmeTxt(): string {
 Send parent and coach texts straight from Court Captain on your desktop
 using your own phone number through Google Messages for Web.
 
-INSTALL IN CHROME (takes ~30 seconds)
--------------------------------------
+INSTALL OR UPDATE IN CHROME (takes ~30 seconds)
+-----------------------------------------------
 1. Unzip this folder somewhere you won't delete it (for example, Documents).
+   If updating an older version, replace the old "${EXTENSION_FOLDER}" folder.
 2. Open Chrome and go to:  chrome://extensions
 3. Turn ON "Developer mode" (top-right toggle).
-4. Click "Load unpacked" (top-left) and select the unzipped
+4. First install: click "Load unpacked" (top-left) and select the unzipped
    "${EXTENSION_FOLDER}" folder.
+   Updating: click the circular Reload icon on the extension card.
 5. Make sure you are signed in to https://messages.google.com/web
    and refresh your Court Captain tab.
 
@@ -653,6 +1248,9 @@ HOW IT WORKS
 - Clicking "Text" next to any parent or coach in Court Captain on desktop
   automatically switches to Google Messages, opens their chat, and fills
   in your personalized message.
+- For multi-parent group texts, the extension checks for an existing group
+  thread matching those contacts (by saved thread, phone number, or Google
+  Contact names) and reuses it instead of starting a duplicate group chat.
 - For safety, it never clicks Send automatically — just glance at the
   recipient and press Enter.
 - Runs 100% locally in your browser with zero external servers.

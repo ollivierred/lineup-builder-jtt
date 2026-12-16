@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  buildGroupThreadKey,
   buildZipBytes,
   DESKTOP_SMS_BRIDGE_VERSION,
   getDesktopSmsExtensionFiles,
+  matchesExistingGroupTitle,
   normalizeBridgePhones
 } from '../src/utils/desktopSmsBridge';
 
@@ -23,6 +25,41 @@ describe('desktopSmsBridge', () => {
 
     it('drops invalid or empty entries cleanly', () => {
       expect(normalizeBridgePhones(['', 'abc', '555-12'])).toEqual([]);
+    });
+  });
+
+  describe('group thread key & existing group matching', () => {
+    it('produces identical sorted canonical keys regardless of phone order or formatting', () => {
+      const a = buildGroupThreadKey(['(913) 300-0495', '+1 816-555-0199']);
+      const b = buildGroupThreadKey(['816.555.0199', '1-913-300-0495']);
+      expect(a).toBe('8165550199|9133000495');
+      expect(a).toBe(b);
+    });
+
+    it('matches existing group chats by raw phone numbers, full names, shortened first names, or mixed', () => {
+      const targets = [
+        { phone: '9133000495', resolvedName: 'Sarah Mick' },
+        { phone: '+18165550199', resolvedName: 'Dave Mick' }
+      ];
+
+      expect(matchesExistingGroupTitle('(816) 555-0199, (913) 300-0495', targets)).toBe(true);
+      expect(matchesExistingGroupTitle('Dave Mick, Sarah Mick', targets)).toBe(true);
+      expect(matchesExistingGroupTitle('Dave, Sarah', targets)).toBe(true);
+      expect(matchesExistingGroupTitle('Sarah & Dave', targets)).toBe(true);
+      expect(matchesExistingGroupTitle('Sarah Mick, (816) 555-0199', targets)).toBe(true);
+      expect(matchesExistingGroupTitle('Dave, Sarah, You', targets)).toBe(true);
+    });
+
+    it('rejects 1-on-1 chats, larger groups, and mismatched recipients', () => {
+      const targets = [
+        { phone: '9133000495', resolvedName: 'Sarah Mick' },
+        { phone: '8165550199', resolvedName: 'Dave Mick' }
+      ];
+
+      expect(matchesExistingGroupTitle('Sarah Mick', targets)).toBe(false);
+      expect(matchesExistingGroupTitle('Dave, Sarah, Coach Alex', targets)).toBe(false);
+      expect(matchesExistingGroupTitle('Sarah, Sarah', targets)).toBe(false);
+      expect(matchesExistingGroupTitle('Mick Family', targets)).toBe(false);
     });
   });
 

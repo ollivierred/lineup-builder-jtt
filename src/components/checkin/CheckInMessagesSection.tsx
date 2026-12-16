@@ -210,8 +210,9 @@ export function CheckInMessagesSection({
       }`}
     >
       <section
-        className={`lg:col-span-5 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-6 xl:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} lg:bg-transparent`}
+        className={`lg:col-span-5 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-6 xl:p-8 ${cardSurface} lg:bg-transparent`}
       >
+        <div className="flex flex-col gap-3.5 phone-landscape:gap-2.5 lg:sticky lg:top-6">
         <div className="flex items-start justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <h2 className="text-base md:text-lg font-black tracking-tight">Check-In Messages</h2>
@@ -501,36 +502,36 @@ export function CheckInMessagesSection({
           isDarkMode={isDarkMode}
           theme={theme}
           mutedSurface={mutedSurface}
-          className="flex-1"
+          borderLineClass={borderLineClass}
+          footer={
+            isDetailsLocked ? (
+              <button
+                type="button"
+                onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
+                aria-label="Copy message"
+                {...btnProps('primary', 'sm')}
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy Message</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                aria-label="Copy message (lock Match Details first)"
+                title="Lock Match Details to enable copying"
+                className={`min-h-[34px] px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 cursor-not-allowed ${
+                  isDarkMode
+                    ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
+                    : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'
+                }`}
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy Message</span>
+              </button>
+            )
+          }
         />
-
-        <div className={`mt-auto pt-3 border-t flex justify-end shrink-0 ${borderLineClass}`}>
-          {isDetailsLocked ? (
-            <button
-              type="button"
-              onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
-              aria-label="Copy message"
-              {...btnProps('primary', 'sm')}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy Message</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled
-              aria-label="Copy message (lock Match Details first)"
-              title="Lock Match Details to enable copying"
-              className={`min-h-[34px] px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 cursor-not-allowed ${
-                isDarkMode
-                  ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
-                  : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'
-              }`}
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy Message</span>
-            </button>
-          )}
         </div>
       </section>
 

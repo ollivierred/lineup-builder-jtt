@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { MouseEvent } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import type { AppTheme, Player, UiStyles } from '../types';
 import { buildSmsHref } from '../utils/teamHelpers';
 import { useDesktopSmsBridge } from './DesktopSmsBridgeControl';
@@ -76,6 +76,8 @@ interface HighlightedMessagePreviewProps {
   isDarkMode: boolean;
   theme: AppTheme;
   mutedSurface: string;
+  borderLineClass?: string;
+  footer?: ReactNode;
   className?: string;
 }
 
@@ -84,33 +86,44 @@ export function HighlightedMessagePreview({
   isDarkMode,
   theme,
   mutedSurface,
+  borderLineClass,
+  footer,
   className = ''
 }: HighlightedMessagePreviewProps) {
   const parts = String(message || '').split(PLAYER_TAG_SPLIT_RE);
 
   return (
-    <div
-      className={`p-3.5 rounded-xl border text-sm font-sans whitespace-pre-wrap break-words leading-relaxed ${mutedSurface} ${className}`}
-    >
-      {parts.map((part, idx) => {
-        if (!part) return null;
-        const isTag = idx % 2 === 1;
-        if (!isTag) return <span key={idx}>{part}</span>;
-        const label = getTokenLabel(part) || 'Player Name';
-        return (
-          <span
-            key={idx}
-            title="Auto-fills each player's name when texting"
-            className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded-md text-xs font-extrabold leading-tight align-baseline"
-            style={{
-              backgroundColor: isDarkMode ? 'rgba(163, 230, 53, 0.16)' : 'rgba(163, 230, 53, 0.34)',
-              color: isDarkMode ? theme.accent400 : theme.dark900
-            }}
-          >
-            {label}
-          </span>
-        );
-      })}
+    <div className={`rounded-xl border overflow-hidden ${mutedSurface} ${className}`}>
+      <div className="p-3.5 text-sm font-sans whitespace-pre-wrap break-words leading-relaxed">
+        {parts.map((part, idx) => {
+          if (!part) return null;
+          const isTag = idx % 2 === 1;
+          if (!isTag) return <span key={idx}>{part}</span>;
+          const label = getTokenLabel(part) || 'Player Name';
+          return (
+            <span
+              key={idx}
+              title="Auto-fills each player's name when texting"
+              className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded-md text-xs font-extrabold leading-tight align-baseline"
+              style={{
+                backgroundColor: isDarkMode ? 'rgba(163, 230, 53, 0.16)' : 'rgba(163, 230, 53, 0.34)',
+                color: isDarkMode ? theme.accent400 : theme.dark900
+              }}
+            >
+              {label}
+            </span>
+          );
+        })}
+      </div>
+      {footer && (
+        <div
+          className={`px-3.5 py-2.5 border-t flex items-center justify-end gap-2 ${
+            borderLineClass || (isDarkMode ? 'border-slate-800' : 'border-slate-200/80')
+          }`}
+        >
+          {footer}
+        </div>
+      )}
     </div>
   );
 }
