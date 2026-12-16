@@ -488,7 +488,7 @@ export function ParentRsvpPage({
                 <p className="text-base font-extrabold text-slate-900">RSVPs Closed</p>
                 <p className="text-sm font-medium text-slate-500 leading-relaxed">
                   {isPracticePoll
-                    ? 'Availability is locked for this session. Text your coach if plans changed.'
+                    ? 'Availability is locked for this week. Text your coach if plans changed.'
                     : 'Availability is locked for this match. Text your coach if plans changed.'}
                 </p>
               </div>
@@ -1097,9 +1097,7 @@ export function ParentRsvpPage({
                   >
                     <div>
                       <div className="text-[15px] font-black">Can&apos;t Make It (OUT)</div>
-                      <div className="text-xs font-medium text-slate-500">
-                        {isPracticePoll ? "Can't make this session" : 'Unavailable this week'}
-                      </div>
+                      <div className="text-xs font-medium text-slate-500">Unavailable this week</div>
                     </div>
                     <span
                       className={`w-6 h-6 rounded-full border-2 inline-flex items-center justify-center shrink-0 ${
