@@ -127,7 +127,7 @@ service cloud.firestore {
     function isValidMatchplayPreset(p) {
       return p is map
         && p.keys().hasAll(['sessionLabel', 'location', 'warmupTime', 'r1Time', 'r2Time', 'r3Time', 'poolStyle', 'messageGroupBy', 'messageTemplate'])
-        && p.keys().hasOnly(['sessionLabel', 'location', 'startTime', 'endTime', 'roundCount', 'warmupTime', 'r1Time', 'r2Time', 'r3Time', 'poolStyle', 'messageGroupBy', 'messageTemplate', 'availabilityTemplate', 'followupTemplate'])
+        && p.keys().hasOnly(['sessionLabel', 'location', 'startTime', 'endTime', 'roundCount', 'warmupTime', 'r1Time', 'r2Time', 'r3Time', 'poolStyle', 'defaultFormat', 'preferredGroupSize', 'maxCourts', 'messageGroupBy', 'messageTemplate', 'availabilityTemplate', 'followupTemplate'])
         && p.sessionLabel is string && p.sessionLabel.size() <= 120
         && p.location is string && p.location.size() <= 160
         && (!('startTime' in p) || (p.startTime is string && p.startTime.size() <= 40))
@@ -138,6 +138,9 @@ service cloud.firestore {
         && p.r2Time is string && p.r2Time.size() <= 40
         && p.r3Time is string && p.r3Time.size() <= 40
         && p.poolStyle in ['by-squad', 'mix-all']
+        && (!('defaultFormat' in p) || p.defaultFormat in ['Doubles', 'Singles'])
+        && (!('preferredGroupSize' in p) || (p.preferredGroupSize is int && p.preferredGroupSize >= 2 && p.preferredGroupSize <= 8))
+        && (!('maxCourts' in p) || (p.maxCourts is int && p.maxCourts >= 0 && p.maxCourts <= 12))
         && p.messageGroupBy in ['pool', 'round']
         && p.messageTemplate is string && p.messageTemplate.size() <= 5000
         && (!('availabilityTemplate' in p) || (p.availabilityTemplate is string && p.availabilityTemplate.size() <= 5000))

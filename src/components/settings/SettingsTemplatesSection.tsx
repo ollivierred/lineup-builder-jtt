@@ -523,6 +523,74 @@ export function SettingsTemplatesSection({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div className="space-y-1">
+                <span className={`block text-[11px] font-bold uppercase tracking-wider ${rowMetaTone}`}>
+                  Default Format
+                </span>
+                <div className={`grid grid-cols-2 p-1 rounded-xl gap-1 ${segmentedTrack}`}>
+                  {(['Doubles', 'Singles'] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => updatePreset({ defaultFormat: fmt })}
+                      {...segmentedTabProps(
+                        (preset.defaultFormat || 'Doubles') === fmt,
+                        'py-1.5 text-xs whitespace-nowrap'
+                      )}
+                    >
+                      {fmt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className={`block text-[11px] font-bold uppercase tracking-wider ${rowMetaTone}`}>
+                  Max Courts
+                </span>
+                {(() => {
+                  const maxCourtsVal =
+                    typeof preset.maxCourts === 'number' && preset.maxCourts > 0
+                      ? Math.min(12, Math.round(preset.maxCourts))
+                      : 0;
+                  return (
+                    <div
+                      role="group"
+                      aria-label="Default max courts"
+                      className={`h-[38px] w-full rounded-xl border flex items-center justify-between overflow-hidden ${inputSurface}`}
+                    >
+                      <button
+                        type="button"
+                        aria-label="Decrease default max courts"
+                        disabled={maxCourtsVal <= 0}
+                        onClick={() => updatePreset({ maxCourts: Math.max(0, maxCourtsVal - 1) })}
+                        className={`w-10 h-full flex items-center justify-center text-base font-black transition active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${
+                          isDarkMode ? 'hover:bg-slate-800/80 text-slate-200' : 'hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        −
+                      </button>
+                      <span className="flex-1 text-center text-sm font-black tabular-nums select-none">
+                        {maxCourtsVal === 0 ? 'Any' : maxCourtsVal}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Increase default max courts"
+                        disabled={maxCourtsVal >= 12}
+                        onClick={() => updatePreset({ maxCourts: Math.min(12, maxCourtsVal + 1) })}
+                        className={`w-10 h-full flex items-center justify-center text-base font-black transition active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${
+                          isDarkMode ? 'hover:bg-slate-800/80 text-slate-200' : 'hover:bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        +
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+
             {onApplyMatchplayPresetToSession && (
               <button
                 type="button"

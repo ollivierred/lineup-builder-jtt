@@ -411,6 +411,21 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
     r2Time: clampStr(rawPreset.r2Time, 40).trim() || DEFAULT_MATCHPLAY_PRESET.r2Time,
     r3Time: clampStr(rawPreset.r3Time, 40).trim() || DEFAULT_MATCHPLAY_PRESET.r3Time,
     poolStyle: rawPreset.poolStyle === 'mix-all' ? 'mix-all' : 'by-squad',
+    ...(rawPreset.defaultFormat === 'Doubles' || rawPreset.defaultFormat === 'Singles'
+      ? { defaultFormat: rawPreset.defaultFormat }
+      : {}),
+    ...(typeof rawPreset.preferredGroupSize === 'number' &&
+    Number.isInteger(rawPreset.preferredGroupSize) &&
+    rawPreset.preferredGroupSize >= 2 &&
+    rawPreset.preferredGroupSize <= 8
+      ? { preferredGroupSize: rawPreset.preferredGroupSize }
+      : {}),
+    ...(typeof rawPreset.maxCourts === 'number' &&
+    Number.isInteger(rawPreset.maxCourts) &&
+    rawPreset.maxCourts >= 0 &&
+    rawPreset.maxCourts <= 12
+      ? { maxCourts: rawPreset.maxCourts }
+      : {}),
     messageGroupBy: rawPreset.messageGroupBy === 'round' ? 'round' : 'pool',
     messageTemplate:
       clampStr(rawPreset.messageTemplate, MAX_TEMPLATE_LEN).trim()

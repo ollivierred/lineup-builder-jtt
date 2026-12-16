@@ -1534,6 +1534,7 @@ export default function App() {
     handleLineupDrop,
     smartAutoFillLineup,
     applyPracticePools,
+    clearPracticeLineup,
     addCourt,
     configureCourts,
     moveCourtTimeSlot,
@@ -2447,8 +2448,15 @@ export default function App() {
                   setActiveSlotPicker={setActiveSlotPicker}
                   smartAutoFillLineup={smartAutoFillLineup}
                   applyPracticePools={applyPracticePools}
+                  clearPracticeLineup={clearPracticeLineup}
                   matchplayPreset={appState.matchplayPreset || DEFAULT_MATCHPLAY_PRESET}
                   onUpdateMatchplayPreset={updateMatchplayPreset}
+                  onUpdateRoundCount={(count) => updateMatchInfo('roundCount', count)}
+                  onOpenCheckIn={() => {
+                    setCheckInSubTab('players');
+                    setCurrentStep(1);
+                  }}
+                  isWorkspaceOwner={canManageAdmin}
                   addCourt={addCourt}
                   configureCourts={configureCourts}
                   moveCourtTimeSlot={moveCourtTimeSlot}

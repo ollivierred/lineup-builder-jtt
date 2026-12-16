@@ -5,6 +5,7 @@ import {
   formatPracticeRoundStamp,
   formatPracticeScheduleLine,
   getPracticePoolNames,
+  hasAssignedMatchplayPlayers,
   hasPracticePoolStructure
 } from '../utils/practicePools';
 import { ChevronRight } from './Icons';
@@ -64,11 +65,14 @@ export function MobileDashboardLineup({
   const { cardSurface, subtleText, borderLineClass, dividerClass, btnProps } = ui;
   const m = activeTeam.matchInfo;
   const isPractice = isTeamInPracticeMode(activeTeam);
+  const practiceHasAssignedLineup = isPractice && hasAssignedMatchplayPlayers(activeTeam);
   const practiceHasPools = isPractice && hasPracticePoolStructure(activeTeam);
   const practicePoolNames = practiceHasPools ? getPracticePoolNames(activeTeam) : [];
 
   const waves: WaveGroup[] =
-    practiceHasPools && practicePoolNames.length > 0
+    isPractice && !practiceHasAssignedLineup
+      ? []
+      : practiceHasPools && practicePoolNames.length > 0
       ? [
           ...practicePoolNames
             .map((poolName) => {
@@ -178,10 +182,12 @@ export function MobileDashboardLineup({
       {waves.length === 0 ? (
         <div className="p-6 text-center space-y-3">
           <p className={`text-sm font-semibold ${subtleText}`}>
-            No courts scheduled for this match yet.
+            {isPractice
+              ? 'No groups or matches built yet.'
+              : 'No courts scheduled for this match yet.'}
           </p>
           <button type="button" onClick={onEditLineup} {...btnProps('primary', 'sm')}>
-            Build Lineup
+            {isPractice ? 'Set Up Lineup' : 'Build Lineup'}
           </button>
         </div>
       ) : (

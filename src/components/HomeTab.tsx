@@ -32,6 +32,7 @@ import {
   formatPracticeRoundStamp,
   formatPracticeScheduleLine,
   getPracticePoolNames,
+  hasAssignedMatchplayPlayers,
   hasPracticePoolStructure
 } from '../utils/practicePools';
 import { HomeReadinessSegment } from './HomeReadinessSegment';
@@ -157,6 +158,7 @@ function getTeamDashboardStatus(
   if (isOffseason) {
     statusLabel = 'Off-Season';
   } else if (isPractice) {
+    const practiceHasLineup = hasAssignedMatchplayPlayers(team);
     if (m.isShortPlayers) {
       const shortBy = Math.max(0, m.playableMinPlayers - m.inCount);
       statusLabel = `Short ${shortBy} Player${shortBy === 1 ? '' : 's'}`;
@@ -165,6 +167,8 @@ function getTeamDashboardStatus(
     } else if (m.pendingCount > 0) {
       statusLabel = `${m.pendingCount} Pending`;
       isPendingBadge = true;
+    } else if (!practiceHasLineup) {
+      statusLabel = 'Groups Not Set';
     } else if (m.openSlots > 0) {
       const openMatches = Math.max(1, m.totalMatches - m.filledMatches);
       statusLabel = `${openMatches} Open Court${openMatches === 1 ? '' : 's'}`;
@@ -636,23 +640,28 @@ export function HomeTab({
               onClick: () => goScorecard()
             };
 
+  const practiceHasAssignedLineup =
+    activeStatus.isPractice && hasAssignedMatchplayPlayers(activeTeam);
+
   const orderedCourts = activeStatus.isPractice
-    ? hasPracticePoolStructure(activeTeam)
-      ? [
-          ...getPracticePoolNames(activeTeam).flatMap((poolName) =>
-            PRACTICE_ROUND_SLOTS.flatMap((slot) =>
-              activeTeam.courts.filter(
-                (c) => (c.poolName || '').trim() === poolName && c.timeSlot === slot
+    ? !practiceHasAssignedLineup
+      ? []
+      : hasPracticePoolStructure(activeTeam)
+        ? [
+            ...getPracticePoolNames(activeTeam).flatMap((poolName) =>
+              PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+                activeTeam.courts.filter(
+                  (c) => (c.poolName || '').trim() === poolName && c.timeSlot === slot
+                )
               )
+            ),
+            ...PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+              activeTeam.courts.filter((c) => !c.poolName?.trim() && c.timeSlot === slot)
             )
-          ),
-          ...PRACTICE_ROUND_SLOTS.flatMap((slot) =>
-            activeTeam.courts.filter((c) => !c.poolName?.trim() && c.timeSlot === slot)
+          ]
+        : PRACTICE_ROUND_SLOTS.flatMap((slot) =>
+            activeTeam.courts.filter((c) => c.timeSlot === slot)
           )
-        ]
-      : PRACTICE_ROUND_SLOTS.flatMap((slot) =>
-          activeTeam.courts.filter((c) => c.timeSlot === slot)
-        )
     : [...doublesCourts, ...singlesCourts];
 
   const readinessProps = {
@@ -740,10 +749,12 @@ export function HomeTab({
       {orderedCourts.length === 0 ? (
         <div className="p-8 text-center space-y-3">
           <p className={`text-sm font-semibold ${subtleText}`}>
-            No courts scheduled for this match yet.
+            {activeStatus.isPractice
+              ? 'No groups or matches built yet.'
+              : 'No courts scheduled for this match yet.'}
           </p>
           <button type="button" onClick={() => goLineup()} {...btnProps('primary', 'sm')}>
-            Build Lineup
+            {activeStatus.isPractice ? 'Set Up Lineup' : 'Build Lineup'}
           </button>
         </div>
       ) : (

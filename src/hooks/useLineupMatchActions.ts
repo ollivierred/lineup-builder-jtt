@@ -526,7 +526,14 @@ export function useLineupMatchActions({
     }
   };
 
-  const smartAutoFillLineup = () => {
+  const smartAutoFillLineup = (practiceOptions?: {
+    poolStyle?: 'by-squad' | 'mix-all';
+    defaultFormat?: 'Doubles' | 'Singles';
+    targetGroupCount?: number | null;
+    preferredGroupSize?: number;
+    maxCourts?: number;
+    rebuildFromScratch?: boolean;
+  }) => {
     if (activeTeam.matchInfo.lineupLocked) return showToast('Lineup is locked — tap Unlock to edit');
     const inCountNow = activeTeam.players.filter((p) => p.status === 'in').length;
     if (inCountNow === 0) {
@@ -540,8 +547,25 @@ export function useLineupMatchActions({
         showToast('Mark at least 2 players IN on Check-In to build groups');
         return;
       }
-      const shuffleWithinPools = hasPracticePoolStructure(activeTeam);
-      const built = buildPracticePoolCourts(activeTeam, { shuffleWithinPools });
+      const shuffleWithinPools =
+        !practiceOptions?.rebuildFromScratch && hasPracticePoolStructure(activeTeam);
+      const playersOverride = practiceOptions?.rebuildFromScratch
+        ? activeTeam.players.map((p) => {
+            if (!p.practicePool) return p;
+            const { practicePool: _old, ...rest } = p;
+            void _old;
+            return rest;
+          })
+        : undefined;
+      const built = buildPracticePoolCourts(activeTeam, {
+        playersOverride,
+        poolStyle: practiceOptions?.poolStyle,
+        defaultFormat: practiceOptions?.defaultFormat,
+        targetGroupCount: practiceOptions?.targetGroupCount,
+        preferredGroupSize: practiceOptions?.preferredGroupSize,
+        maxCourts: practiceOptions?.maxCourts,
+        shuffleWithinPools
+      });
       updateActiveTeam((t) => ({
         ...t,
         matchInfo: hasLegacyJttPracticeTimes(t.matchInfo)
@@ -550,10 +574,13 @@ export function useLineupMatchActions({
         players: built.players,
         courts: built.courts
       }));
+      const builtRounds = Math.max(1, new Set(built.courts.map((c) => c.timeSlot)).size);
+      const roundWord = builtRounds === 1 ? 'round' : 'rounds';
+      const groupWord = built.poolNames.length === 1 ? 'group' : 'groups';
       showToast(
         shuffleWithinPools
-          ? `Shuffled 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'} (${built.courts.length} matches)`
-          : `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'} (${built.courts.length} matches)`
+          ? `Shuffled ${builtRounds} ${roundWord} across ${built.poolNames.length} ${groupWord} (${built.courts.length} matches)`
+          : `Built ${builtRounds} ${roundWord} across ${built.poolNames.length} ${groupWord} (${built.courts.length} matches)`
       );
       return;
     }
@@ -667,6 +694,27 @@ export function useLineupMatchActions({
     showToast(
       `Built ${builtRounds} ${builtRounds === 1 ? 'round' : 'rounds'} across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'}`
     );
+  };
+
+  const clearPracticeLineup = () => {
+    if (!isTeamInPracticeMode(activeTeam)) return;
+    if (activeTeam.matchInfo.lineupLocked) {
+      return showToast('Lineup is locked — tap Edit to reset');
+    }
+    setSwapSource(null);
+    setOpenCourtMenuId(null);
+    setActiveSlotPicker(null);
+    updateActiveTeam((t) => ({
+      ...t,
+      players: t.players.map((p) => {
+        if (!p.practicePool) return p;
+        const { practicePool: _old, ...rest } = p;
+        void _old;
+        return rest;
+      }),
+      courts: []
+    }));
+    showToast('Cleared order of play — ready to configure groups');
   };
 
   const moveCourtTimeSlot = (courtId: string, targetSlot: TimeSlot) => {
@@ -981,6 +1029,7 @@ export function useLineupMatchActions({
     addCourt,
     configureCourts,
     applyPracticePools,
+    clearPracticeLineup,
     moveCourtTimeSlot,
     toggleCourtDefault,
     removeCourt,

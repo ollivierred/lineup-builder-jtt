@@ -1,11 +1,20 @@
 import { useMemo, useState } from 'react';
-import type { AppTheme, MatchplayPoolStyle, Player, Team, UiStyles } from '../types';
+import type {
+  AppTheme,
+  MatchplayDefaultFormat,
+  MatchplayPoolStyle,
+  Player,
+  Team,
+  UiStyles
+} from '../types';
 import {
   assignSuggestedPracticePools,
   comparePoolNames,
+  describePracticePoolPlan,
   formatPracticeScheduleLine,
   getPoolLetterName,
-  getPracticeRoundTimes
+  getPracticeRoundTimes,
+  suggestPracticeGroupPlan
 } from '../utils/practicePools';
 import { useDialogFocus } from '../utils/uiHelpers';
 import { Plus, Sparkles, X } from './Icons';
@@ -14,7 +23,12 @@ import { InlineMeta } from './InlineMeta';
 interface PracticePoolsModalProps {
   activeTeam: Team;
   defaultPoolStyle?: MatchplayPoolStyle;
+  defaultFormat?: MatchplayDefaultFormat;
+  preferredGroupSize?: number;
+  maxCourts?: number;
+  initialTargetGroupCount?: number | null;
   onPoolStyleChange?: (style: MatchplayPoolStyle) => void;
+  onTargetGroupCountChange?: (count: number | null) => void;
   onApplyPools: (
     updatedPlayers: Player[],
     poolFormats: Record<string, 'Doubles' | 'Singles'>
@@ -25,32 +39,15 @@ interface PracticePoolsModalProps {
   ui: UiStyles;
 }
 
-function describePoolPlan(count: number, format: 'Doubles' | 'Singles', roundCount: number): string {
-  const roundLabel = `${roundCount} ${roundCount === 1 ? 'round' : 'rounds'}`;
-  if (count < 2) return 'Need at least 2 players';
-  if (format === 'Singles' || count <= 3) {
-    if (count === 4) return `2 Singles courts · ${roundLabel} · 0 sit-outs`;
-    if (count === 3) return `1 Singles court · ${roundLabel} round-robin`;
-    if (count === 2) return `1 Singles court · ${roundLabel}`;
-    const courts = Math.floor(count / 2);
-    return `${courts} Singles ${courts === 1 ? 'court' : 'courts'} · ${roundLabel}`;
-  }
-  if (count === 4) {
-    return roundCount > 1
-      ? `1 Doubles court · ${roundCount} unique partners · 0 sit-outs`
-      : '1 Doubles court · 0 sit-outs';
-  }
-  if (count === 5) return `1 Doubles court · ${roundLabel} · 1 rotating bye`;
-  if (count === 6) return `1 Doubles + 1 Singles · all 6 play ${roundLabel}`;
-  const d = Math.floor(count / 4);
-  const s = count % 4 >= 2 ? 1 : 0;
-  return `${d}D${s ? ` + ${s}S` : ''} · ${roundLabel} rotation`;
-}
-
 export function PracticePoolsModal({
   activeTeam,
   defaultPoolStyle = 'by-squad',
+  defaultFormat = 'Doubles',
+  preferredGroupSize = 4,
+  maxCourts = 0,
+  initialTargetGroupCount = null,
   onPoolStyleChange,
+  onTargetGroupCountChange,
   onApplyPools,
   onClose,
   isDarkMode,
@@ -62,13 +59,19 @@ export function PracticePoolsModal({
   const scheduleLine = formatPracticeScheduleLine(activeTeam);
   const roundCount = getPracticeRoundTimes(activeTeam).roundCount;
   const [selectedStyle, setSelectedStyle] = useState<MatchplayPoolStyle>(defaultPoolStyle);
+  const [targetGroupCount, setTargetGroupCount] = useState<number | null>(initialTargetGroupCount);
 
   const [draftPlayers, setDraftPlayers] = useState<Player[]>(() => {
     const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
     const anyAssigned = inPlayers.some((p) => Boolean(p.practicePool?.trim()));
     return anyAssigned
       ? activeTeam.players.map((p) => ({ ...p }))
-      : assignSuggestedPracticePools(activeTeam.players, defaultPoolStyle);
+      : assignSuggestedPracticePools(activeTeam.players, defaultPoolStyle, {
+          targetGroupCount: initialTargetGroupCount,
+          preferredGroupSize,
+          maxCourts,
+          defaultFormat
+        });
   });
 
   const [extraPools, setExtraPools] = useState<string[]>([]);
@@ -90,6 +93,17 @@ export function PracticePoolsModal({
   const inPlayers = useMemo(
     () => draftPlayers.filter((p) => p.status === 'in'),
     [draftPlayers]
+  );
+
+  const suggestion = useMemo(
+    () =>
+      suggestPracticeGroupPlan(inPlayers.length, {
+        defaultFormat,
+        preferredGroupSize,
+        maxCourts,
+        targetGroupCount
+      }),
+    [inPlayers.length, defaultFormat, preferredGroupSize, maxCourts, targetGroupCount]
   );
 
   const poolNames = useMemo(() => {
@@ -122,11 +136,28 @@ export function PracticePoolsModal({
     );
   };
 
+  const regroupPlayers = (mode: MatchplayPoolStyle, nextGroupCount: number | null) => {
+    setExtraPools([]);
+    setDraftPlayers((prev) =>
+      assignSuggestedPracticePools(prev, mode, {
+        targetGroupCount: nextGroupCount,
+        preferredGroupSize,
+        maxCourts,
+        defaultFormat
+      })
+    );
+  };
+
   const handleAutoGroup = (mode: MatchplayPoolStyle) => {
     setSelectedStyle(mode);
     onPoolStyleChange?.(mode);
-    setExtraPools([]);
-    setDraftPlayers((prev) => assignSuggestedPracticePools(prev, mode));
+    regroupPlayers(mode, targetGroupCount);
+  };
+
+  const handleSetGroupCount = (nextCount: number | null) => {
+    setTargetGroupCount(nextCount);
+    onTargetGroupCountChange?.(nextCount);
+    regroupPlayers(selectedStyle, nextCount);
   };
 
   const handleAddPool = () => {
@@ -140,13 +171,17 @@ export function PracticePoolsModal({
   };
 
   const togglePoolFormat = (poolName: string) => {
-    setPoolFormats((prev) => ({
-      ...prev,
-      [poolName]: prev[poolName] === 'Singles' ? 'Doubles' : 'Singles'
-    }));
+    setPoolFormats((prev) => {
+      const current = prev[poolName] || defaultFormat;
+      return {
+        ...prev,
+        [poolName]: current === 'Singles' ? 'Doubles' : 'Singles'
+      };
+    });
   };
 
   const totalPlayablePools = poolNames.filter((name) => (playersByPool[name]?.length || 0) >= 2).length;
+  const activeGroupCount = Math.max(1, poolNames.length);
 
   return (
     <div
@@ -168,7 +203,13 @@ export function PracticePoolsModal({
               Matchplay Groups
             </h2>
             <InlineMeta
-              parts={[`${inPlayers.length} IN`, scheduleLine]}
+              parts={[
+                `${inPlayers.length} IN`,
+                ...(inPlayers.length >= 2
+                  ? [`Suggested: ${suggestion.suggestedGroups} ${suggestion.suggestedGroups === 1 ? 'group' : 'groups'}`]
+                  : []),
+                scheduleLine
+              ]}
               className={`text-xs font-semibold mt-0.5 leading-snug tabular-nums ${subtleText}`}
             />
           </div>
@@ -182,33 +223,99 @@ export function PracticePoolsModal({
           </button>
         </div>
 
-        {/* Quick Preset Strip */}
-        <div className={`px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 ${borderLineClass} ${mutedSurface}`}>
-          <div className="flex flex-wrap items-center gap-1.5">
+        {/* Quick Preset & Group Count Strip */}
+        <div className={`px-5 py-3 border-b space-y-2.5 shrink-0 ${borderLineClass} ${mutedSurface}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleAutoGroup('by-squad')}
+                {...btnProps(selectedStyle === 'by-squad' ? 'primary' : 'secondary', 'sm')}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Group by Squad</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAutoGroup('mix-all')}
+                {...btnProps(selectedStyle === 'mix-all' ? 'primary' : 'secondary', 'sm')}
+              >
+                <span>Mix All</span>
+              </button>
+            </div>
             <button
               type="button"
-              onClick={() => handleAutoGroup('by-squad')}
-              {...btnProps(selectedStyle === 'by-squad' ? 'primary' : 'secondary', 'sm')}
+              onClick={handleAddPool}
+              {...btnProps('secondary', 'sm')}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Group by Squad</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAutoGroup('mix-all')}
-              {...btnProps(selectedStyle === 'mix-all' ? 'primary' : 'secondary', 'sm')}
-            >
-              <span>Mix All</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Group</span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={handleAddPool}
-            {...btnProps('secondary', 'sm')}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Group</span>
-          </button>
+
+          {inPlayers.length >= 2 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className={`text-xs font-semibold tabular-nums ${subtleText}`}>
+                Suggested for {inPlayers.length} IN:{' '}
+                <strong className={isDarkMode ? 'text-slate-100' : 'text-slate-900'}>
+                  {suggestion.suggestedGroups}{' '}
+                  {suggestion.suggestedGroups === 1 ? 'group' : 'groups'}
+                </strong>
+                {targetGroupCount !== null && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      onClick={() => handleSetGroupCount(null)}
+                      className="font-extrabold underline underline-offset-2 hover:opacity-80"
+                    >
+                      Auto
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Target number of groups"
+                className={`h-8 rounded-lg border inline-flex items-center overflow-hidden ${
+                  isDarkMode
+                    ? 'bg-slate-900 border-slate-700 text-white'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-label="Fewer groups"
+                  disabled={activeGroupCount <= 1}
+                  onClick={() => handleSetGroupCount(Math.max(1, activeGroupCount - 1))}
+                  className={`w-8 h-full inline-flex items-center justify-center text-sm font-black transition disabled:opacity-30 ${
+                    isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                  }`}
+                >
+                  −
+                </button>
+                <span className="px-2.5 text-xs font-extrabold tabular-nums select-none">
+                  {activeGroupCount} {activeGroupCount === 1 ? 'Group' : 'Groups'}
+                </span>
+                <button
+                  type="button"
+                  aria-label="More groups"
+                  disabled={activeGroupCount >= suggestion.maxPlayableGroups}
+                  onClick={() =>
+                    handleSetGroupCount(
+                      Math.min(suggestion.maxPlayableGroups, activeGroupCount + 1)
+                    )
+                  }
+                  className={`w-8 h-full inline-flex items-center justify-center text-sm font-black transition disabled:opacity-30 ${
+                    isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
+                  }`}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Group List */}
@@ -226,7 +333,7 @@ export function PracticePoolsModal({
               const format: 'Doubles' | 'Singles' =
                 members.length <= 3
                   ? 'Singles'
-                  : poolFormats[poolName] === 'Singles'
+                  : (poolFormats[poolName] || defaultFormat) === 'Singles'
                     ? 'Singles'
                     : 'Doubles';
               const canToggleFormat = members.length >= 4;
@@ -250,7 +357,7 @@ export function PracticePoolsModal({
                         </span>
                       </div>
                       <p className={`text-[11px] font-semibold mt-0.5 ${subtleText}`}>
-                        {describePoolPlan(members.length, format, roundCount)}
+                        {describePracticePoolPlan(members.length, format, roundCount)}
                       </p>
                     </div>
 
@@ -334,7 +441,17 @@ export function PracticePoolsModal({
             type="button"
             disabled={totalPlayablePools === 0}
             onClick={() => {
-              onApplyPools(draftPlayers, poolFormats);
+              const resolvedFormats: Record<string, 'Doubles' | 'Singles'> = {};
+              poolNames.forEach((name) => {
+                const members = playersByPool[name] || [];
+                resolvedFormats[name] =
+                  members.length <= 3
+                    ? 'Singles'
+                    : (poolFormats[name] || defaultFormat) === 'Singles'
+                      ? 'Singles'
+                      : 'Doubles';
+              });
+              onApplyPools(draftPlayers, resolvedFormats);
               onClose();
             }}
             {...btnProps('primary', 'md', 'shrink-0 whitespace-nowrap disabled:opacity-45')}

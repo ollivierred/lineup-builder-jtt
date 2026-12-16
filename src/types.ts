@@ -187,6 +187,7 @@ export interface ClubRosterMember {
 
 export type MatchplayPoolStyle = 'by-squad' | 'mix-all';
 export type MatchplayMessageGroupBy = 'pool' | 'round';
+export type MatchplayDefaultFormat = 'Doubles' | 'Singles';
 
 export interface MatchplayPreset {
   sessionLabel: string;
@@ -199,6 +200,9 @@ export interface MatchplayPreset {
   r2Time: string;
   r3Time: string;
   poolStyle: MatchplayPoolStyle;
+  defaultFormat?: MatchplayDefaultFormat;
+  preferredGroupSize?: number;
+  maxCourts?: number;
   messageGroupBy: MatchplayMessageGroupBy;
   messageTemplate: string;
   availabilityTemplate?: string;

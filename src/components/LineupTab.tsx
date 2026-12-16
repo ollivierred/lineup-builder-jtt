@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Court, CourtType, MatchplayPreset, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
+import { DEFAULT_MATCHPLAY_PRESET } from '../constants';
 import {
   formatPlayerHistorySummary,
   isTeamInPracticeMode,
@@ -18,11 +19,13 @@ import {
   getPracticeRoundLabel,
   getPracticeRoundTimes,
   getPracticeSlotTime,
+  hasAssignedMatchplayPlayers,
   hasPracticePoolStructure
 } from '../utils/practicePools';
 import { Check, History, Lock, MessageSquare, MoreHorizontal, Sparkles } from './Icons';
 import { JttHelpTip } from './JttHelpTip';
 import { MatchSetupModal } from './MatchSetupModal';
+import { MatchplayStagingView } from './MatchplayStagingView';
 import { PlayerHistoryModal } from './PlayerHistoryModal';
 import { PracticePoolsModal } from './PracticePoolsModal';
 import { TennisCourtSvg } from './TennisCourtSvg';
@@ -70,15 +73,26 @@ interface LineupTabProps {
   onToggleLineupLock: () => void;
   showToast: (msg: string) => void;
   setActiveSlotPicker: (slot: SlotRef | null) => void;
-  smartAutoFillLineup: () => void;
+  smartAutoFillLineup: (practiceOptions?: {
+    poolStyle?: 'by-squad' | 'mix-all';
+    defaultFormat?: 'Doubles' | 'Singles';
+    targetGroupCount?: number | null;
+    preferredGroupSize?: number;
+    maxCourts?: number;
+    rebuildFromScratch?: boolean;
+  }) => void;
   addCourt: (type?: CourtType) => void;
   configureCourts: (config: CourtSetupConfig, options?: { autoFillAfter?: boolean }) => void;
   applyPracticePools?: (
     updatedPlayers: Player[],
     poolFormats: Record<string, 'Doubles' | 'Singles'>
   ) => void;
+  clearPracticeLineup?: () => void;
   matchplayPreset?: MatchplayPreset;
   onUpdateMatchplayPreset?: (patch: Partial<MatchplayPreset>) => void;
+  onUpdateRoundCount?: (count: 1 | 2 | 3) => void;
+  onOpenCheckIn?: () => void;
+  isWorkspaceOwner?: boolean;
   moveCourtTimeSlot: (courtId: string, targetSlot: TimeSlot) => void;
   toggleCourtDefault: (courtId: string) => void;
   removeCourt: (courtId: string) => void;
@@ -107,8 +121,12 @@ export function LineupTab({
   addCourt,
   configureCourts,
   applyPracticePools,
+  clearPracticeLineup,
   matchplayPreset,
   onUpdateMatchplayPreset,
+  onUpdateRoundCount,
+  onOpenCheckIn,
+  isWorkspaceOwner = true,
   moveCourtTimeSlot,
   toggleCourtDefault,
   removeCourt,
@@ -123,6 +141,7 @@ export function LineupTab({
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isMatchSetupOpen, setIsMatchSetupOpen] = useState(false);
   const [isPoolsModalOpen, setIsPoolsModalOpen] = useState(false);
+  const [matchplayTargetGroups, setMatchplayTargetGroups] = useState<number | null>(null);
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -368,8 +387,13 @@ export function LineupTab({
     setIsAddMenuOpen(false);
     setIsMatchSetupOpen(false);
     setIsPoolsModalOpen(false);
+    setMatchplayTargetGroups(null);
     cleanupDragRef.current();
   }, [activeTeam.id, setSwapSource, setOpenCourtMenuId]);
+
+  useEffect(() => {
+    setMatchplayTargetGroups(null);
+  }, [matchplayPreset?.maxCourts, matchplayPreset?.defaultFormat]);
 
   useEffect(() => {
     if (isLineupLocked) {
@@ -429,9 +453,27 @@ export function LineupTab({
   });
 
   const isPractice = isTeamInPracticeMode(activeTeam);
+  const activeMatchplayPreset = matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
   const practiceHasPools = isPractice && hasPracticePoolStructure(activeTeam);
   const practicePoolNames = practiceHasPools ? getPracticePoolNames(activeTeam) : [];
   const practiceTimes = isPractice ? getPracticeRoundTimes(activeTeam) : null;
+  const hasAssignedMatchplay = isPractice && hasAssignedMatchplayPlayers(activeTeam);
+  const showMatchplayStaging = isPractice && !isLineupLocked && !hasAssignedMatchplay;
+
+  const handlePrimaryAutoFill = () => {
+    if (!isPractice) {
+      smartAutoFillLineup();
+      return;
+    }
+    smartAutoFillLineup({
+      poolStyle: activeMatchplayPreset.poolStyle === 'mix-all' ? 'mix-all' : 'by-squad',
+      defaultFormat: activeMatchplayPreset.defaultFormat === 'Singles' ? 'Singles' : 'Doubles',
+      targetGroupCount: matchplayTargetGroups,
+      preferredGroupSize: activeMatchplayPreset.preferredGroupSize ?? 4,
+      maxCourts: activeMatchplayPreset.maxCourts ?? 0,
+      rebuildFromScratch: showMatchplayStaging
+    });
+  };
 
   const waves: Array<{
     key: string;
@@ -594,11 +636,24 @@ export function LineupTab({
                 <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>Lineup Locked</span>
               </div>
+            ) : showMatchplayStaging ? (
+              <div className="flex items-center gap-2 min-w-0 px-0.5">
+                <span className="text-sm font-black tracking-tight truncate">Lineup Setup</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-tight border shrink-0 ${
+                    isDarkMode
+                      ? 'bg-teal-500/15 border-teal-400/35 text-teal-200'
+                      : 'bg-teal-50 border-teal-200 text-teal-800'
+                  }`}
+                >
+                  Matchplay
+                </span>
+              </div>
             ) : (
               <>
                 <button
                   type="button"
-                  onClick={smartAutoFillLineup}
+                  onClick={handlePrimaryAutoFill}
                   {...btnProps(
                     isPractice || !isLineupComplete ? 'primary' : 'secondary',
                     isPractice ? 'sm' : 'md',
@@ -671,7 +726,7 @@ export function LineupTab({
 
         {/* Right Actions: Lock / Unlock + Overflow Menu (Desktop also includes Auto-Fill) */}
         <div className="flex items-center gap-2 shrink-0">
-          {!isLineupLocked && (
+          {!isLineupLocked && !showMatchplayStaging && (
             <div className="hidden lg:flex items-center gap-2">
               {isPractice && (
                 <button
@@ -687,7 +742,7 @@ export function LineupTab({
               )}
               <button
                 type="button"
-                onClick={smartAutoFillLineup}
+                onClick={handlePrimaryAutoFill}
                 {...btnProps(
                   isPractice || !isLineupComplete ? 'primary' : 'secondary',
                   'sm',
@@ -706,29 +761,31 @@ export function LineupTab({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={onToggleLineupLock}
-            aria-pressed={isLineupLocked}
-            aria-label={isLineupLocked ? 'Unlock to edit lineup' : 'Save and lock lineup'}
-            {...btnProps(
-              isLineupLocked ? 'secondary' : isLineupComplete ? 'primary' : 'secondary',
-              'sm',
-              'whitespace-nowrap shrink-0 min-h-[40px] lg:min-h-[34px] px-3.5 lg:px-3'
-            )}
-          >
-            {isLineupLocked ? (
-              <>
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>Edit</span>
-              </>
-            ) : (
-              <>
-                <Check className="w-3.5 h-3.5 shrink-0" />
-                <span>Done</span>
-              </>
-            )}
-          </button>
+          {!showMatchplayStaging && (
+            <button
+              type="button"
+              onClick={onToggleLineupLock}
+              aria-pressed={isLineupLocked}
+              aria-label={isLineupLocked ? 'Unlock to edit lineup' : 'Save and lock lineup'}
+              {...btnProps(
+                isLineupLocked ? 'secondary' : isLineupComplete ? 'primary' : 'secondary',
+                'sm',
+                'whitespace-nowrap shrink-0 min-h-[40px] lg:min-h-[34px] px-3.5 lg:px-3'
+              )}
+            >
+              {isLineupLocked ? (
+                <>
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Edit</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>Done</span>
+                </>
+              )}
+            </button>
+          )}
 
           <div ref={addMenuRef} className="relative shrink-0">
             <button
@@ -742,7 +799,7 @@ export function LineupTab({
               <MoreHorizontal className="w-4 h-4" />
             </button>
             {isAddMenuOpen && (
-              <div role="menu" className={`absolute right-0 top-11 w-48 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
+              <div role="menu" className={`absolute right-0 top-11 w-52 rounded-xl border shadow-lg py-1 z-30 ${cardSurface}`}>
                 <button
                   type="button"
                   role="menuitem"
@@ -758,17 +815,33 @@ export function LineupTab({
                 {!isLineupLocked && (
                   <>
                     <div className={`my-1 border-t ${borderLineClass}`} />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setIsAddMenuOpen(false);
-                        setIsMatchSetupOpen(true);
-                      }}
-                      className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
-                    >
-                      Program Matches…
-                    </button>
+                    {!isPractice && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsAddMenuOpen(false);
+                          setIsMatchSetupOpen(true);
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
+                      >
+                        Program Matches…
+                      </button>
+                    )}
+                    {isPractice && !showMatchplayStaging && clearPracticeLineup && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsAddMenuOpen(false);
+                          setMatchplayTargetGroups(null);
+                          clearPracticeLineup();
+                        }}
+                        className="w-full px-3.5 py-2.5 text-left text-sm font-bold hover:bg-slate-500/10"
+                      >
+                        Reset to Setup View
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -812,10 +885,14 @@ export function LineupTab({
       )}
 
       {/* MAIN FULL-HEIGHT WORKSPACE */}
-      <div className={`flex-1 flex flex-col gap-4 lg:gap-0 lg:grid lg:grid-cols-12 lg:divide-x ${dividerClass}`}>
-        {/* LEFT COLS: WAVE-BANDED EQUAL-HEIGHT COURT GRID */}
+      <div
+        className={`flex-1 flex flex-col gap-4 lg:gap-0 lg:grid lg:grid-cols-12 ${
+          showMatchplayStaging ? '' : `lg:divide-x ${dividerClass}`
+        }`}
+      >
+        {/* LEFT COLS: WAVE-BANDED EQUAL-HEIGHT COURT GRID (OR MATCHPLAY STAGING SETUP VIEW) */}
         <div
-          className={`lg:col-span-9 flex flex-col gap-4 lg:gap-0 lg:divide-y ${dividerClass} ${
+          className={`${showMatchplayStaging ? 'lg:col-span-12' : 'lg:col-span-9'} flex flex-col gap-4 lg:gap-0 lg:divide-y ${dividerClass} ${
             isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
           }`}
         >
@@ -854,7 +931,24 @@ export function LineupTab({
             </div>
           )}
 
-          {waves.map((group) => (
+          {showMatchplayStaging ? (
+            <MatchplayStagingView
+              activeTeam={activeTeam}
+              matchplayPreset={activeMatchplayPreset}
+              targetGroupCount={matchplayTargetGroups}
+              onChangeTargetGroupCount={setMatchplayTargetGroups}
+              onUpdateMatchplayPreset={onUpdateMatchplayPreset}
+              onUpdateRoundCount={onUpdateRoundCount}
+              onBuildOrderOfPlay={handlePrimaryAutoFill}
+              onCustomizeGroups={() => setIsPoolsModalOpen(true)}
+              onOpenCheckIn={onOpenCheckIn}
+              isWorkspaceOwner={isWorkspaceOwner}
+              isDarkMode={isDarkMode}
+              theme={theme}
+              ui={ui}
+            />
+          ) : (
+            waves.map((group) => (
             <section
               key={group.key}
               className="flex flex-col gap-2.5 md:gap-3.5 lg:gap-4 xl:gap-5 lg:p-5 xl:p-8 min-w-0"
@@ -1263,10 +1357,12 @@ export function LineupTab({
                 })}
               </div>
             </section>
-          ))}
+          ))
+          )}
         </div>
 
         {/* RIGHT COLS: BENCH / SUBS DUGOUT TOWER ON DESKTOP (lg+) */}
+        {!showMatchplayStaging && (
         <section
           data-drop-subs="true"
           className={`lg:col-span-3 min-w-0 scroll-mt-[calc(4.25rem+env(safe-area-inset-top))] lg:scroll-mt-4 phone-landscape:scroll-mt-4 flex flex-col rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden transition-all ${cardSurface} ${
@@ -1420,6 +1516,7 @@ export function LineupTab({
             )}
           </div>
         </section>
+        )}
       </div>
 
       {/* PINNED TOP DRAG STATUS BAR */}
@@ -1486,8 +1583,13 @@ export function LineupTab({
       {isPoolsModalOpen && isPractice && !isLineupLocked && applyPracticePools && (
         <PracticePoolsModal
           activeTeam={activeTeam}
-          defaultPoolStyle={matchplayPreset?.poolStyle || 'by-squad'}
+          defaultPoolStyle={activeMatchplayPreset.poolStyle || 'by-squad'}
+          defaultFormat={activeMatchplayPreset.defaultFormat === 'Singles' ? 'Singles' : 'Doubles'}
+          preferredGroupSize={activeMatchplayPreset.preferredGroupSize ?? 4}
+          maxCourts={activeMatchplayPreset.maxCourts ?? 0}
+          initialTargetGroupCount={matchplayTargetGroups}
           onPoolStyleChange={(poolStyle) => onUpdateMatchplayPreset?.({ poolStyle })}
+          onTargetGroupCountChange={setMatchplayTargetGroups}
           onApplyPools={applyPracticePools}
           onClose={() => setIsPoolsModalOpen(false)}
           isDarkMode={isDarkMode}

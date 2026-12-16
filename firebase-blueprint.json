@@ -38,7 +38,7 @@
         },
         "matchplayPreset": {
           "type": "object",
-          "description": "Saved Matchplay defaults (sessionLabel, location, warmupTime, r1Time, r2Time, r3Time, poolStyle, messageGroupBy, messageTemplate, and optional startTime, endTime strings each maxLength 40, optional roundCount int 1..3, and optional availabilityTemplate, followupTemplate strings each maxLength 5000)."
+          "description": "Saved Matchplay defaults (sessionLabel, location, warmupTime, r1Time, r2Time, r3Time, poolStyle, messageGroupBy, messageTemplate, optional startTime and endTime strings each maxLength 40, optional roundCount int 1..3, optional defaultFormat enum Doubles|Singles, optional preferredGroupSize int 2..8, optional maxCourts int 0..12, and optional availabilityTemplate, followupTemplate strings each maxLength 5000)."
         },
         "practiceMode": {
           "type": "boolean",

@@ -998,6 +998,21 @@ export const normalizeState = (raw: unknown): AppState => {
       (practiceR3Court?.roundTime || '').trim().slice(0, 40) ||
       DEFAULT_MATCHPLAY_PRESET.r3Time,
     poolStyle,
+    defaultFormat: rawPreset.defaultFormat === 'Singles' ? 'Singles' : 'Doubles',
+    preferredGroupSize:
+      typeof rawPreset.preferredGroupSize === 'number' &&
+      Number.isInteger(rawPreset.preferredGroupSize) &&
+      rawPreset.preferredGroupSize >= 2 &&
+      rawPreset.preferredGroupSize <= 8
+        ? rawPreset.preferredGroupSize
+        : DEFAULT_MATCHPLAY_PRESET.preferredGroupSize,
+    maxCourts:
+      typeof rawPreset.maxCourts === 'number' &&
+      Number.isInteger(rawPreset.maxCourts) &&
+      rawPreset.maxCourts >= 0 &&
+      rawPreset.maxCourts <= 12
+        ? rawPreset.maxCourts
+        : DEFAULT_MATCHPLAY_PRESET.maxCourts,
     messageGroupBy,
     messageTemplate: resolveTemplate(
       rawPreset.messageTemplate,

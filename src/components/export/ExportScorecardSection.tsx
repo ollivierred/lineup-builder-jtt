@@ -25,7 +25,8 @@ import {
   formatWarmupWindow,
   getPracticePoolByes,
   getPracticeRoundLabel,
-  getPracticeRoundTimes
+  getPracticeRoundTimes,
+  hasAssignedMatchplayPlayers
 } from '../../utils/practicePools';
 import { Check, Info, Printer, RotateCcw, Share, Sparkles } from '../Icons';
 import { InlineMeta } from '../InlineMeta';
@@ -82,10 +83,12 @@ export function ExportScorecardSection({
 }: ExportScorecardSectionProps) {
   const m = activeTeam.matchInfo;
   const isPractice = isTeamInPracticeMode(activeTeam);
+  const practiceHasAssignedLineup = isPractice && hasAssignedMatchplayPlayers(activeTeam);
   const practiceStats = isPractice ? computePracticeScorecardStats(activeTeam) : null;
   const practiceTimes = isPractice ? getPracticeRoundTimes(activeTeam) : null;
   const practiceHasPools = Boolean(
     isPractice &&
+      practiceHasAssignedLineup &&
       practiceStats &&
       practiceStats.pools.length > 0 &&
       activeTeam.courts.some((c) => Boolean(c.poolName?.trim()))
@@ -784,7 +787,14 @@ export function ExportScorecardSection({
         )}
 
         <div className={`flex-1 divide-y ${dividerClass}`}>
-          {isPractice && practiceStats ? (
+          {isPractice && !practiceHasAssignedLineup ? (
+            <div className="px-6 py-12 text-center space-y-2">
+              <p className="text-sm font-extrabold">No matches built yet</p>
+              <p className={`text-xs font-medium max-w-sm mx-auto leading-relaxed ${subtleText}`}>
+                Finish roll call and set your groups on the Lineup tab to generate the order of play and scorecard.
+              </p>
+            </div>
+          ) : isPractice && practiceStats ? (
             practiceHasPools ? (
               <>
                 {practiceStats.pools
