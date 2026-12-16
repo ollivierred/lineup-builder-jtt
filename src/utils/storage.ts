@@ -2,16 +2,24 @@ import {
   DEFAULT_AVAILABILITY_TEMPLATE,
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_LINEUP_TEMPLATE,
+  DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
+  DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE,
+  DEFAULT_MATCHPLAY_PRESET,
+  DEFAULT_MATCHPLAY_TEMPLATE,
   DEFAULT_SYNC_CODE,
   LEGACY_DEFAULT_AVAILABILITY_TEMPLATES,
   LEGACY_DEFAULT_FOLLOWUP_TEMPLATES,
   LEGACY_DEFAULT_LINEUP_TEMPLATES,
+  LEGACY_DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATES,
+  LEGACY_DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATES,
+  LEGACY_DEFAULT_MATCHPLAY_TEMPLATES,
   SCORECARD_DRAFTS_KEY
 } from '../constants';
 import type {
   AppState,
   ArchivedPlayerSummary,
   ArchivedSeason,
+  ClubRosterMember,
   CoachContact,
   Court,
   CourtType,
@@ -19,6 +27,9 @@ import type {
   HomeAway,
   MatchHistoryEntry,
   MatchHistoryPlayerEntry,
+  MatchplayMessageGroupBy,
+  MatchplayPoolStyle,
+  MatchplayPreset,
   Player,
   PlayerStatus,
   ScheduledMatch,
@@ -33,6 +44,7 @@ export const MAX_DELETED_HISTORY = 50;
 export const MAX_SCHEDULE = 50;
 export const MAX_ARCHIVED_SEASONS = 20;
 export const MAX_WORKSPACE_ARCHIVED_SEASONS = 60;
+export const MAX_CLUB_ROSTER = 150;
 export const CLUB_PRACTICE_TEAM_ID = 'club_practice';
 
 export const pruneDeletedHistory = (
@@ -465,6 +477,18 @@ export const normalizeState = (raw: unknown): AppState => {
       isHeadToHeadTeam &&
       ((normCi === '3:45 PM' && normDt === '4:00 PM' && normSt === '5:00 PM') ||
         normCi === '2:45 PM');
+    const rawStartTime =
+      typeof rawMatchInfo.startTime === 'string' && rawMatchInfo.startTime.trim()
+        ? rawMatchInfo.startTime.trim().slice(0, 40)
+        : undefined;
+    const rawEndTime =
+      typeof rawMatchInfo.endTime === 'string' && rawMatchInfo.endTime.trim()
+        ? rawMatchInfo.endTime.trim().slice(0, 40)
+        : undefined;
+    const rawRoundCount =
+      rawMatchInfo.roundCount === 1 || rawMatchInfo.roundCount === 2 || rawMatchInfo.roundCount === 3
+        ? rawMatchInfo.roundCount
+        : undefined;
     const matchInfo = {
       date: asString(rawMatchInfo.date),
       opponent: asString(rawMatchInfo.opponent),
@@ -472,6 +496,9 @@ export const normalizeState = (raw: unknown): AppState => {
       checkInTime: upgradeLegacyPracticeTimes ? '3:00 PM' : rawCheckIn,
       doublesTime: upgradeLegacyPracticeTimes ? '3:30 PM' : rawDoubles,
       singlesTime: upgradeLegacyPracticeTimes ? '4:00 PM' : rawSingles,
+      ...(rawStartTime ? { startTime: rawStartTime } : {}),
+      ...(rawEndTime ? { endTime: rawEndTime } : {}),
+      ...(rawRoundCount ? { roundCount: rawRoundCount } : {}),
       homeAway,
       locked: Boolean(rawMatchInfo.locked),
       lineupLocked: Boolean(rawMatchInfo.lineupLocked)
@@ -531,7 +558,7 @@ export const normalizeState = (raw: unknown): AppState => {
               : undefined;
           const practicePool =
             typeof p.practicePool === 'string' && p.practicePool.trim()
-              ? p.practicePool.trim().slice(0, 32)
+              ? p.practicePool.trim().replace(/^Pool\s+/i, 'Group ').slice(0, 32)
               : undefined;
           return {
             id: asString(p.id) || uid('p'),
@@ -583,7 +610,7 @@ export const normalizeState = (raw: unknown): AppState => {
             const oppTb = c.oppTb != null ? String(c.oppTb) : '';
             const poolName =
               typeof c.poolName === 'string' && c.poolName.trim()
-                ? c.poolName.trim().slice(0, 32)
+                ? c.poolName.trim().replace(/^Pool\s+/i, 'Group ').slice(0, 32)
                 : undefined;
             const rawRoundTime =
               typeof c.roundTime === 'string' && c.roundTime.trim()
@@ -806,12 +833,197 @@ export const normalizeState = (raw: unknown): AppState => {
       .slice(0, MAX_WORKSPACE_ARCHIVED_SEASONS);
   })();
 
+  const dedupeNormalizedPhones = (rawSingle: string, rawList: unknown): string[] => {
+    const list = Array.isArray(rawList)
+      ? rawList
+          .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+          .map((item) => item.trim().slice(0, 32))
+      : [];
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const candidate of rawSingle ? [rawSingle, ...list] : list) {
+      const formatted = formatStandardPhone(candidate);
+      if (!formatted) continue;
+      const digits = formatted.replace(/\D/g, '');
+      const key =
+        digits.length === 11 && digits.startsWith('1')
+          ? digits.slice(1)
+          : digits || formatted.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(formatted);
+      if (deduped.length >= 4) break;
+    }
+    return deduped;
+  };
+
+  const clubRoster: ClubRosterMember[] = (() => {
+    const byName = new Map<string, ClubRosterMember>();
+    const order: string[] = [];
+
+    const upsertEntry = (entry: {
+      id?: unknown;
+      name: string;
+      gender: string;
+      phones: string[];
+      defaultSquad?: string;
+    }) => {
+      const cleanName = entry.name.trim().slice(0, 100);
+      if (!cleanName) return;
+      const key = cleanName.toLowerCase().replace(/\s+/g, ' ');
+      const existing = byName.get(key);
+      const gender = entry.gender === 'M' || entry.gender === 'F' ? entry.gender : '';
+      const defaultSquad = (entry.defaultSquad || '').trim().slice(0, 60);
+      if (existing) {
+        const mergedPhones = dedupeNormalizedPhones('', [
+          ...(existing.parentPhones || (existing.parentPhone ? [existing.parentPhone] : [])),
+          ...entry.phones
+        ]);
+        const nextParentPhone = mergedPhones[0] || '';
+        byName.set(key, {
+          ...existing,
+          gender: existing.gender || gender,
+          ...(nextParentPhone ? { parentPhone: nextParentPhone } : {}),
+          ...(mergedPhones.length > 1 ? { parentPhones: mergedPhones } : {}),
+          ...(existing.defaultSquad || defaultSquad
+            ? { defaultSquad: existing.defaultSquad || defaultSquad }
+            : {})
+        });
+        return;
+      }
+      const parentPhone = entry.phones[0] || '';
+      byName.set(key, {
+        id: sanitizeFirestoreId(entry.id, 'club'),
+        name: cleanName,
+        gender,
+        ...(parentPhone ? { parentPhone } : {}),
+        ...(entry.phones.length > 1 ? { parentPhones: entry.phones } : {}),
+        ...(defaultSquad ? { defaultSquad } : {})
+      });
+      order.push(key);
+    };
+
+    if (Array.isArray(state.clubRoster)) {
+      state.clubRoster.forEach((rawMember) => {
+        if (!rawMember || typeof rawMember !== 'object') return;
+        const m = asRecord(rawMember);
+        const name = typeof m.name === 'string' ? m.name.trim().slice(0, 100) : '';
+        if (!name) return;
+        const rawSingle = typeof m.parentPhone === 'string' ? m.parentPhone.trim().slice(0, 32) : '';
+        const phones = dedupeNormalizedPhones(rawSingle, m.parentPhones);
+        const rawGender = typeof m.gender === 'string' ? m.gender : '';
+        const defaultSquad = typeof m.defaultSquad === 'string' ? m.defaultSquad.trim().slice(0, 60) : '';
+        upsertEntry({ id: m.id, name, gender: rawGender, phones, defaultSquad });
+      });
+    }
+
+    // Harvest from active teams & practice session so contacts never get lost on archive/mode switch
+    teams.forEach((t) => {
+      const teamLabel = (t.name || '').trim().slice(0, 60);
+      t.players.forEach((p) => {
+        const phones = dedupeNormalizedPhones(p.parentPhone || '', p.parentPhones);
+        upsertEntry({
+          id: p.id,
+          name: p.name,
+          gender: p.gender,
+          phones,
+          defaultSquad: teamLabel
+        });
+      });
+    });
+
+    if (practiceSession) {
+      practiceSession.players.forEach((p) => {
+        const phones = dedupeNormalizedPhones(p.parentPhone || '', p.parentPhones);
+        upsertEntry({
+          id: p.id,
+          name: p.name,
+          gender: p.gender,
+          phones,
+          defaultSquad: p.squadTag && p.squadTag !== 'Guest' ? p.squadTag : ''
+        });
+      });
+    }
+
+    return order
+      .map((k) => byName.get(k)!)
+      .slice(0, MAX_CLUB_ROSTER);
+  })();
+
+  const rawPreset = asRecord(state.matchplayPreset);
+  const practiceR3Court = practiceSession?.courts.find((c) => c.timeSlot === '3rd Hr' && c.roundTime?.trim());
+  const poolStyle: MatchplayPoolStyle =
+    rawPreset.poolStyle === 'mix-all' ? 'mix-all' : 'by-squad';
+  const messageGroupBy: MatchplayMessageGroupBy =
+    rawPreset.messageGroupBy === 'round' ? 'round' : 'pool';
+  const matchplayPreset: MatchplayPreset = {
+    sessionLabel:
+      (typeof rawPreset.sessionLabel === 'string' ? rawPreset.sessionLabel.trim().slice(0, 120) : '') ||
+      (practiceSession?.matchInfo.opponent || '').trim().slice(0, 120) ||
+      DEFAULT_MATCHPLAY_PRESET.sessionLabel,
+    location:
+      typeof rawPreset.location === 'string'
+        ? rawPreset.location.trim().slice(0, 160)
+        : (practiceSession?.matchInfo.location || '').trim().slice(0, 160),
+    startTime:
+      (typeof rawPreset.startTime === 'string' ? rawPreset.startTime.trim().slice(0, 40) : '') ||
+      (practiceSession?.matchInfo.startTime || '').trim().slice(0, 40) ||
+      DEFAULT_MATCHPLAY_PRESET.startTime,
+    endTime:
+      (typeof rawPreset.endTime === 'string' ? rawPreset.endTime.trim().slice(0, 40) : '') ||
+      (practiceSession?.matchInfo.endTime || '').trim().slice(0, 40) ||
+      DEFAULT_MATCHPLAY_PRESET.endTime,
+    roundCount:
+      rawPreset.roundCount === 1 || rawPreset.roundCount === 2 || rawPreset.roundCount === 3
+        ? rawPreset.roundCount
+        : practiceSession?.matchInfo.roundCount === 1 ||
+            practiceSession?.matchInfo.roundCount === 2 ||
+            practiceSession?.matchInfo.roundCount === 3
+          ? practiceSession.matchInfo.roundCount
+          : DEFAULT_MATCHPLAY_PRESET.roundCount,
+    warmupTime:
+      typeof rawPreset.warmupTime === 'string'
+        ? rawPreset.warmupTime.trim().slice(0, 40)
+        : (practiceSession?.matchInfo.checkInTime || '').trim().slice(0, 40) || DEFAULT_MATCHPLAY_PRESET.warmupTime,
+    r1Time:
+      (typeof rawPreset.r1Time === 'string' ? rawPreset.r1Time.trim().slice(0, 40) : '') ||
+      (practiceSession?.matchInfo.doublesTime || '').trim().slice(0, 40) ||
+      DEFAULT_MATCHPLAY_PRESET.r1Time,
+    r2Time:
+      (typeof rawPreset.r2Time === 'string' ? rawPreset.r2Time.trim().slice(0, 40) : '') ||
+      (practiceSession?.matchInfo.singlesTime || '').trim().slice(0, 40) ||
+      DEFAULT_MATCHPLAY_PRESET.r2Time,
+    r3Time:
+      (typeof rawPreset.r3Time === 'string' ? rawPreset.r3Time.trim().slice(0, 40) : '') ||
+      (practiceR3Court?.roundTime || '').trim().slice(0, 40) ||
+      DEFAULT_MATCHPLAY_PRESET.r3Time,
+    poolStyle,
+    messageGroupBy,
+    messageTemplate: resolveTemplate(
+      rawPreset.messageTemplate,
+      DEFAULT_MATCHPLAY_TEMPLATE,
+      LEGACY_DEFAULT_MATCHPLAY_TEMPLATES
+    ).slice(0, 5000),
+    availabilityTemplate: resolveTemplate(
+      rawPreset.availabilityTemplate,
+      DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
+      LEGACY_DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATES
+    ).slice(0, 5000),
+    followupTemplate: resolveTemplate(
+      rawPreset.followupTemplate,
+      DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE,
+      LEGACY_DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATES
+    ).slice(0, 5000)
+  };
+
   return {
     teams,
     activeTeamId,
     templates,
     syncCode,
     coachContacts,
+    ...(clubRoster.length > 0 ? { clubRoster } : {}),
+    matchplayPreset,
     ...(practiceMode ? { practiceMode: true } : {}),
     ...(practiceSession ? { practiceSession } : {}),
     ...(mergedWorkspaceArchives.length > 0 ? { archivedSeasons: mergedWorkspaceArchives } : {})

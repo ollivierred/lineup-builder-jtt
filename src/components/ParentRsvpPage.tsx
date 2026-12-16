@@ -7,6 +7,7 @@ import {
   readParentRsvpReceipt,
   submitParentRsvpResponse
 } from '../utils/rsvpSync';
+import { CLUB_PRACTICE_TEAM_ID } from '../utils/storage';
 import { Calendar, Check, ChevronRight, Clock, Lock, MessageSquare, TennisBall, X } from './Icons';
 
 interface ParentRsvpPageProps {
@@ -295,11 +296,13 @@ export function ParentRsvpPage({
     }
   };
 
+  const isPracticePoll = poll?.teamId === CLUB_PRACTICE_TEAM_ID;
+
   const timeItems = poll
     ? [
-        { label: 'Check-In', value: poll.checkInTime },
-        { label: '1st Hr', value: poll.doublesTime },
-        { label: '2nd Hr', value: poll.singlesTime }
+        { label: isPracticePoll ? 'Warmup' : 'Check-In', value: poll.checkInTime },
+        { label: isPracticePoll ? 'Round 1' : '1st Hr', value: poll.doublesTime },
+        { label: isPracticePoll ? 'Round 2' : '2nd Hr', value: poll.singlesTime }
       ].filter((item) => item.value.trim())
     : [];
 
@@ -358,10 +361,10 @@ export function ParentRsvpPage({
                   <TennisBall className="w-4 h-4" />
                 </span>
                 <span className="text-xs font-extrabold uppercase tracking-[0.14em] text-slate-300 truncate">
-                  Court Captain · Match RSVP
+                  {isPracticePoll ? 'Court Captain · Matchplay RSVP' : 'Court Captain · Match RSVP'}
                 </span>
               </div>
-              {poll && (
+              {poll && !isPracticePoll && (
                 <span
                   className="px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider shrink-0"
                   style={{ backgroundColor: 'rgba(196, 230, 45, 0.16)', color: THEME.accent400 }}
@@ -374,11 +377,13 @@ export function ParentRsvpPage({
             {poll && (
               <div className="mt-3.5 space-y-1.5">
                 <h1 className="text-xl font-black tracking-tight leading-tight break-words">
-                  {poll.teamName}
+                  {isPracticePoll ? poll.opponent.trim() || 'Club Matchplay' : poll.teamName}
                 </h1>
-                <p className="text-sm font-bold text-slate-200 break-words">
-                  {poll.opponent.trim() ? `vs ${poll.opponent.trim()}` : 'Weekly JTT Match'}
-                </p>
+                {!isPracticePoll && (
+                  <p className="text-sm font-bold text-slate-200 break-words">
+                    {poll.opponent.trim() ? `vs ${poll.opponent.trim()}` : 'Weekly JTT Match'}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs font-semibold text-slate-300">
                   {poll.date.trim() && (
                     <span className="inline-flex items-center gap-1">

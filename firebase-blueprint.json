@@ -32,9 +32,17 @@
           "type": "array",
           "description": "Bounded list (max 100) of opposing coach contacts (id, name, optional team, formatted phone)."
         },
+        "clubRoster": {
+          "type": "array",
+          "description": "Bounded list (max 150) of shared club-wide player contacts (id, name, gender, parentPhone, parentPhones, defaultSquad) persisted across seasons and JTT/Matchplay switches."
+        },
+        "matchplayPreset": {
+          "type": "object",
+          "description": "Saved Matchplay defaults (sessionLabel, location, warmupTime, r1Time, r2Time, r3Time, poolStyle, messageGroupBy, messageTemplate, and optional startTime, endTime strings each maxLength 40, optional roundCount int 1..3, and optional availabilityTemplate, followupTemplate strings each maxLength 5000)."
+        },
         "practiceMode": {
           "type": "boolean",
-          "description": "Whether the workspace is currently in club-wide Practice Mode combining all players into a unified practice pool."
+          "description": "Whether the workspace is currently in club-wide Matchplay Mode combining all players into a unified pool."
         },
         "archivedSeasons": {
           "type": "array",
@@ -104,7 +112,7 @@
         },
         "matchInfo": {
           "type": "object",
-          "description": "Current week match metadata (date, opponent, location, homeAway, checkInTime, doublesTime, singlesTime, and optional booleans locked, lineupLocked)."
+          "description": "Current week match metadata (date, opponent, location, homeAway, checkInTime, doublesTime, singlesTime, optional startTime and endTime strings each maxLength 40, optional roundCount int 1..3, and optional booleans locked, lineupLocked)."
         },
         "players": {
           "type": "array",

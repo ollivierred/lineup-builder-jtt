@@ -12,9 +12,6 @@ import { parseScheduleLines } from '../../utils/scheduleHelpers';
 import { uid } from '../../utils/storage';
 import { isTeamInPracticeMode } from '../../utils/teamHelpers';
 import {
-  PRACTICE_WARMUP_SUMMARY,
-  formatCompactClock,
-  formatPracticeScheduleLine,
   formatWarmupWindow,
   getPracticeRoundTimes
 } from '../../utils/practicePools';
@@ -71,7 +68,6 @@ export function CheckInDetailsSection({
   setCheckInSubTab,
   updateMatchInfo,
   updateMatchDate,
-  updatePracticeRound3Time,
   isDetailsLocked,
   onToggleDetailsLock,
   onAddScheduledMatches,
@@ -90,9 +86,10 @@ export function CheckInDetailsSection({
   const practiceTimes = getPracticeRoundTimes(activeTeam);
   const schedule = isPractice ? [] : activeTeam.schedule || [];
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
+  const endTimeRef = useRef<HTMLInputElement | null>(null);
+  const warmupTimeRef = useRef<HTMLInputElement | null>(null);
   const doublesTimeRef = useRef<HTMLInputElement | null>(null);
   const singlesTimeRef = useRef<HTMLInputElement | null>(null);
-  const round3TimeRef = useRef<HTMLInputElement | null>(null);
   const detailsSectionRef = useRef<HTMLElement | null>(null);
 
   const [formMode, setFormMode] = useState<DetailsFormMode>({ kind: 'current' });
@@ -289,17 +286,6 @@ export function CheckInDetailsSection({
               <h2 className="text-base md:text-lg lg:text-xl font-black tracking-tight leading-tight">
                 Match Details
               </h2>
-              <p className={`text-xs font-semibold mt-0.5 truncate tabular-nums ${subtleText}`}>
-                {!isWorkspaceOwner
-                  ? 'Read-only · Managed by Head Coach'
-                  : isDetailsLocked
-                    ? 'Locked · Tap Edit to make changes'
-                    : isPractice
-                      ? formatPracticeScheduleLine(activeTeam)
-                      : m.date || m.opponent
-                        ? [m.date || 'Date TBD', m.homeAway || 'Home'].filter(Boolean).join(' · ')
-                        : 'This week’s match & court times'}
-              </p>
             </div>
             <button
               type="button"
@@ -417,12 +403,14 @@ export function CheckInDetailsSection({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-3 gap-2.5">
                 {[
-                  { label: 'Warmup', val: formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1) },
-                  { label: 'R1', val: formatCompactClock(practiceTimes.r1) },
-                  { label: 'R2', val: formatCompactClock(practiceTimes.r2) },
-                  { label: 'R3', val: formatCompactClock(practiceTimes.r3) }
+                  { label: 'Time', val: practiceTimes.timeWindow },
+                  { label: 'Warmup', val: formatWarmupWindow(practiceTimes.warmup) },
+                  {
+                    label: 'Rounds',
+                    val: `${practiceTimes.roundCount} ${practiceTimes.roundCount === 1 ? 'Round' : 'Rounds'}`
+                  }
                 ].map((item) => (
                   <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
                     <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
@@ -434,13 +422,6 @@ export function CheckInDetailsSection({
                   </div>
                 ))}
               </div>
-
-              <p className={`text-xs font-medium leading-snug ${subtleText}`}>
-                <span className="font-bold">
-                  {formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)} Warmup:
-                </span>{' '}
-                {PRACTICE_WARMUP_SUMMARY}
-              </p>
             </div>
           ) : (
             <div className="space-y-3 pt-1">
@@ -547,59 +528,83 @@ export function CheckInDetailsSection({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-start">
               <TimeInput
-                key={`${activeTeam.id}-${formInstanceKey}-warmup-${practiceTimes.warmup}`}
-                label="Warmup (3-3:30PM)"
-                value={practiceTimes.warmup}
+                key={`${activeTeam.id}-${formInstanceKey}-start-${practiceTimes.start}`}
+                label="Start"
+                value={practiceTimes.start}
                 placeholder="3:00 PM"
                 enterKeyHint="next"
-                nextInputRef={doublesTimeRef}
+                nextInputRef={endTimeRef}
+                onCommit={(val) => updateMatchInfo('startTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+              <TimeInput
+                key={`${activeTeam.id}-${formInstanceKey}-end-${practiceTimes.end}`}
+                inputRef={endTimeRef}
+                label="End"
+                value={practiceTimes.end}
+                placeholder="5:00 PM"
+                enterKeyHint="next"
+                nextInputRef={warmupTimeRef}
+                onCommit={(val) => updateMatchInfo('endTime', val)}
+                inputSurface={inputSurface}
+                subtleText={subtleText}
+              />
+              <TimeInput
+                key={`${activeTeam.id}-${formInstanceKey}-warmup-${practiceTimes.warmup}`}
+                inputRef={warmupTimeRef}
+                label="Warmup"
+                value={practiceTimes.warmup}
+                placeholder="3:00 - 3:15 PM"
+                enterKeyHint="done"
                 onCommit={(val) => handleFieldChange('checkInTime', val)}
                 inputSurface={inputSurface}
                 subtleText={subtleText}
               />
-              <TimeInput
-                key={`${activeTeam.id}-${formInstanceKey}-round1-${practiceTimes.r1}`}
-                inputRef={doublesTimeRef}
-                label="R1"
-                value={practiceTimes.r1}
-                placeholder="3:30 PM"
-                enterKeyHint="next"
-                nextInputRef={singlesTimeRef}
-                onCommit={(val) => handleFieldChange('doublesTime', val)}
-                inputSurface={inputSurface}
-                subtleText={subtleText}
-              />
-              <TimeInput
-                key={`${activeTeam.id}-${formInstanceKey}-round2-${practiceTimes.r2}`}
-                inputRef={singlesTimeRef}
-                label="R2"
-                value={practiceTimes.r2}
-                placeholder="4:00 PM"
-                enterKeyHint="next"
-                nextInputRef={round3TimeRef}
-                onCommit={(val) => handleFieldChange('singlesTime', val)}
-                inputSurface={inputSurface}
-                subtleText={subtleText}
-              />
-              <TimeInput
-                key={`${activeTeam.id}-${formInstanceKey}-round3-${practiceTimes.r3}`}
-                inputRef={round3TimeRef}
-                label="R3"
-                value={practiceTimes.r3}
-                placeholder="4:30 PM"
-                enterKeyHint="done"
-                onCommit={(val) => updatePracticeRound3Time?.(val)}
-                inputSurface={inputSurface}
-                subtleText={subtleText}
-              />
+              <div className="block min-w-0">
+                <span className={`block text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
+                  Rounds
+                </span>
+                <div
+                  role="group"
+                  aria-label="Number of rounds"
+                  className={`mt-1.5 h-[42px] w-full rounded-xl border flex items-center justify-between overflow-hidden ${inputSurface}`}
+                >
+                  <button
+                    type="button"
+                    aria-label="Decrease rounds"
+                    disabled={practiceTimes.roundCount <= 1}
+                    onClick={() =>
+                      updateMatchInfo('roundCount', Math.max(1, practiceTimes.roundCount - 1))
+                    }
+                    className={`w-10 h-full flex items-center justify-center text-base font-black transition active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${
+                      isDarkMode ? 'hover:bg-slate-800/80 text-slate-200' : 'hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    −
+                  </button>
+                  <span
+                    aria-live="polite"
+                    className="flex-1 text-center text-sm font-black tabular-nums select-none"
+                  >
+                    {practiceTimes.roundCount}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase rounds"
+                    disabled={practiceTimes.roundCount >= 3}
+                    onClick={() =>
+                      updateMatchInfo('roundCount', Math.min(3, practiceTimes.roundCount + 1))
+                    }
+                    className={`w-10 h-full flex items-center justify-center text-base font-black transition active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${
+                      isDarkMode ? 'hover:bg-slate-800/80 text-slate-200' : 'hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
             </div>
-
-            <p className={`text-xs font-medium leading-snug ${subtleText}`}>
-              <span className="font-bold">
-                {formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)} Warmup:
-              </span>{' '}
-              {PRACTICE_WARMUP_SUMMARY}
-            </p>
           </div>
         ) : (
           <div className="space-y-4 pt-1">

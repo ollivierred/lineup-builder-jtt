@@ -450,31 +450,17 @@ export function SlotPickerModal({
                         </span>
                       )}
                     </div>
-                    {(p.squadTag ||
-                      (p.availabilityWindow && p.availabilityWindow !== 'full')) && (
+                    {p.availabilityWindow && p.availabilityWindow !== 'full' && (
                       <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                        {p.squadTag && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
-                              isDarkMode
-                                ? 'bg-slate-700/60 text-slate-300'
-                                : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {p.squadTag}
-                          </span>
-                        )}
-                        {p.availabilityWindow && p.availabilityWindow !== 'full' && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
-                              wrongWave
-                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                                : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                            }`}
-                          >
-                            {p.availabilityWindow} only
-                          </span>
-                        )}
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
+                            wrongWave
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                              : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                          }`}
+                        >
+                          {p.availabilityWindow} only
+                        </span>
                       </div>
                     )}
                     {!isPractice && (

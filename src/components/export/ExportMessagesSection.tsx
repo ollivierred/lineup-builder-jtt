@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { TouchEvent } from 'react';
 import type {
   AppTheme,
   CoachContact,
   ExportMessageMode,
+  MatchplayPreset,
   SettingsTab,
   Team,
   TemplateKey,
@@ -18,7 +20,9 @@ import {
   isTeamInPracticeMode
 } from '../../utils/teamHelpers';
 import {
-  formatPracticeMatchplayMessage
+  formatPracticeMatchplayMessage,
+  getPlayerPracticeGroups,
+  getPracticePoolNames
 } from '../../utils/practicePools';
 import { Check, Copy, MessageSquare, Phone, Plus, Trash, X } from '../Icons';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from '../MessageTools';
@@ -30,6 +34,8 @@ interface ExportMessagesSectionProps {
   setExportMessageMode: (mode: ExportMessageMode) => void;
   lineupTextMessage: string;
   lineupTemplate: string;
+  matchplayPreset?: MatchplayPreset;
+  onUpdateMatchplayPreset?: (patch: Partial<MatchplayPreset>) => void;
   coachTextMessage: string;
   coachContacts: CoachContact[];
   onAddCoachContact: (contact: Omit<CoachContact, 'id'>) => void;
@@ -56,6 +62,7 @@ export function ExportMessagesSection({
   setExportMessageMode,
   lineupTextMessage,
   lineupTemplate,
+  matchplayPreset,
   coachTextMessage,
   coachContacts,
   onAddCoachContact,
@@ -80,6 +87,9 @@ export function ExportMessagesSection({
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
   const [sentLineupIds, setSentLineupIds] = useState<Set<string>>(() => new Set());
   const [sentCoachIds, setSentCoachIds] = useState<Set<string>>(() => new Set());
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('all');
+  const tabStripRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const [isCoachFormOpen, setIsCoachFormOpen] = useState(false);
   const [editingCoachId, setEditingCoachId] = useState<string | null>(null);
   const [coachNameDraft, setCoachNameDraft] = useState('');
@@ -89,6 +99,7 @@ export function ExportMessagesSection({
   useEffect(() => {
     setSentLineupIds(new Set());
     setSentCoachIds(new Set());
+    setSelectedGroupFilter('all');
   }, [activeTeam.id]);
 
   useEffect(() => {
@@ -98,8 +109,27 @@ export function ExportMessagesSection({
   }, [isPractice, exportMessageMode, setExportMessageMode]);
 
   const effectiveMode: ExportMessageMode = isPractice ? 'lineup' : exportMessageMode;
+  const practiceGroupNames = isPractice
+    ? getPracticePoolNames(activeTeam).filter((name) =>
+        activeTeam.courts.some((c) => (c.poolName || '').trim() === name)
+      )
+    : [];
+  const activeGroupFilter =
+    isPractice && selectedGroupFilter !== 'all' && practiceGroupNames.includes(selectedGroupFilter)
+      ? selectedGroupFilter
+      : 'all';
+  const fullPracticeLineupMessage = isPractice
+    ? formatPracticeMatchplayMessage(activeTeam, 'pool', matchplayPreset?.messageTemplate)
+    : lineupTextMessage;
   const activeLineupMessage = isPractice
-    ? formatPracticeMatchplayMessage(activeTeam, 'pool')
+    ? activeGroupFilter === 'all'
+      ? fullPracticeLineupMessage
+      : formatPracticeMatchplayMessage(
+          activeTeam,
+          'pool',
+          matchplayPreset?.messageTemplate,
+          [activeGroupFilter]
+        )
     : lineupTextMessage;
 
   const messageModes: Array<[ExportMessageMode, string]> = [
@@ -109,10 +139,20 @@ export function ExportMessagesSection({
 
   const householdGroups = groupPlayersByHousehold(activeTeam.players);
   const playersWithPhones = householdGroups;
-  const missingPhoneCount = activeTeam.players.filter(
-    (p) => p.status !== 'out' && getPlayerPhones(p).length === 0
-  ).length;
   const lineupUsesName = !isPractice && hasPlayerNameTag(lineupTemplate);
+  const hasPracticeGroupFiltering = isPractice && practiceGroupNames.length > 0;
+  const activeGroupDisplayName =
+    activeGroupFilter !== 'all' ? activeGroupFilter.replace(/^Pool\s+/i, 'Group ') : '';
+
+  const missingPhoneCount = activeTeam.players.filter((p) => {
+    if (p.status === 'out' || getPlayerPhones(p).length > 0) return false;
+    if (!hasPracticeGroupFiltering) return true;
+    const playerGroups = getPlayerPracticeGroups(activeTeam, [p]);
+    if (activeGroupFilter !== 'all') {
+      return playerGroups.includes(activeGroupFilter);
+    }
+    return playerGroups.length > 0;
+  }).length;
 
   const markSent = (entryKey: string) => {
     const ids = entryKey.split(',').filter(Boolean);
@@ -129,41 +169,76 @@ export function ExportMessagesSection({
     });
   };
 
-  const lineupContactEntries = householdGroups.map((group) => {
+  const lineupContactEntries = householdGroups.flatMap((group) => {
     const activeMembers = group.players.filter((p) => p.status !== 'out');
     const allOut = activeMembers.length === 0;
     const outInGroup = group.players.length - activeMembers.length;
     const namePlayers = activeMembers.length > 0 ? activeMembers : group.players;
-    const statusNote = allOut
-      ? 'OUT'
-      : outInGroup > 0
-        ? `${outInGroup} OUT`
-        : group.players.length > 1
-          ? `${group.players.length} players`
-          : undefined;
 
-    return {
-      entryKey: group.id,
-      displayName: group.displayName,
-      player: group.players[0],
-      players: group.players,
-      phones: group.phones,
-      message: lineupUsesName
+    const assignedPracticeGroups = hasPracticeGroupFiltering
+      ? getPlayerPracticeGroups(activeTeam, activeMembers)
+      : [];
+
+    if (hasPracticeGroupFiltering) {
+      if (allOut || assignedPracticeGroups.length === 0) {
+        return [];
+      }
+      if (activeGroupFilter !== 'all' && !assignedPracticeGroups.includes(activeGroupFilter)) {
+        return [];
+      }
+    }
+
+    let statusNote: string | undefined;
+    let statusTone: 'default' | 'in' | 'out' | undefined;
+    if (allOut) {
+      statusNote = 'OUT';
+      statusTone = 'out';
+    } else if (hasPracticeGroupFiltering) {
+      const groupsLabel = assignedPracticeGroups
+        .map((g) => g.replace(/^Pool\s+/i, 'Group '))
+        .join(' · ');
+      statusNote = outInGroup > 0 ? `${groupsLabel} · ${outInGroup} OUT` : groupsLabel;
+      statusTone = 'in';
+    } else if (outInGroup > 0) {
+      statusNote = `${outInGroup} OUT`;
+    } else if (group.players.length > 1) {
+      statusNote = `${group.players.length} players`;
+    }
+
+    const entryMessage = hasPracticeGroupFiltering
+      ? formatPracticeMatchplayMessage(
+          activeTeam,
+          'pool',
+          matchplayPreset?.messageTemplate,
+          assignedPracticeGroups
+        )
+      : lineupUsesName
         ? buildPersonalizedCheckInMessage(
             lineupTemplate,
             activeTeam,
             namePlayers.map((p) => p.name)
           )
-        : activeLineupMessage,
-      wasSent: group.players.every((p) => sentLineupIds.has(p.id)),
-      disabled: allOut,
-      disabledReason: allOut
-        ? group.players.length > 1
-          ? 'All players in household are marked OUT'
-          : 'Player is marked OUT'
-        : undefined,
-      statusNote
-    };
+        : activeLineupMessage;
+
+    return [
+      {
+        entryKey: group.id,
+        displayName: group.displayName,
+        player: group.players[0],
+        players: group.players,
+        phones: group.phones,
+        message: entryMessage,
+        wasSent: group.players.every((p) => sentLineupIds.has(p.id)),
+        disabled: allOut,
+        disabledReason: allOut
+          ? group.players.length > 1
+            ? 'All players in household are marked OUT'
+            : 'Player is marked OUT'
+          : undefined,
+        statusNote,
+        statusTone
+      }
+    ];
   });
 
   const opponentQuery = (m.opponent || '').trim().toLowerCase();
@@ -263,8 +338,68 @@ export function ExportMessagesSection({
     lockActions.push({ label: 'Lineup', onClick: onOpenLineup });
   }
 
+  useEffect(() => {
+    if (!isPractice || practiceGroupNames.length <= 1) return;
+    const strip = tabStripRef.current;
+    if (!strip) return;
+    const activeTab = strip.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+      activeTab.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [isPractice, activeGroupFilter, practiceGroupNames.length]);
+
+  const handleScreenTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (!isPractice || practiceGroupNames.length <= 1 || e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-swipe-ignore="true"], input, textarea, select, [contenteditable="true"]')) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    swipeStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: Date.now()
+    };
+  };
+
+  const handleScreenTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || !isPractice || practiceGroupNames.length <= 1 || e.changedTouches.length === 0) {
+      return;
+    }
+    if (typeof window !== 'undefined' && window.getSelection()?.toString()) {
+      return;
+    }
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (dt > 750 || Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.35) {
+      return;
+    }
+    const allFilters = ['all', ...practiceGroupNames];
+    const currentIdx = Math.max(0, allFilters.indexOf(activeGroupFilter));
+    if (dx < 0 && currentIdx < allFilters.length - 1) {
+      setSelectedGroupFilter(allFilters[currentIdx + 1]);
+    } else if (dx > 0 && currentIdx > 0) {
+      setSelectedGroupFilter(allFilters[currentIdx - 1]);
+    }
+  };
+
+  const handleScreenTouchCancel = () => {
+    swipeStartRef.current = null;
+  };
+
   return (
     <div
+      onTouchStart={handleScreenTouchStart}
+      onTouchEnd={handleScreenTouchEnd}
+      onTouchCancel={handleScreenTouchCancel}
       className={`lg:flex-1 min-w-0 grid grid-cols-1 phone-landscape:grid-cols-2 lg:grid-cols-12 gap-3.5 md:gap-4 phone-landscape:gap-3 lg:gap-0 lg:divide-x ${dividerClass} ${
         isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
       }`}
@@ -275,17 +410,17 @@ export function ExportMessagesSection({
         <div className="flex items-start justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <h2 className="text-base md:text-lg font-black tracking-tight">
-              {isPractice ? 'Practice Matchplay Message' : 'Match Messages'}
+              {isPractice ? 'Matchplay Message' : 'Match Messages'}
             </h2>
             <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
               {effectiveMode === 'lineup'
                 ? isPractice
-                  ? '3-round pool & court schedule for parents and players'
+                  ? '3-round group & court schedule for parents and players'
                   : 'Formatted lineup & subs for parents and players'
                 : 'Clean court matchups to text the opposing coach'}
             </p>
           </div>
-          {effectiveMode === 'lineup' && !isPractice && (
+          {effectiveMode === 'lineup' && (
             <button
               type="button"
               aria-disabled={!isWorkspaceOwner || undefined}
@@ -300,12 +435,93 @@ export function ExportMessagesSection({
                 `shrink-0${!isWorkspaceOwner ? ' opacity-45 cursor-not-allowed' : ''}`
               )}
             >
-              Edit Template
+              {isPractice ? 'Edit Preset' : 'Edit Template'}
             </button>
           )}
         </div>
 
-        {!isPractice && (
+        {isPractice ? (
+          practiceGroupNames.length > 1 ? (
+            <div className="relative shrink-0" data-swipe-ignore="true">
+              <div
+                ref={tabStripRef}
+                role="tablist"
+                aria-label="Preview group filter"
+                className={`flex items-center gap-4 overflow-x-auto no-scrollbar border-b pr-8 ${borderLineClass}`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeGroupFilter === 'all'}
+                  onClick={() => setSelectedGroupFilter('all')}
+                  className={`relative py-2 text-xs font-extrabold whitespace-nowrap shrink-0 transition ${
+                    activeGroupFilter === 'all'
+                      ? ''
+                      : isDarkMode
+                        ? 'text-slate-400 hover:text-slate-200'
+                        : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                  style={
+                    activeGroupFilter === 'all'
+                      ? { color: isDarkMode ? theme.accent400 : theme.dark900 }
+                      : undefined
+                  }
+                >
+                  All Groups
+                  {activeGroupFilter === 'all' && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full"
+                      style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                    />
+                  )}
+                </button>
+                {practiceGroupNames.map((groupName) => {
+                  const display = groupName.replace(/^Pool\s+/i, 'Group ');
+                  const active = activeGroupFilter === groupName;
+                  return (
+                    <button
+                      key={groupName}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSelectedGroupFilter(groupName)}
+                      className={`relative py-2 text-xs font-extrabold whitespace-nowrap shrink-0 transition ${
+                        active
+                          ? ''
+                          : isDarkMode
+                            ? 'text-slate-400 hover:text-slate-200'
+                            : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                      style={
+                        active
+                          ? { color: isDarkMode ? theme.accent400 : theme.dark900 }
+                          : undefined
+                      }
+                    >
+                      {display}
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full"
+                          style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l ${
+                  isDarkMode
+                    ? 'from-[#0F1B2E] lg:from-[#0B1424] to-transparent'
+                    : 'from-white to-transparent'
+                }`}
+              />
+            </div>
+          ) : null
+        ) : (
           <div
             role="tablist"
             aria-label="Matchday message type"
@@ -357,7 +573,9 @@ export function ExportMessagesSection({
                   effectiveMode === 'lineup' ? activeLineupMessage : coachTextMessage,
                   effectiveMode === 'lineup'
                     ? isPractice
-                      ? 'Practice schedule'
+                      ? activeGroupFilter !== 'all'
+                        ? activeGroupFilter.replace(/^Pool\s+/i, 'Group ')
+                        : 'Matchplay schedule'
                       : 'Lineup text'
                     : 'Coach text'
                 )
@@ -366,7 +584,11 @@ export function ExportMessagesSection({
               {...btnProps('primary', 'sm', 'shrink-0')}
             >
               <Copy className="w-3.5 h-3.5" />
-              <span>Copy Message</span>
+              <span>
+                {effectiveMode === 'lineup' && isPractice && activeGroupFilter !== 'all'
+                  ? `Copy ${activeGroupFilter.replace(/^Pool\s+/i, 'Group ')}`
+                  : 'Copy Message'}
+              </span>
             </button>
           ) : (
             <button
@@ -381,7 +603,11 @@ export function ExportMessagesSection({
               }`}
             >
               <Copy className="w-3.5 h-3.5" />
-              <span>Copy Message</span>
+              <span>
+                {effectiveMode === 'lineup' && isPractice && activeGroupFilter !== 'all'
+                  ? `Copy ${activeGroupFilter.replace(/^Pool\s+/i, 'Group ')}`
+                  : 'Copy Message'}
+              </span>
             </button>
           )}
         </div>
@@ -395,17 +621,23 @@ export function ExportMessagesSection({
         >
           <div className="flex items-start justify-between gap-2 shrink-0">
             <div className="min-w-0">
-              <h3 className="text-base md:text-lg font-black tracking-tight">Contacts</h3>
+              <h3 className="text-base md:text-lg font-black tracking-tight">
+                {activeGroupDisplayName ? `Contacts · ${activeGroupDisplayName}` : 'Contacts'}
+              </h3>
               <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
                 {!(isDetailsLocked && isLineupLocked)
                   ? !isDetailsLocked && !isLineupLocked
-                    ? 'Lock Match Details & Lineup to enable texting'
+                    ? `Lock ${detailsLabel} & Lineup to enable texting`
                     : !isDetailsLocked
-                      ? 'Lock Match Details to enable texting'
+                      ? `Lock ${detailsLabel} to enable texting`
                       : 'Lock Lineup to enable texting'
-                  : lineupUsesName
-                    ? 'Name fills automatically · Tap Text to message individually'
-                    : 'Tap Text to message each player individually'}
+                  : activeGroupDisplayName
+                    ? `Showing ${activeGroupDisplayName} contacts only`
+                    : hasPracticeGroupFiltering
+                      ? 'Auto-sends each player only their assigned group'
+                      : lineupUsesName
+                        ? 'Name fills automatically · Tap Text to message individually'
+                        : 'Tap Text to message each player individually'}
               </p>
             </div>
             {playersWithPhones.length > 0 && (
@@ -427,10 +659,14 @@ export function ExportMessagesSection({
           </div>
 
           <div className="flex-1 flex flex-col">
-            {playersWithPhones.length === 0 ? (
+            {lineupContactEntries.length === 0 ? (
               <div className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
                 <p className={`text-xs leading-snug ${subtleText}`}>
-                  Add contact numbers in Roster &amp; Contacts to text lineups directly from the app.
+                  {activeGroupDisplayName
+                    ? `No players in ${activeGroupDisplayName} have a phone saved yet.`
+                    : hasPracticeGroupFiltering
+                      ? 'No grouped players have a phone saved yet.'
+                      : 'Add contact numbers in Roster & Contacts to text lineups directly from the app.'}
                 </p>
                 <button
                   type="button"
@@ -450,17 +686,17 @@ export function ExportMessagesSection({
               <>
                 <div className="flex-1">
                   <PlayerTextRows
-                    key={activeTeam.id}
+                    key={`${activeTeam.id}:${activeGroupFilter}`}
                     entries={lineupContactEntries}
-                    showPersonalizedCopy={lineupUsesName}
+                    showPersonalizedCopy={lineupUsesName || hasPracticeGroupFiltering}
                     onMarkSent={markSent}
                     onCopyPersonalized={(label, msg) => copyPlainText(msg, `${label} lineup`)}
                     disabled={!(isDetailsLocked && isLineupLocked)}
                     disabledReason={
                       !isDetailsLocked && !isLineupLocked
-                        ? 'Lock Match Details and Lineup to enable texting'
+                        ? `Lock ${detailsLabel} and Lineup to enable texting`
                         : !isDetailsLocked
-                          ? 'Lock Match Details to enable texting'
+                          ? `Lock ${detailsLabel} to enable texting`
                           : 'Lock Lineup to enable texting'
                     }
                     tabletTwoCol={true}

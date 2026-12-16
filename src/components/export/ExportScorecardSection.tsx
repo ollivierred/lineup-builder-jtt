@@ -18,7 +18,6 @@ import {
 } from '../../utils/teamHelpers';
 import {
   PRACTICE_ROUND_SLOTS,
-  PRACTICE_WARMUP_SUMMARY,
   computePracticeScorecardStats,
   formatCompactClock,
   formatPracticeRoundStamp,
@@ -412,10 +411,10 @@ export function ExportScorecardSection({
                     Warmup
                   </div>
                   <div className="text-xs font-black tabular-nums mt-0.5">
-                    {formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)}
+                    {formatWarmupWindow(practiceTimes.warmup) || '—'}
                   </div>
                 </div>
-                {PRACTICE_ROUND_SLOTS.map((slot, idx) => {
+                {PRACTICE_ROUND_SLOTS.slice(0, practiceTimes.roundCount).map((slot, idx) => {
                   const rs = practiceStats.roundStats.find((r) => r.slot === slot);
                   const roundTime =
                     idx === 0
@@ -456,13 +455,6 @@ export function ExportScorecardSection({
                     </div>
                   );
                 })}
-              </div>
-
-              <div className={`pt-0.5 text-[11px] font-medium leading-snug ${subtleText}`}>
-                <span className="font-bold">
-                  {formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)} Warmup:
-                </span>{' '}
-                {PRACTICE_WARMUP_SUMMARY}
               </div>
 
               <div className={`text-xs phone-landscape:text-[11px] font-medium tabular-nums ${subtleText}`}>
@@ -596,7 +588,7 @@ export function ExportScorecardSection({
       <section className="phone-landscape:col-span-7 phone-landscape:order-1 lg:col-span-8 lg:order-1 flex flex-col min-w-0">
         {isPractice ? (
           <div className={`px-4 md:px-6 xl:px-8 py-3 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 ${borderLineClass}`}>
-            <h2 className="text-sm font-black tracking-tight">Pool Matchplay Scores</h2>
+            <h2 className="text-sm font-black tracking-tight">Group Matchplay Scores</h2>
             <span className={`text-xs font-semibold ${subtleText}`}>
               Tap any match for tiebreaks
             </span>

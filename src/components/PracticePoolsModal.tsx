@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { AppTheme, Player, Team, UiStyles } from '../types';
+import type { AppTheme, MatchplayPoolStyle, Player, Team, UiStyles } from '../types';
 import {
   assignSuggestedPracticePools,
   comparePoolNames,
@@ -11,6 +11,8 @@ import { Plus, Sparkles, X } from './Icons';
 
 interface PracticePoolsModalProps {
   activeTeam: Team;
+  defaultPoolStyle?: MatchplayPoolStyle;
+  onPoolStyleChange?: (style: MatchplayPoolStyle) => void;
   onApplyPools: (
     updatedPlayers: Player[],
     poolFormats: Record<string, 'Doubles' | 'Singles'>
@@ -40,6 +42,8 @@ function describePoolPlan(count: number, format: 'Doubles' | 'Singles'): string 
 
 export function PracticePoolsModal({
   activeTeam,
+  defaultPoolStyle = 'by-squad',
+  onPoolStyleChange,
   onApplyPools,
   onClose,
   isDarkMode,
@@ -49,13 +53,14 @@ export function PracticePoolsModal({
   const { cardSurface, mutedSurface, subtleText, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
   const scheduleLine = formatPracticeScheduleLine(activeTeam);
+  const [selectedStyle, setSelectedStyle] = useState<MatchplayPoolStyle>(defaultPoolStyle);
 
   const [draftPlayers, setDraftPlayers] = useState<Player[]>(() => {
     const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
     const anyAssigned = inPlayers.some((p) => Boolean(p.practicePool?.trim()));
     return anyAssigned
       ? activeTeam.players.map((p) => ({ ...p }))
-      : assignSuggestedPracticePools(activeTeam.players, 'by-squad');
+      : assignSuggestedPracticePools(activeTeam.players, defaultPoolStyle);
   });
 
   const [extraPools, setExtraPools] = useState<string[]>([]);
@@ -85,7 +90,7 @@ export function PracticePoolsModal({
       if (p.practicePool?.trim()) names.add(p.practicePool.trim());
     });
     if (names.size === 0 && inPlayers.length > 0) {
-      names.add('Pool A');
+      names.add('Group A');
     }
     return Array.from(names).sort(comparePoolNames);
   }, [inPlayers, extraPools]);
@@ -96,7 +101,7 @@ export function PracticePoolsModal({
       map[name] = [];
     });
     inPlayers.forEach((p) => {
-      const assigned = (p.practicePool || '').trim() || poolNames[0] || 'Pool A';
+      const assigned = (p.practicePool || '').trim() || poolNames[0] || 'Group A';
       if (!map[assigned]) map[assigned] = [];
       map[assigned].push(p);
     });
@@ -109,7 +114,9 @@ export function PracticePoolsModal({
     );
   };
 
-  const handleAutoGroup = (mode: 'by-squad' | 'mix-all') => {
+  const handleAutoGroup = (mode: MatchplayPoolStyle) => {
+    setSelectedStyle(mode);
+    onPoolStyleChange?.(mode);
     setExtraPools([]);
     setDraftPlayers((prev) => assignSuggestedPracticePools(prev, mode));
   };
@@ -150,7 +157,7 @@ export function PracticePoolsModal({
         <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${borderLineClass}`}>
           <div className="min-w-0">
             <h2 id="practice-pools-title" className="text-base font-black tracking-tight">
-              3-Round Matchplay Pools
+              3-Round Matchplay Groups
             </h2>
             <p className={`text-xs font-semibold mt-0.5 tabular-nums ${subtleText}`}>
               {inPlayers.length} IN · {scheduleLine}
@@ -159,7 +166,7 @@ export function PracticePoolsModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close pools setup"
+            aria-label="Close groups setup"
             {...btnProps('secondary', 'icon')}
           >
             <X className="w-4 h-4" />
@@ -172,7 +179,7 @@ export function PracticePoolsModal({
             <button
               type="button"
               onClick={() => handleAutoGroup('by-squad')}
-              {...btnProps('secondary', 'sm')}
+              {...btnProps(selectedStyle === 'by-squad' ? 'primary' : 'secondary', 'sm')}
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>Group by Squad</span>
@@ -180,7 +187,7 @@ export function PracticePoolsModal({
             <button
               type="button"
               onClick={() => handleAutoGroup('mix-all')}
-              {...btnProps('secondary', 'sm')}
+              {...btnProps(selectedStyle === 'mix-all' ? 'primary' : 'secondary', 'sm')}
             >
               <span>Mix All</span>
             </button>
@@ -191,17 +198,17 @@ export function PracticePoolsModal({
             {...btnProps('secondary', 'sm')}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Pool</span>
+            <span>Add Group</span>
           </button>
         </div>
 
-        {/* Pool List */}
+        {/* Group List */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3.5">
           {inPlayers.length < 2 ? (
             <div className={`rounded-2xl border p-6 text-center space-y-1.5 ${mutedSurface}`}>
               <p className="text-sm font-extrabold">Need at least 2 players checked IN</p>
               <p className={`text-xs font-semibold ${subtleText}`}>
-                Mark players IN on Check-In, then build your 3-round pools here.
+                Mark players IN on Check-In, then build your 3-round groups here.
               </p>
             </div>
           ) : (
@@ -255,7 +262,7 @@ export function PracticePoolsModal({
 
                   {members.length === 0 ? (
                     <div className={`px-3.5 py-3 text-xs font-semibold ${subtleText}`}>
-                      Tap a pool button on any player below to move them here.
+                      Tap a group button on any player below to move them here.
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
@@ -266,17 +273,12 @@ export function PracticePoolsModal({
                         >
                           <div className="min-w-0">
                             <div className="text-sm font-bold truncate">{player.name}</div>
-                            {player.squadTag && (
-                              <div className={`text-[11px] font-semibold truncate ${subtleText}`}>
-                                {player.squadTag}
-                              </div>
-                            )}
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
                             {poolNames.map((targetPool) => {
                               const active = targetPool === poolName;
-                              const shortLabel = targetPool.replace(/^Pool\s+/i, '');
+                              const shortLabel = targetPool.replace(/^(?:Group|Pool)\s+/i, '');
                               return (
                                 <button
                                   key={targetPool}
@@ -317,7 +319,7 @@ export function PracticePoolsModal({
         {/* Footer */}
         <div className={`px-5 py-3.5 border-t flex items-center justify-between gap-3 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))] ${borderLineClass}`}>
           <span className={`text-xs font-semibold ${subtleText}`}>
-            Each pool keeps its own court all 3 rounds
+            Each group keeps its own court all 3 rounds
           </span>
           <button
             type="button"

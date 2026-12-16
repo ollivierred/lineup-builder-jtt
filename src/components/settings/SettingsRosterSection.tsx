@@ -1,11 +1,12 @@
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { AppState, AppTheme, Team, UiStyles } from '../../types';
+import type { AppState, AppTheme, ClubRosterMember, Team, UiStyles } from '../../types';
 import { uid } from '../../utils/storage';
 import {
   formatPhoneInput,
   getPlayerPhones,
   MAX_PLAYER_PHONES,
+  normalizeMatchText,
   normalizePlayerPhones
 } from '../../utils/teamHelpers';
 import { applyPhonesToPlayer, extractPhonesFromText } from '../../utils/phoneDirectory';
@@ -19,10 +20,13 @@ import {
   RefreshCw,
   Trash,
   Upload,
+  Users,
   X
 } from '../Icons';
 
-const GoogleDriveImportPanel = lazy(() =>
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const GoogleDriveImportPanel = lazyWithRetry(() =>
   import('../GoogleDriveImportPanel').then((m) => ({ default: m.GoogleDriveImportPanel }))
 );
 
@@ -83,6 +87,78 @@ export function SettingsRosterSection({
   const [editingPhonesDraft, setEditingPhonesDraft] = useState<string[]>(['']);
   const [isAddPlayerOpen, setIsAddPlayerOpen] = useState(false);
   const [isDriveImportOpen, setIsDriveImportOpen] = useState(false);
+  const [isClubPickerOpen, setIsClubPickerOpen] = useState(false);
+  const [clubSearchQuery, setClubSearchQuery] = useState('');
+
+  const availableClubMembers = useMemo(() => {
+    const existingNames = new Set(
+      activeTeam.players.map((p) => normalizeMatchText(p.name)).filter(Boolean)
+    );
+    return (appState.clubRoster || []).filter((member) => {
+      const key = normalizeMatchText(member.name);
+      return Boolean(key) && !existingNames.has(key);
+    });
+  }, [appState.clubRoster, activeTeam.players]);
+
+  const filteredClubMembers = useMemo(() => {
+    const q = clubSearchQuery.trim().toLowerCase();
+    if (!q) return availableClubMembers;
+    return availableClubMembers.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        (m.defaultSquad || '').toLowerCase().includes(q) ||
+        (m.parentPhone || '').toLowerCase().includes(q)
+    );
+  }, [availableClubMembers, clubSearchQuery]);
+
+  const addMemberFromClubRoster = (member: ClubRosterMember) => {
+    if (!canManageAdmin) return showToast('Head Coach only');
+    const phones = normalizePlayerPhones([
+      ...(member.parentPhone ? [member.parentPhone] : []),
+      ...(member.parentPhones || [])
+    ]);
+    const basePlayer = {
+      id: uid('p'),
+      name: member.name,
+      gender: member.gender || '',
+      status: 'pending' as const,
+      available: false,
+      ...(isPracticeMode && member.defaultSquad ? { squadTag: member.defaultSquad } : {})
+    };
+    const nextPlayer = phones.length > 0 ? applyPhonesToPlayer(basePlayer, phones) : basePlayer;
+    updateActiveTeam((t) => ({
+      ...t,
+      players: [...t.players, nextPlayer]
+    }));
+    showToast(`Added ${member.name} from Club Roster`);
+  };
+
+  const addAllFilteredClubMembers = () => {
+    if (!canManageAdmin) return showToast('Head Coach only');
+    if (filteredClubMembers.length === 0) return;
+    const additions = filteredClubMembers.map((member) => {
+      const phones = normalizePlayerPhones([
+        ...(member.parentPhone ? [member.parentPhone] : []),
+        ...(member.parentPhones || [])
+      ]);
+      const basePlayer = {
+        id: uid('p'),
+        name: member.name,
+        gender: member.gender || '',
+        status: 'pending' as const,
+        available: false,
+        ...(isPracticeMode && member.defaultSquad ? { squadTag: member.defaultSquad } : {})
+      };
+      return phones.length > 0 ? applyPhonesToPlayer(basePlayer, phones) : basePlayer;
+    });
+    updateActiveTeam((t) => ({
+      ...t,
+      players: [...t.players, ...additions]
+    }));
+    setIsClubPickerOpen(false);
+    setClubSearchQuery('');
+    showToast(`Added ${additions.length} players from Club Roster`);
+  };
 
   const addPlayer = () => {
     if (!canManageAdmin) return showToast('Head Coach only');
@@ -148,6 +224,8 @@ export function SettingsRosterSection({
     setPendingDeletePlayerId(null);
     setIsAddPlayerOpen(false);
     setIsDriveImportOpen(false);
+    setIsClubPickerOpen(false);
+    setClubSearchQuery('');
   };
 
   const cycleRosterTeam = (delta: -1 | 1) => {
@@ -159,6 +237,7 @@ export function SettingsRosterSection({
   const showAddForm =
     !editingPhonePlayer &&
     !isDriveImportOpen &&
+    !isClubPickerOpen &&
     (isAddPlayerOpen || activeTeam.players.length === 0);
 
   const scrollInputIntoView = (el: HTMLInputElement) => {
@@ -200,9 +279,9 @@ export function SettingsRosterSection({
       {isPracticeMode && onSyncPracticePool && (
         <div className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 shrink-0 ${groupCardBg}`}>
           <div className="min-w-0">
-            <div className="text-xs font-extrabold truncate">Combined Club Pool</div>
+            <div className="text-xs font-extrabold truncate">Shared Club Roster</div>
             <div className={`text-[11px] truncate ${rowMetaTone}`}>
-              Add guest players here or pull updates from JTT teams
+              Contacts stay synced across JTT teams &amp; Matchplay
             </div>
           </div>
           <button
@@ -211,7 +290,7 @@ export function SettingsRosterSection({
             {...btnProps('secondary', 'sm', 'shrink-0')}
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Sync JTT</span>
+            <span>Sync</span>
           </button>
         </div>
       )}
@@ -227,6 +306,24 @@ export function SettingsRosterSection({
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {canManageAdmin && availableClubMembers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingPhonePlayerId(null);
+                setEditingPhonesDraft(['']);
+                setPendingDeletePlayerId(null);
+                setIsAddPlayerOpen(false);
+                setIsDriveImportOpen(false);
+                setIsClubPickerOpen((v) => !v);
+              }}
+              aria-expanded={isClubPickerOpen}
+              {...btnProps(isClubPickerOpen ? 'primary' : 'secondary', 'sm', 'shrink-0')}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Club ({availableClubMembers.length})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -234,6 +331,7 @@ export function SettingsRosterSection({
               setEditingPhonesDraft(['']);
               setPendingDeletePlayerId(null);
               setIsAddPlayerOpen(false);
+              setIsClubPickerOpen(false);
               setIsDriveImportOpen((v) => !v);
             }}
             title="Import Google Sheet or CSV from Google Drive"
@@ -269,6 +367,7 @@ export function SettingsRosterSection({
                 setEditingPhonesDraft(['']);
                 setPendingDeletePlayerId(null);
                 setIsDriveImportOpen(false);
+                setIsClubPickerOpen(false);
                 setIsAddPlayerOpen((v) => !v);
               }}
               {...btnProps(isAddPlayerOpen ? 'secondary' : 'primary', 'sm', 'shrink-0')}
@@ -278,6 +377,97 @@ export function SettingsRosterSection({
           )}
         </div>
       </div>
+
+      {isClubPickerOpen && availableClubMembers.length > 0 && (
+        <div className={`rounded-2xl p-3 space-y-2.5 shrink-0 ${groupCardBg}`}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold truncate">Add from Club Roster</div>
+              <div className={`text-[11px] truncate ${rowMetaTone}`}>
+                Saved players &amp; parent phones ready in one tap
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {filteredClubMembers.length > 1 && (
+                <button
+                  type="button"
+                  onClick={addAllFilteredClubMembers}
+                  {...btnProps('primary', 'sm')}
+                >
+                  Add All ({filteredClubMembers.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsClubPickerOpen(false);
+                  setClubSearchQuery('');
+                }}
+                aria-label="Close Club Roster picker"
+                {...btnProps('secondary', 'icon')}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {availableClubMembers.length > 6 && (
+            <input
+              type="search"
+              aria-label="Search Club Roster"
+              value={clubSearchQuery}
+              onChange={(e) => setClubSearchQuery(e.target.value)}
+              placeholder="Search saved players..."
+              className={`w-full px-3 py-2 rounded-xl border text-base sm:text-sm font-medium ${inputSurface}`}
+            />
+          )}
+
+          <div className={`rounded-xl border divide-y max-h-48 overflow-y-auto overscroll-contain ${groupDivide} ${isDarkMode ? 'border-slate-800' : 'border-slate-200/80'}`}>
+            {filteredClubMembers.length === 0 ? (
+              <div className={`p-3 text-center text-xs font-semibold ${rowMetaTone}`}>
+                No matching players
+              </div>
+            ) : (
+              filteredClubMembers.map((member) => {
+                const phones = normalizePlayerPhones([
+                  ...(member.parentPhone ? [member.parentPhone] : []),
+                  ...(member.parentPhones || [])
+                ]);
+                return (
+                  <div
+                    key={member.id}
+                    className="px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-extrabold truncate">{member.name}</span>
+                        {member.gender && (
+                          <span className={`text-[11px] font-bold shrink-0 ${rowMetaTone}`}>
+                            {member.gender}
+                          </span>
+                        )}
+                      </div>
+                      {phones.length > 0 && (
+                        <div className={`text-[11px] font-semibold truncate ${rowMetaTone}`}>
+                          {phones.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => addMemberFromClubRoster(member)}
+                      {...btnProps('secondary', 'sm', 'shrink-0')}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
 
       {isDriveImportOpen && (
         <Suspense
@@ -481,19 +671,6 @@ export function SettingsRosterSection({
                         <span className={`text-xs font-bold shrink-0 ${rowMetaTone}`}>{p.gender}</span>
                       )}
                     </div>
-                    {p.squadTag && (
-                      <div className="mt-1 flex items-center">
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
-                            isDarkMode
-                              ? 'bg-slate-700/60 text-slate-300'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
-                        >
-                          {p.squadTag}
-                        </span>
-                      </div>
-                    )}
                     {playerPhones.length > 0 && (
                       <button
                         type="button"

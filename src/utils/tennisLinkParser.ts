@@ -557,11 +557,17 @@ function findMatchingExistingHistory(
   const opponentMatch = sameDateMatches.find((m) => areTeamNamesSimilar(m.opponent, opponent));
   if (opponentMatch) return opponentMatch;
 
-  // If only one logged match exists on that exact date and its opponent is blank/placeholder or shares initials
+  // If only one logged match exists on that exact date and its opponent is blank/placeholder
+  // or accidentally recorded as our own team name from a prior flipped import
   if (sameDateMatches.length === 1) {
     const only = sameDateMatches[0];
     const oppNorm = normalizeAlpha(only.opponent);
-    if (!oppNorm || oppNorm === 'opponent' || oppNorm === 'tbd') {
+    if (
+      !oppNorm ||
+      oppNorm === 'opponent' ||
+      oppNorm === 'tbd' ||
+      (team.name && areTeamNamesSimilar(only.opponent, team.name))
+    ) {
       return only;
     }
   }
@@ -621,7 +627,7 @@ export function buildTennisLinkImportPreviews(
 
     let ourGames = cleanDigits(pm.ourTotalGames);
     let oppGames = cleanDigits(pm.oppTotalGames);
-    if ((!ourGames || !oppGames) && pm.courts && pm.courts.length > 0) {
+    if (pm.courts && pm.courts.length > 0) {
       let oSum = 0;
       let aSum = 0;
       let counted = 0;
@@ -634,7 +640,10 @@ export function buildTennisLinkImportPreviews(
           counted += 1;
         }
       }
-      if (counted > 0) {
+      if (counted === pm.courts.length) {
+        ourGames = String(oSum);
+        oppGames = String(aSum);
+      } else if ((!ourGames || !oppGames) && counted > 0) {
         ourGames = String(oSum);
         oppGames = String(aSum);
       }
@@ -704,7 +713,13 @@ export function applyTennisLinkImport(
         const mergedAvail = Array.from(
           new Set([...(existing.availablePlayerIds || []), ...playedIds])
         );
+        const existingOppIsSelf =
+          Boolean(team.name) &&
+          Boolean(existing.opponent) &&
+          areTeamNamesSimilar(existing.opponent, team.name) &&
+          !areTeamNamesSimilar(item.opponent, team.name);
         const keepExistingOpp =
+          !existingOppIsSelf &&
           existing.opponent &&
           existing.opponent.trim() !== '' &&
           existing.opponent.trim().toLowerCase() !== 'opponent';
@@ -771,14 +786,22 @@ export function applyTennisLinkImportToArchivedSeason(
     return { season, updatedCount: 0, addedCount: 0 };
   }
 
-  // Track existing archived players + auto-created players by normalized name
+  // Track existing archived players + auto-created players by normalized & fuzzy name
   const createdByNorm = new Map<string, { id: string; name: string }>();
+  const knownVirtualPlayers: Player[] = [];
   const extraPlayers: Array<{ id: string; name: string }> = [];
 
   (season.playerSummaries || []).forEach((p) => {
     const norm = normalizeAlpha(p.name);
     if (norm && p.playerId) {
       createdByNorm.set(norm, { id: p.playerId, name: p.name });
+      knownVirtualPlayers.push({
+        id: p.playerId,
+        name: p.name,
+        gender: 'M',
+        status: 'pending',
+        available: false
+      });
     }
   });
 
@@ -790,10 +813,23 @@ export function applyTennisLinkImportToArchivedSeason(
       if (!cleanName) return slot;
       const norm = normalizeAlpha(cleanName) || cleanName.toLowerCase();
       let existing = createdByNorm.get(norm);
+      if (!existing && knownVirtualPlayers.length > 0) {
+        const fuzzy = matchPlayerNameToRoster(cleanName, knownVirtualPlayers);
+        if (fuzzy) {
+          existing = { id: fuzzy.id, name: fuzzy.name };
+        }
+      }
       if (!existing) {
         existing = { id: uid('p'), name: cleanName };
         createdByNorm.set(norm, existing);
         extraPlayers.push(existing);
+        knownVirtualPlayers.push({
+          id: existing.id,
+          name: existing.name,
+          gender: 'M',
+          status: 'pending',
+          available: false
+        });
       }
       return {
         ...slot,

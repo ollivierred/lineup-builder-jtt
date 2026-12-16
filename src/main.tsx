@@ -1,10 +1,11 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { attemptChunkReload, lazyWithRetry } from './utils/lazyWithRetry';
 import './index.css';
 
-const App = lazy(() => import('./App'));
-const ParentRsvpPage = lazy(() =>
+const App = lazyWithRetry(() => import('./App'));
+const ParentRsvpPage = lazyWithRetry(() =>
   import('./components/ParentRsvpPage').then((m) => ({ default: m.ParentRsvpPage }))
 );
 
@@ -26,18 +27,8 @@ if (typeof window !== 'undefined') {
   }
 
   window.addEventListener('vite:preloadError', (event) => {
-    const key = 'jtt_preload_reload_ts';
-    try {
-      const last = Number(window.sessionStorage.getItem(key) || '0');
-      if (Date.now() - last > 15_000) {
-        event.preventDefault();
-        window.sessionStorage.setItem(key, String(Date.now()));
-        const nextUrl = new URL(window.location.href);
-        nextUrl.searchParams.set('_v', Date.now().toString(36));
-        window.location.replace(nextUrl.toString());
-      }
-    } catch {
-      // Ignore storage errors
+    if (attemptChunkReload()) {
+      event.preventDefault();
     }
   });
 }

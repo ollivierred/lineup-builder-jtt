@@ -537,7 +537,7 @@ export function useLineupMatchActions({
     const isPractice = isTeamInPracticeMode(activeTeam);
     if (isPractice) {
       if (inCountNow < 2) {
-        showToast('Mark at least 2 players IN on Check-In to build pools');
+        showToast('Mark at least 2 players IN on Check-In to build groups');
         return;
       }
       const shuffleWithinPools = hasPracticePoolStructure(activeTeam);
@@ -552,8 +552,8 @@ export function useLineupMatchActions({
       }));
       showToast(
         shuffleWithinPools
-          ? `Shuffled 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'pool' : 'pools'} (${built.courts.length} matches)`
-          : `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'pool' : 'pools'} (${built.courts.length} matches)`
+          ? `Shuffled 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'} (${built.courts.length} matches)`
+          : `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'} (${built.courts.length} matches)`
       );
       return;
     }
@@ -645,7 +645,7 @@ export function useLineupMatchActions({
     poolFormats: Record<string, 'Doubles' | 'Singles'>
   ) => {
     if (activeTeam.matchInfo.lineupLocked) {
-      return showToast('Lineup is locked — tap Edit to update pools');
+      return showToast('Lineup is locked — tap Edit to update groups');
     }
     const built = buildPracticePoolCourts(activeTeam, {
       playersOverride: updatedPlayers,
@@ -664,7 +664,7 @@ export function useLineupMatchActions({
       courts: built.courts
     }));
     showToast(
-      `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'pool' : 'pools'} (${built.courts.length} matches)`
+      `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'} (${built.courts.length} matches)`
     );
   };
 

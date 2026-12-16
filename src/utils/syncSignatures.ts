@@ -34,6 +34,8 @@ export const computeWorkspaceMetaSignature = (state: AppState, isOwner: boolean)
         syncCode: state.syncCode,
         templates: state.templates,
         coachContacts: state.coachContacts || [],
+        clubRoster: state.clubRoster || [],
+        matchplayPreset: state.matchplayPreset || null,
         practiceMode: Boolean(state.practiceMode),
         archivedSeasons: state.archivedSeasons || []
       })
@@ -61,6 +63,8 @@ export const computeStateSignature = (state: AppState): string =>
     syncCode: state.syncCode,
     templates: state.templates,
     coachContacts: state.coachContacts || [],
+    clubRoster: state.clubRoster || [],
+    matchplayPreset: state.matchplayPreset || null,
     practiceMode: Boolean(state.practiceMode),
     archivedSeasons: state.archivedSeasons || [],
     practiceSession: state.practiceSession ? computeTeamSignature(state.practiceSession, 99) : null,

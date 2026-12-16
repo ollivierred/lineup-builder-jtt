@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import type { AppTheme, Court, CourtType, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
+import type { AppTheme, Court, CourtType, MatchplayPreset, Player, PlayerStats, SlotRef, Team, TimeSlot, UiStyles } from '../types';
 import {
   formatPlayerHistorySummary,
   isTeamInPracticeMode,
@@ -77,6 +77,8 @@ interface LineupTabProps {
     updatedPlayers: Player[],
     poolFormats: Record<string, 'Doubles' | 'Singles'>
   ) => void;
+  matchplayPreset?: MatchplayPreset;
+  onUpdateMatchplayPreset?: (patch: Partial<MatchplayPreset>) => void;
   moveCourtTimeSlot: (courtId: string, targetSlot: TimeSlot) => void;
   toggleCourtDefault: (courtId: string) => void;
   removeCourt: (courtId: string) => void;
@@ -105,6 +107,8 @@ export function LineupTab({
   addCourt,
   configureCourts,
   applyPracticePools,
+  matchplayPreset,
+  onUpdateMatchplayPreset,
   moveCourtTimeSlot,
   toggleCourtDefault,
   removeCourt,
@@ -607,7 +611,7 @@ export function LineupTab({
                   <span>
                     {isPractice
                       ? practiceHasPools
-                        ? 'Shuffle Pools'
+                        ? 'Shuffle Groups'
                         : 'Build 3 Rounds'
                       : 'Auto-Fill'}
                   </span>
@@ -616,7 +620,7 @@ export function LineupTab({
                   <button
                     type="button"
                     onClick={() => setIsPoolsModalOpen(true)}
-                    aria-label="Edit 3-round matchplay pools"
+                    aria-label="Edit 3-round matchplay groups"
                     {...btnProps(
                       'secondary',
                       'sm',
@@ -624,8 +628,8 @@ export function LineupTab({
                     )}
                   >
                     {practicePoolNames.length > 0
-                      ? `Pools (${practicePoolNames.length})`
-                      : 'Edit Pools'}
+                      ? `Groups (${practicePoolNames.length})`
+                      : 'Edit Groups'}
                   </button>
                 )}
               </>
@@ -671,12 +675,12 @@ export function LineupTab({
                 <button
                   type="button"
                   onClick={() => setIsPoolsModalOpen(true)}
-                  aria-label="Edit 3-round matchplay pools"
+                  aria-label="Edit 3-round matchplay groups"
                   {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0 tabular-nums')}
                 >
                   {practicePoolNames.length > 0
-                    ? `Edit Pools (${practicePoolNames.length})`
-                    : 'Edit Pools'}
+                    ? `Edit Groups (${practicePoolNames.length})`
+                    : 'Edit Groups'}
                 </button>
               )}
               <button
@@ -692,7 +696,7 @@ export function LineupTab({
                 <span>
                   {isPractice
                     ? practiceHasPools
-                      ? 'Shuffle Pools'
+                      ? 'Shuffle Groups'
                       : 'Build 3 Rounds'
                     : 'Auto-Fill'}
                 </span>
@@ -818,15 +822,27 @@ export function LineupTab({
             <div
               className={`rounded-2xl lg:rounded-none border lg:border-0 overflow-hidden ${cardSurface} lg:bg-transparent`}
             >
-              <div className={`grid grid-cols-4 divide-x ${dividerClass}`}>
+              <div
+                className={`grid divide-x ${dividerClass} ${
+                  practiceTimes.roundCount === 1
+                    ? 'grid-cols-2'
+                    : practiceTimes.roundCount === 2
+                      ? 'grid-cols-3'
+                      : 'grid-cols-4'
+                }`}
+              >
                 {[
                   {
                     label: 'Warmup',
-                    time: formatWarmupWindow(practiceTimes.warmup, practiceTimes.r1)
+                    time: formatWarmupWindow(practiceTimes.warmup) || '—'
                   },
                   { label: 'R1', time: formatCompactClock(practiceTimes.r1) },
-                  { label: 'R2', time: formatCompactClock(practiceTimes.r2) },
-                  { label: 'R3', time: formatCompactClock(practiceTimes.r3) }
+                  ...(practiceTimes.roundCount >= 2
+                    ? [{ label: 'R2', time: formatCompactClock(practiceTimes.r2) }]
+                    : []),
+                  ...(practiceTimes.roundCount >= 3
+                    ? [{ label: 'R3', time: formatCompactClock(practiceTimes.r3) }]
+                    : [])
                 ].map((slot) => (
                   <div key={slot.label} className="px-2 py-2.5 text-center min-w-0">
                     <div className={`text-[10px] font-bold uppercase tracking-wider ${subtleText}`}>
@@ -1153,27 +1169,12 @@ export function LineupTab({
                                             </span>
                                           )}
                                         </div>
-                                        {isPractice && player.squadTag && (
-                                          <span
-                                            className={`text-[11px] font-medium truncate max-w-[44%] shrink-0 ${subtleText}`}
-                                          >
-                                            {player.squadTag}
-                                          </span>
-                                        )}
                                       </div>
-                                      {((!isPractice && player.squadTag) ||
-                                        (player.availabilityWindow && player.availabilityWindow !== 'full')) && (
+                                      {player.availabilityWindow && player.availabilityWindow !== 'full' && (
                                         <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
-                                          {!isPractice && player.squadTag && (
-                                            <span className={`text-[11px] font-medium truncate max-w-full ${subtleText}`}>
-                                              {player.squadTag}
-                                            </span>
-                                          )}
-                                          {player.availabilityWindow && player.availabilityWindow !== 'full' && (
-                                            <span className="text-[11px] font-bold text-sky-600 dark:text-sky-300 shrink-0">
-                                              {player.availabilityWindow} only
-                                            </span>
-                                          )}
+                                          <span className="text-[11px] font-bold text-sky-600 dark:text-sky-300 shrink-0">
+                                            {player.availabilityWindow} only
+                                          </span>
                                         </div>
                                       )}
                                       {!isPractice && (
@@ -1386,25 +1387,11 @@ export function LineupTab({
                             </span>
                           )}
                         </div>
-                        {(sub.squadTag ||
-                          (sub.availabilityWindow && sub.availabilityWindow !== 'full')) && (
+                        {sub.availabilityWindow && sub.availabilityWindow !== 'full' && (
                           <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                            {sub.squadTag && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
-                                  isDarkMode
-                                    ? 'bg-slate-700/60 text-slate-300'
-                                    : 'bg-slate-100 text-slate-500'
-                                }`}
-                              >
-                                {sub.squadTag}
-                              </span>
-                            )}
-                            {sub.availabilityWindow && sub.availabilityWindow !== 'full' && (
-                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
-                                {sub.availabilityWindow} only
-                              </span>
-                            )}
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
+                              {sub.availabilityWindow} only
+                            </span>
                           </div>
                         )}
                         {!isPractice && (
@@ -1502,6 +1489,8 @@ export function LineupTab({
       {isPoolsModalOpen && isPractice && !isLineupLocked && applyPracticePools && (
         <PracticePoolsModal
           activeTeam={activeTeam}
+          defaultPoolStyle={matchplayPreset?.poolStyle || 'by-squad'}
+          onPoolStyleChange={(poolStyle) => onUpdateMatchplayPreset?.({ poolStyle })}
           onApplyPools={applyPracticePools}
           onClose={() => setIsPoolsModalOpen(false)}
           isDarkMode={isDarkMode}

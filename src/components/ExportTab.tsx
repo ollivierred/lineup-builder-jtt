@@ -8,6 +8,7 @@ import type {
   ExportMessageMode,
   ExportSubTab,
   MatchHistoryEntry,
+  MatchplayPreset,
   Player,
   PlayerStats,
   SettingsTab,
@@ -53,6 +54,8 @@ interface ExportTabProps {
   addPastMatch: (entry: MatchHistoryEntry, position?: 'top' | 'bottom') => void;
   lineupTextMessage: string;
   lineupTemplate: string;
+  matchplayPreset?: MatchplayPreset;
+  onUpdateMatchplayPreset?: (patch: Partial<MatchplayPreset>) => void;
   coachTextMessage: string;
   coachContacts: CoachContact[];
   onAddCoachContact: (contact: Omit<CoachContact, 'id'>) => void;
@@ -117,6 +120,8 @@ export function ExportTab({
   addPastMatch,
   lineupTextMessage,
   lineupTemplate,
+  matchplayPreset,
+  onUpdateMatchplayPreset,
   coachTextMessage,
   coachContacts,
   onAddCoachContact,
@@ -254,7 +259,7 @@ export function ExportTab({
           <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
           {isTeamInPracticeMode(activeTeam) ? (
             <span className={isDarkMode ? 'text-teal-300 font-extrabold' : 'text-teal-700 font-extrabold'}>
-              Practice Mode
+              Matchplay
             </span>
           ) : (
             <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>
@@ -343,6 +348,8 @@ export function ExportTab({
           setExportMessageMode={setExportMessageMode}
           lineupTextMessage={lineupTextMessage}
           lineupTemplate={lineupTemplate}
+          matchplayPreset={matchplayPreset}
+          onUpdateMatchplayPreset={onUpdateMatchplayPreset}
           coachTextMessage={coachTextMessage}
           coachContacts={coachContacts}
           onAddCoachContact={onAddCoachContact}

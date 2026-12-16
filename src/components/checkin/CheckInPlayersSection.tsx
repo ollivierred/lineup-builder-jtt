@@ -207,34 +207,20 @@ export function CheckInPlayersSection({
                         </span>
                       )}
                     </div>
-                    {(p.squadTag ||
-                      (p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full')) && (
+                    {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
                       <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                        {p.squadTag && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold tracking-tight truncate max-w-full ${
-                              isDarkMode
-                                ? 'bg-slate-700/60 text-slate-300'
-                                : 'bg-slate-100 text-slate-500'
-                            }`}
-                          >
-                            {p.squadTag}
-                          </span>
-                        )}
-                        {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
-                          <button
-                            type="button"
-                            onClick={() => onClearPlayerWindow(p.id)}
-                            title="Tap to clear hour restriction (mark available both hours)"
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
-                              isDarkMode
-                                ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                                : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
-                            }`}
-                          >
-                            {p.availabilityWindow} only ×
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => onClearPlayerWindow(p.id)}
+                          title="Tap to clear hour restriction (mark available both hours)"
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
+                            isDarkMode
+                              ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                              : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
+                          }`}
+                        >
+                          {p.availabilityWindow} only ×
+                        </button>
                       </div>
                     )}
                   </div>

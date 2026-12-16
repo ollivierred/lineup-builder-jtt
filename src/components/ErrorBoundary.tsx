@@ -1,5 +1,6 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
+import { attemptChunkReload, isDynamicImportError } from '../utils/lazyWithRetry';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -18,6 +19,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     const raw = error?.message || 'An unexpected error occurred.';
+    if (isDynamicImportError(error)) {
+      return {
+        hasError: true,
+        message: 'A screen update failed to load. Check your connection and tap Reload App to continue.'
+      };
+    }
     if (raw.includes('Quota exceeded')) {
       return {
         hasError: true,
@@ -37,6 +44,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    if (isDynamicImportError(error) && attemptChunkReload()) {
+      return;
+    }
     console.error('App ErrorBoundary caught:', error, info);
   }
 

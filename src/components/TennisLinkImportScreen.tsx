@@ -26,7 +26,9 @@ interface TennisLinkImportScreenProps {
 
 type ImportMode = 'screenshots' | 'text';
 
-const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const COMPACT_PASSTHROUGH_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const MAX_PASSTHROUGH_BYTES = 900 * 1024;
+const MAX_ENCODED_BASE64_CHARS = 1_500_000;
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -43,11 +45,11 @@ function readFileAsDataUrl(file: File): Promise<string> {
 async function prepareImagePayload(
   file: File
 ): Promise<{ imageBase64: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }> {
-  const dataUrl = await readFileAsDataUrl(file);
   const rawMime = (file.type || '').toLowerCase();
 
-  // Keep crisp small PNG/JPEG/WebP files as-is to preserve text sharpness
-  if (SUPPORTED_IMAGE_TYPES.has(rawMime) && file.size <= 1.8 * 1024 * 1024) {
+  // Keep already-compact PNG/JPEG/WebP screenshots untouched so OCR receives crisp lossless text
+  if (COMPACT_PASSTHROUGH_TYPES.has(rawMime) && file.size <= MAX_PASSTHROUGH_BYTES) {
+    const dataUrl = await readFileAsDataUrl(file);
     const commaIdx = dataUrl.indexOf(',');
     if (commaIdx > 0) {
       return {
@@ -57,39 +59,89 @@ async function prepareImagePayload(
     }
   }
 
-  // Downscale large images or convert HEIC/other browser-decoded formats to crisp PNG/JPEG
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const maxDim = 2200;
-      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-      const width = Math.max(1, Math.round(img.width * scale));
-      const height = Math.max(1, Math.round(img.height * scale));
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        reject(new Error('Image processing unavailable'));
-        return;
-      }
-      ctx.drawImage(img, 0, 0, width, height);
-      const outMime: 'image/png' | 'image/jpeg' = rawMime === 'image/png' ? 'image/png' : 'image/jpeg';
-      const outUrl =
-        outMime === 'image/png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.92);
-      const commaIdx = outUrl.indexOf(',');
-      if (commaIdx < 0) {
-        reject(new Error('Could not encode screenshot'));
-        return;
-      }
-      resolve({
-        imageBase64: outUrl.slice(commaIdx + 1),
-        mimeType: outMime
+  // Re-encode PNGs, HEIC, and large phone screenshots to crisp, compact JPEG so mobile uploads stay fast and small
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    return await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1800;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Image processing unavailable'));
+          return;
+        }
+        // Fill white behind any transparent PNG pixels before JPEG encoding
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        let outUrl = canvas.toDataURL('image/jpeg', 0.86);
+        let commaIdx = outUrl.indexOf(',');
+        if (commaIdx > 0 && outUrl.length - commaIdx - 1 > MAX_ENCODED_BASE64_CHARS) {
+          outUrl = canvas.toDataURL('image/jpeg', 0.74);
+          commaIdx = outUrl.indexOf(',');
+        }
+        if (commaIdx < 0) {
+          reject(new Error('Could not encode screenshot'));
+          return;
+        }
+        resolve({
+          imageBase64: outUrl.slice(commaIdx + 1),
+          mimeType: 'image/jpeg'
+        });
+      };
+      img.onerror = () => reject(new Error('Unsupported screenshot image format'));
+      img.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function postTennisLinkScreenshot(
+  requestBody: string,
+  idToken: string
+): Promise<Response> {
+  const maxAttempts = 3;
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await fetch('/api/parse-tennislink', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: requestBody
       });
-    };
-    img.onerror = () => reject(new Error('Unsupported screenshot image format'));
-    img.src = dataUrl;
-  });
+      if (
+        (res.status === 502 || res.status === 503 || res.status === 504) &&
+        attempt < maxAttempts - 1
+      ) {
+        await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 900 * (attempt + 1)));
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error('Could not reach the screenshot scanner.');
 }
 
 function formatScoreTone(
@@ -216,7 +268,7 @@ export function TennisLinkImportScreen({
     setErrorMsg(null);
     const parsedBatch: ParsedTennisLinkMatch[] = [];
     const failedMessages: string[] = [];
-    const rosterNames = activeTeam.players.map((p) => p.name);
+    const knownRosterNames = new Set(activeTeam.players.map((p) => p.name));
 
     try {
       const fb = await import('../firebase');
@@ -242,28 +294,14 @@ export function TennisLinkImportScreen({
             imageBase64: payload.imageBase64,
             mimeType: payload.mimeType,
             teamName: activeTeam.name,
-            rosterNames
+            rosterNames: Array.from(knownRosterNames)
           });
 
-          let response = await fetch('/api/parse-tennislink', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`
-            },
-            body: requestBody
-          });
+          let response = await postTennisLinkScreenshot(requestBody, idToken);
 
           if (response.status === 401 && fb.auth.currentUser) {
             idToken = await fb.auth.currentUser.getIdToken(true);
-            response = await fetch('/api/parse-tennislink', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`
-              },
-              body: requestBody
-            });
+            response = await postTennisLinkScreenshot(requestBody, idToken);
           }
 
           const data = (await response.json().catch(() => ({}))) as {
@@ -276,12 +314,28 @@ export function TennisLinkImportScreen({
             continue;
           }
 
+          if (activeTeam.players.length === 0) {
+            for (const c of data.match.courts || []) {
+              for (const name of c.ourPlayers || []) {
+                const clean = String(name || '').trim();
+                if (clean) knownRosterNames.add(clean);
+              }
+            }
+          }
+
           parsedBatch.push({
             ...data.match,
             sourceLabel: file.name
           });
         } catch (err) {
-          failedMessages.push(err instanceof Error ? err.message : file.name);
+          const rawMsg = err instanceof Error ? err.message : '';
+          const isNetworkErr =
+            /failed to fetch|load failed|networkerror/i.test(rawMsg) || err instanceof TypeError;
+          failedMessages.push(
+            isNetworkErr
+              ? 'Could not connect to the screenshot scanner. Check your connection and try again, or use the Paste Text tab.'
+              : rawMsg || file.name
+          );
         }
       }
 

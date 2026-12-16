@@ -155,6 +155,104 @@ export const DEFAULT_LINEUP_TEMPLATE = [
   'Please reply to confirm you received the lineup. Thanks!'
 ].join('\n');
 
+export const LEGACY_DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATES: readonly string[] = [
+  [
+    '[Session] — [Date]',
+    'Location: [Location]',
+    'Warmup: [Warmup]',
+    'Rounds: [Rounds]',
+    '',
+    'Is [<First Name/>] available? Please confirm using the link below by Thursday so I can set the pools. Thanks!',
+    '',
+    'Tap to confirm (no login):',
+    '[RSVP Link]'
+  ].join('\n'),
+  [
+    '[Session] — [Date]',
+    'Location: [Location]',
+    'Warmup: [Warmup]',
+    'Rounds: [Rounds]',
+    '',
+    'Is [<First Name/>] available? Please confirm using the link below by Thursday so I can set the groups. Thanks!',
+    '',
+    'Tap to confirm (no login):',
+    '[RSVP Link]'
+  ].join('\n')
+];
+
+export const LEGACY_DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATES: readonly string[] = [
+  [
+    '[Session] Reminder — [Date]',
+    '',
+    'Still need to confirm if [<First Name/>] can play—please use the link below as soon as you can so I can set the pools. Thanks!',
+    '',
+    'Tap to confirm (no login):',
+    '[RSVP Link]'
+  ].join('\n')
+];
+
+export const DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE = [
+  '[Session] — [Date]',
+  'Location: [Location]',
+  'Time: [Time]',
+  '',
+  'Is [<First Name/>] available? Please confirm using the link below by Thursday so I can set the groups. Thanks!',
+  '',
+  'Tap to confirm (no login):',
+  '[RSVP Link]'
+].join('\n');
+
+export const DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE = [
+  '[Session] Reminder — [Date]',
+  '',
+  'Still need to confirm if [<First Name/>] can play—please use the link below as soon as you can so I can set the groups. Thanks!',
+  '',
+  'Tap to confirm (no login):',
+  '[RSVP Link]'
+].join('\n');
+
+export const LEGACY_DEFAULT_MATCHPLAY_TEMPLATES: readonly string[] = [
+  [
+    '[Title]',
+    'Location: [Location]',
+    'Schedule: [Schedule]',
+    '',
+    '[Pools]'
+  ].join('\n'),
+  [
+    '[Title]',
+    'Location: [Location]',
+    'Schedule: [Schedule]',
+    '',
+    '[Groups]'
+  ].join('\n')
+];
+
+export const DEFAULT_MATCHPLAY_TEMPLATE = [
+  '[Title]',
+  'Location: [Location]',
+  'Warmup: [Warmup]',
+  '',
+  '[Groups]'
+].join('\n');
+
+export const DEFAULT_MATCHPLAY_PRESET = {
+  sessionLabel: 'Club Matchplay',
+  location: '',
+  startTime: '3:00 PM',
+  endTime: '5:00 PM',
+  roundCount: 3,
+  warmupTime: '3:00 PM',
+  r1Time: '3:30 PM',
+  r2Time: '4:00 PM',
+  r3Time: '4:30 PM',
+  poolStyle: 'by-squad' as const,
+  messageGroupBy: 'pool' as const,
+  messageTemplate: DEFAULT_MATCHPLAY_TEMPLATE,
+  availabilityTemplate: DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
+  followupTemplate: DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE
+};
+
 export const DATE_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 export const DATE_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 export const DATE_MONTHS_FULL = [

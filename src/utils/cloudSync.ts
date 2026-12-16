@@ -16,11 +16,15 @@ import {
   DEFAULT_AVAILABILITY_TEMPLATE,
   DEFAULT_FOLLOWUP_TEMPLATE,
   DEFAULT_LINEUP_TEMPLATE,
+  DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
+  DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE,
+  DEFAULT_MATCHPLAY_PRESET,
+  DEFAULT_MATCHPLAY_TEMPLATE,
   DEFAULT_SYNC_CODE
 } from '../constants';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import type { AppAccessMode, AppState, ArchivedSeason, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, Player, ScheduledMatch, Team, Templates } from '../types';
-import { CLUB_PRACTICE_TEAM_ID, MAX_ARCHIVED_SEASONS, MAX_DELETED_HISTORY, MAX_SCHEDULE, MAX_WORKSPACE_ARCHIVED_SEASONS, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
+import type { AppAccessMode, AppState, ArchivedSeason, ClubRosterMember, CoachContact, Court, DeletedMatchEntry, MatchHistoryEntry, MatchplayPreset, Player, ScheduledMatch, Team, Templates } from '../types';
+import { CLUB_PRACTICE_TEAM_ID, MAX_ARCHIVED_SEASONS, MAX_CLUB_ROSTER, MAX_DELETED_HISTORY, MAX_SCHEDULE, MAX_WORKSPACE_ARCHIVED_SEASONS, formatStandardPhone, normalizeState, pruneDeletedHistory, sanitizeFirestoreId } from './storage';
 import {
   MAX_EDITOR_EMAILS,
   computeAllTeamSignatures,
@@ -61,6 +65,8 @@ export interface CloudWorkspaceDoc {
   syncCode: string;
   templates: Templates;
   coachContacts?: CoachContact[];
+  clubRoster?: ClubRosterMember[];
+  matchplayPreset?: MatchplayPreset;
   practiceMode?: boolean;
   archivedSeasons?: ArchivedSeason[];
   editorEmails: string[];
@@ -274,6 +280,15 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
         checkInTime: clampStr(t.matchInfo.checkInTime, 40),
         doublesTime: clampStr(t.matchInfo.doublesTime, 40),
         singlesTime: clampStr(t.matchInfo.singlesTime, 40),
+        ...(typeof t.matchInfo.startTime === 'string' && t.matchInfo.startTime.trim()
+          ? { startTime: clampStr(t.matchInfo.startTime.trim(), 40) }
+          : {}),
+        ...(typeof t.matchInfo.endTime === 'string' && t.matchInfo.endTime.trim()
+          ? { endTime: clampStr(t.matchInfo.endTime.trim(), 40) }
+          : {}),
+        ...(t.matchInfo.roundCount === 1 || t.matchInfo.roundCount === 2 || t.matchInfo.roundCount === 3
+          ? { roundCount: t.matchInfo.roundCount }
+          : {}),
         locked: Boolean(t.matchInfo.locked),
         lineupLocked: Boolean(t.matchInfo.lineupLocked)
       },
@@ -337,6 +352,82 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
     return out;
   };
 
+  const sanitizeClubRoster = (list: unknown): ClubRosterMember[] => {
+    if (!Array.isArray(list)) return [];
+    const out: ClubRosterMember[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<ClubRosterMember>;
+      const name = clampStr(rec.name, 100).trim();
+      if (!name) continue;
+      const rawSingle = clampStr(rec.parentPhone, 32).trim();
+      const rawList = Array.isArray(rec.parentPhones)
+        ? rec.parentPhones
+            .filter((p): p is string => typeof p === 'string' && Boolean(p.trim()))
+            .map((p) => clampStr(p.trim(), 32))
+        : [];
+      const dedupedPhones: string[] = [];
+      const seenKeys = new Set<string>();
+      for (const candidate of rawSingle ? [rawSingle, ...rawList] : rawList) {
+        const formatted = formatStandardPhone(candidate);
+        if (!formatted) continue;
+        const digits = formatted.replace(/\D/g, '');
+        const key = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits || formatted.toLowerCase();
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        dedupedPhones.push(formatted);
+        if (dedupedPhones.length >= 4) break;
+      }
+      const parentPhone = dedupedPhones[0] || '';
+      const defaultSquad = clampStr(rec.defaultSquad, 60).trim();
+      out.push({
+        id: sanitizeFirestoreId(rec.id, 'club'),
+        name,
+        gender: rec.gender === 'M' || rec.gender === 'F' ? rec.gender : '',
+        ...(parentPhone ? { parentPhone } : {}),
+        ...(dedupedPhones.length > 1 ? { parentPhones: dedupedPhones } : {}),
+        ...(defaultSquad ? { defaultSquad } : {})
+      });
+      if (out.length >= MAX_CLUB_ROSTER) break;
+    }
+    return out;
+  };
+
+  const rawPreset = normalized.matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
+  const matchplayPreset: MatchplayPreset = {
+    sessionLabel: clampStr(rawPreset.sessionLabel, 120).trim() || DEFAULT_MATCHPLAY_PRESET.sessionLabel,
+    location: clampStr(rawPreset.location, 160).trim(),
+    ...(typeof rawPreset.startTime === 'string' && rawPreset.startTime.trim()
+      ? { startTime: clampStr(rawPreset.startTime.trim(), 40) }
+      : {}),
+    ...(typeof rawPreset.endTime === 'string' && rawPreset.endTime.trim()
+      ? { endTime: clampStr(rawPreset.endTime.trim(), 40) }
+      : {}),
+    ...(rawPreset.roundCount === 1 || rawPreset.roundCount === 2 || rawPreset.roundCount === 3
+      ? { roundCount: rawPreset.roundCount }
+      : {}),
+    warmupTime: clampStr(rawPreset.warmupTime, 40).trim(),
+    r1Time: clampStr(rawPreset.r1Time, 40).trim() || DEFAULT_MATCHPLAY_PRESET.r1Time,
+    r2Time: clampStr(rawPreset.r2Time, 40).trim() || DEFAULT_MATCHPLAY_PRESET.r2Time,
+    r3Time: clampStr(rawPreset.r3Time, 40).trim() || DEFAULT_MATCHPLAY_PRESET.r3Time,
+    poolStyle: rawPreset.poolStyle === 'mix-all' ? 'mix-all' : 'by-squad',
+    messageGroupBy: rawPreset.messageGroupBy === 'round' ? 'round' : 'pool',
+    messageTemplate:
+      clampStr(rawPreset.messageTemplate, MAX_TEMPLATE_LEN).trim()
+        ? clampStr(rawPreset.messageTemplate, MAX_TEMPLATE_LEN)
+        : DEFAULT_MATCHPLAY_TEMPLATE,
+    availabilityTemplate:
+      clampStr(rawPreset.availabilityTemplate, MAX_TEMPLATE_LEN).trim()
+        ? clampStr(rawPreset.availabilityTemplate, MAX_TEMPLATE_LEN)
+        : DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
+    followupTemplate:
+      clampStr(rawPreset.followupTemplate, MAX_TEMPLATE_LEN).trim()
+        ? clampStr(rawPreset.followupTemplate, MAX_TEMPLATE_LEN)
+        : DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE
+  };
+
+  const clubRoster = sanitizeClubRoster(normalized.clubRoster);
+
   return {
     teams,
     activeTeamId,
@@ -347,6 +438,8 @@ export const sanitizeStateForCloud = (state: AppState): AppState => {
       lineup: clampStr(normalized.templates.lineup || DEFAULT_LINEUP_TEMPLATE, MAX_TEMPLATE_LEN)
     },
     coachContacts: sanitizeCoachContacts(normalized.coachContacts),
+    ...(clubRoster.length > 0 ? { clubRoster } : {}),
+    matchplayPreset,
     ...(normalized.practiceMode ? { practiceMode: true } : {}),
     ...(practiceSession ? { practiceSession } : {}),
     ...(workspaceArchivedSeasons.length > 0 ? { archivedSeasons: workspaceArchivedSeasons } : {})
@@ -403,6 +496,8 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
         syncCode: clean.syncCode,
         templates: clean.templates,
         coachContacts: clean.coachContacts || [],
+        clubRoster: clean.clubRoster || [],
+        matchplayPreset: clean.matchplayPreset || DEFAULT_MATCHPLAY_PRESET,
         practiceMode: Boolean(clean.practiceMode),
         archivedSeasons: clean.archivedSeasons || [],
         editorEmails: cleanEditors,
@@ -421,6 +516,8 @@ export async function pushStateToCloud(state: AppState, options: PushCloudOption
         syncCode: clean.syncCode,
         templates: clean.templates,
         coachContacts: clean.coachContacts || [],
+        clubRoster: clean.clubRoster || [],
+        matchplayPreset: clean.matchplayPreset || DEFAULT_MATCHPLAY_PRESET,
         practiceMode: Boolean(clean.practiceMode),
         archivedSeasons: clean.archivedSeasons || [],
         editorEmails: cleanEditors,
@@ -623,6 +720,7 @@ export async function bootstrapCloudWorkspace(
 
   const hasCloudWorkspaceHistory =
     (Array.isArray(workspaceData.archivedSeasons) && workspaceData.archivedSeasons.length > 0) ||
+    (Array.isArray(workspaceData.clubRoster) && workspaceData.clubRoster.length > 0) ||
     workspaceData.activeTeamId === '' ||
     Boolean(workspaceData.practiceMode);
 
@@ -692,6 +790,7 @@ export function subscribeToCloudWorkspace(
       : [];
     const hasValidEmptyWorkspace =
       workspaceArchivedSeasons.length > 0 ||
+      (Array.isArray(latestWorkspace.clubRoster) && latestWorkspace.clubRoster.length > 0) ||
       Boolean(practiceDoc) ||
       latestWorkspace.activeTeamId === '' ||
       Boolean(latestWorkspace.practiceMode);
@@ -701,6 +800,8 @@ export function subscribeToCloudWorkspace(
       syncCode: latestWorkspace.syncCode,
       templates: latestWorkspace.templates,
       coachContacts: latestWorkspace.coachContacts || [],
+      ...(Array.isArray(latestWorkspace.clubRoster) ? { clubRoster: latestWorkspace.clubRoster } : {}),
+      ...(latestWorkspace.matchplayPreset ? { matchplayPreset: latestWorkspace.matchplayPreset } : {}),
       practiceMode: Boolean(latestWorkspace.practiceMode),
       ...(workspaceArchivedSeasons.length > 0 ? { archivedSeasons: workspaceArchivedSeasons } : {}),
       ...(practiceDoc ? { practiceSession: practiceDoc } : {}),

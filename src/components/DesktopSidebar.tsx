@@ -79,9 +79,8 @@ export function DesktopSidebar({
       className={`hidden lg:flex lg:flex-col fixed inset-y-0 left-0 z-40 w-56 xl:w-64 border-r select-none ${deskSurface}`}
     >
       {/* Editorial Tournament Masthead */}
-      <div className={`px-5 pt-5 pb-4 border-b ${lineClass}`}>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-base font-black tracking-tight">Court Captain</span>
+      <div className={`px-4 xl:px-5 pt-5 pb-4 border-b ${lineClass}`}>
+        <div className="flex items-center gap-1.5 xl:gap-2 min-w-0">
           <span
             aria-hidden="true"
             className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
@@ -89,18 +88,78 @@ export function DesktopSidebar({
           >
             <TennisBall className="w-3.5 h-3.5" />
           </span>
+          <span className="text-sm xl:text-[15px] font-black tracking-tight truncate">
+            Court Captain
+          </span>
+          {isPracticeMode && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide shrink-0 ${
+                isDarkMode
+                  ? 'bg-teal-500/20 text-teal-300 border border-teal-400/30'
+                  : 'bg-teal-50 text-teal-700 border border-teal-200'
+              }`}
+            >
+              Matchplay
+            </span>
+          )}
         </div>
         <div className={`text-[11px] font-semibold mt-1 truncate ${subtle}`}>
           {isPracticeMode
-            ? 'Club Practice · All Players'
+            ? 'Club Matchplay · All Players'
             : `${activeTeam.name} · ${
                 isTeamInOffseason(activeTeam)
                   ? 'Off-Season'
                   : isTeamInPracticeMode(activeTeam)
-                    ? 'Practice Mode'
+                    ? 'Matchplay'
                     : activeTeam.matchInfo.homeAway || 'Home'
               }`}
         </div>
+        {isWorkspaceOwner && onTogglePracticeMode && (
+          <div
+            role="group"
+            aria-label="Workspace mode"
+            className={`mt-3 grid grid-cols-2 p-1 rounded-xl gap-1 ${
+              isDarkMode ? 'bg-slate-900 border border-slate-800' : 'bg-slate-200/75'
+            }`}
+          >
+            <button
+              type="button"
+              aria-pressed={!isPracticeMode}
+              onClick={() => {
+                if (isPracticeMode) onTogglePracticeMode(false);
+              }}
+              className={`min-h-[34px] px-2 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition ${
+                !isPracticeMode
+                  ? isDarkMode
+                    ? 'bg-[#132238] text-white shadow-2xs ring-1 ring-slate-700/70'
+                    : 'bg-[#0B192C] text-white shadow-2xs'
+                  : isDarkMode
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              JTT
+            </button>
+            <button
+              type="button"
+              aria-pressed={isPracticeMode}
+              onClick={() => {
+                if (!isPracticeMode) onTogglePracticeMode(true);
+              }}
+              className={`min-h-[34px] px-2 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition ${
+                isPracticeMode
+                  ? isDarkMode
+                    ? 'bg-teal-400 text-slate-950 shadow-2xs'
+                    : 'bg-[#0B192C] text-[#C4E62D] shadow-2xs'
+                  : isDarkMode
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              Matchplay
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Primary Workspace Navigation */}
@@ -153,7 +212,7 @@ export function DesktopSidebar({
                     }`}
                   >
                     <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>Practice Mode</span>
+                    <span>Matchplay</span>
                   </span>
                   <span
                     className={`text-[11px] font-extrabold tabular-nums ${
@@ -171,15 +230,15 @@ export function DesktopSidebar({
                 </div>
                 <div className="space-y-0.5">
                   <div className="text-sm font-black tracking-tight truncate">
-                    {activeTeam.name}
+                    {activeTeam.matchInfo.opponent?.trim() || 'Club Matchplay'}
                   </div>
                   <div className={`text-[11px] font-semibold tabular-nums ${subtle}`}>
-                    {activeTeam.players.length} combined players ·{' '}
+                    {activeTeam.players.length} club players ·{' '}
                     {activeTeam.matchInfo.date || 'Open Session'}
                   </div>
                 </div>
                 <p className={`text-[11px] leading-relaxed ${subtle}`}>
-                  All JTT teams &amp; season records stay safely preserved.
+                  Shared club roster active. JTT teams &amp; history stay untouched.
                 </p>
                 {isWorkspaceOwner && onTogglePracticeMode && (
                   <button
@@ -191,7 +250,7 @@ export function DesktopSidebar({
                         : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
                     }`}
                   >
-                    Exit Practice Mode
+                    Switch to JTT
                   </button>
                 )}
               </div>

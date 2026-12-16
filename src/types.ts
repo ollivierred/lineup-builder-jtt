@@ -84,6 +84,9 @@ export interface MatchInfo {
   checkInTime: string;
   doublesTime: string;
   singlesTime: string;
+  startTime?: string;
+  endTime?: string;
+  roundCount?: number;
   locked?: boolean;
   lineupLocked?: boolean;
 }
@@ -170,6 +173,35 @@ export interface CoachContact {
   phone: string;
 }
 
+export interface ClubRosterMember {
+  id: string;
+  name: string;
+  gender: string;
+  parentPhone?: string;
+  parentPhones?: string[];
+  defaultSquad?: string;
+}
+
+export type MatchplayPoolStyle = 'by-squad' | 'mix-all';
+export type MatchplayMessageGroupBy = 'pool' | 'round';
+
+export interface MatchplayPreset {
+  sessionLabel: string;
+  location: string;
+  startTime?: string;
+  endTime?: string;
+  roundCount?: number;
+  warmupTime: string;
+  r1Time: string;
+  r2Time: string;
+  r3Time: string;
+  poolStyle: MatchplayPoolStyle;
+  messageGroupBy: MatchplayMessageGroupBy;
+  messageTemplate: string;
+  availabilityTemplate?: string;
+  followupTemplate?: string;
+}
+
 export interface Templates {
   availability: string;
   followup: string;
@@ -182,6 +214,8 @@ export interface AppState {
   templates: Templates;
   syncCode: string;
   coachContacts?: CoachContact[];
+  clubRoster?: ClubRosterMember[];
+  matchplayPreset?: MatchplayPreset;
   practiceMode?: boolean;
   practiceSession?: Team;
   archivedSeasons?: ArchivedSeason[];

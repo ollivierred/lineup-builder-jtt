@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import type { AppTheme, ArchivedSeason, HomeAway, MatchHistoryEntry, UiStyles } from '../../types';
 import {
   archivedSeasonToVirtualTeam,
@@ -9,9 +9,11 @@ import {
 import { applyTennisLinkImportToArchivedSeason } from '../../utils/tennisLinkParser';
 import { uid } from '../../utils/storage';
 import { Archive, ChevronLeft, ChevronRight, Copy, Plus, Trash, Upload } from '../Icons';
-import { formatResultText } from './matchHistoryHelpers';
+import { formatResultText, inferResultFromScore } from './matchHistoryHelpers';
 
-const TennisLinkImportScreen = lazy(() =>
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const TennisLinkImportScreen = lazyWithRetry(() =>
   import('../TennisLinkImportScreen').then((m) => ({ default: m.TennisLinkImportScreen }))
 );
 
@@ -25,6 +27,7 @@ export interface MatchHistoryArchivedSeasonViewProps {
   onDeleteArchivedSeason?: (seasonId: string) => void;
   showToast?: (msg: string) => void;
   initialScreen?: 'detail' | 'import';
+  initialEditUnlocked?: boolean;
   scrollMode?: 'container' | 'page';
   isDarkMode: boolean;
   theme: AppTheme;
@@ -52,6 +55,7 @@ export function MatchHistoryArchivedSeasonView({
   onDeleteArchivedSeason,
   showToast,
   initialScreen = 'detail',
+  initialEditUnlocked = false,
   scrollMode = 'container',
   isDarkMode,
   theme,
@@ -60,11 +64,17 @@ export function MatchHistoryArchivedSeasonView({
   rowMetaTone
 }: MatchHistoryArchivedSeasonViewProps) {
   const { dividerClass, inputSurface, mutedSurface, segmentedTrack, segmentedTabProps, btnProps } = ui;
-  const canEdit = Boolean(isWorkspaceOwner && onUpdateArchivedSeason);
+  const isOwnerEditable = Boolean(isWorkspaceOwner && onUpdateArchivedSeason);
   const isPageScroll = scrollMode === 'page';
 
+  const [isEditUnlocked, setIsEditUnlocked] = useState(
+    Boolean(isOwnerEditable && (initialEditUnlocked || initialScreen === 'import'))
+  );
+  const [isConfirmingEdit, setIsConfirmingEdit] = useState(false);
+  const canEdit = Boolean(isOwnerEditable && isEditUnlocked);
+
   const [subScreen, setSubScreen] = useState<'detail' | 'import'>(
-    initialScreen === 'import' && canEdit ? 'import' : 'detail'
+    initialScreen === 'import' && isOwnerEditable ? 'import' : 'detail'
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -100,6 +110,30 @@ export function MatchHistoryArchivedSeasonView({
       ? `${total} logged`
       : '0 matches';
   const archivedDate = formatArchivedSeasonDate(season.archivedAt);
+
+  // Sum total games won and lost across all scored matches in this archived season
+  let seasonGamesWon = 0;
+  let seasonGamesLost = 0;
+  let hasSeasonGames = false;
+  (season.matches || []).forEach((m) => {
+    const parsed = String(m.scoreSummary || '')
+      .trim()
+      .match(/^(\d+)\s*[-–]\s*(\d+)$/);
+    if (parsed) {
+      seasonGamesWon += parseInt(parsed[1], 10);
+      seasonGamesLost += parseInt(parsed[2], 10);
+      hasSeasonGames = true;
+    }
+  });
+
+  const playerNameById = new Map<string, string>();
+  (season.playerSummaries || []).forEach((p) => {
+    if (p.playerId) playerNameById.set(p.playerId, p.name);
+  });
+
+  const editingMatchRecord = matchDraft?.id
+    ? season.matches.find((m) => m.id === matchDraft.id) || null
+    : null;
 
   const handleSaveMeta = () => {
     if (!onUpdateArchivedSeason) return;
@@ -203,6 +237,47 @@ export function MatchHistoryArchivedSeasonView({
     if (!onUpdateArchivedSeason) return;
     const cleanName = draftPlayerName.trim();
     if (!cleanName) return;
+
+    // If renamed to match another player on this archived season, merge them cleanly
+    const targetPlayer = season.playerSummaries.find(
+      (p) =>
+        p.playerId !== playerId &&
+        p.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+
+    if (targetPlayer) {
+      const mergedMatches = season.matches.map((m) => ({
+        ...m,
+        entries: (m.entries || []).map((e) =>
+          e.playerId === playerId ? { ...e, playerId: targetPlayer.playerId } : e
+        ),
+        ...(m.availablePlayerIds
+          ? {
+              availablePlayerIds: Array.from(
+                new Set(
+                  m.availablePlayerIds.map((pid) =>
+                    pid === playerId ? targetPlayer.playerId : pid
+                  )
+                )
+              )
+            }
+          : {})
+      }));
+      const remainingSummaries = season.playerSummaries.filter(
+        (p) => p.playerId !== playerId
+      );
+      onUpdateArchivedSeason(
+        recomputeArchivedSeason({
+          ...season,
+          matches: mergedMatches,
+          playerSummaries: remainingSummaries
+        })
+      );
+      setEditingPlayerId(null);
+      showToast?.(`Merged into ${targetPlayer.name}`);
+      return;
+    }
+
     const nextSummaries = season.playerSummaries.map((p) =>
       p.playerId === playerId ? { ...p, name: cleanName } : p
     );
@@ -214,6 +289,27 @@ export function MatchHistoryArchivedSeasonView({
     );
     setEditingPlayerId(null);
     showToast?.('Player name updated');
+  };
+
+  const handleRemovePlayer = (playerId: string) => {
+    if (!onUpdateArchivedSeason) return;
+    const nextMatches = season.matches.map((m) => ({
+      ...m,
+      entries: (m.entries || []).filter((e) => e.playerId !== playerId),
+      ...(m.availablePlayerIds
+        ? { availablePlayerIds: m.availablePlayerIds.filter((pid) => pid !== playerId) }
+        : {})
+    }));
+    const nextSummaries = season.playerSummaries.filter((p) => p.playerId !== playerId);
+    onUpdateArchivedSeason(
+      recomputeArchivedSeason({
+        ...season,
+        matches: nextMatches,
+        playerSummaries: nextSummaries
+      })
+    );
+    setEditingPlayerId(null);
+    showToast?.('Player removed from archive');
   };
 
   if (subScreen === 'import' && canEdit) {
@@ -270,7 +366,10 @@ export function MatchHistoryArchivedSeasonView({
           <ChevronLeft className="w-4 h-4" />
           <span>Past Seasons</span>
         </button>
-        <div className="text-sm font-extrabold truncate">{season.label}</div>
+        <div className="min-w-0 text-center">
+          <div className="text-sm font-extrabold truncate">{displayTeamName}</div>
+          <div className={`text-[11px] font-medium truncate ${rowMetaTone}`}>{season.label}</div>
+        </div>
         <button
           type="button"
           onClick={() => onCopyRecap(buildSeasonWrapUpText(displayTeamName, season), 'Season recap')}
@@ -288,16 +387,16 @@ export function MatchHistoryArchivedSeasonView({
             : 'flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 pb-[calc(1.5rem+max(1.25rem,env(safe-area-inset-bottom)))] space-y-4'
         }
       >
-        {/* Season Summary Header Card */}
+        {/* Archived Team Summary Header Card */}
         <div className={`rounded-2xl p-4 space-y-3 ${groupCardBg}`}>
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Archive className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
-                <div className="text-base font-black tracking-tight truncate">{season.label}</div>
+                <div className="text-base font-black tracking-tight truncate">{displayTeamName}</div>
               </div>
               <div className={`text-xs mt-0.5 tabular-nums ${rowMetaTone}`}>
-                {displayTeamName}
+                {season.label}
                 {archivedDate ? ` · Archived ${archivedDate}` : ''}
               </div>
             </div>
@@ -307,9 +406,69 @@ export function MatchHistoryArchivedSeasonView({
               </div>
               <div className={`text-[11px] font-semibold mt-1 tabular-nums ${rowMetaTone}`}>
                 {total} {total === 1 ? 'match' : 'matches'}
+                {hasSeasonGames ? ` · ${seasonGamesWon}-${seasonGamesLost} games` : ''}
               </div>
             </div>
           </div>
+
+          {isOwnerEditable && !isEditUnlocked && !isConfirmingEdit && (
+            <div className="flex justify-end pt-0.5">
+              <button
+                type="button"
+                onClick={() => setIsConfirmingEdit(true)}
+                {...btnProps('secondary', 'sm', 'min-h-[34px] px-3.5')}
+              >
+                Edit
+              </button>
+            </div>
+          )}
+
+          {isOwnerEditable && !isEditUnlocked && isConfirmingEdit && (
+            <div
+              className={`rounded-xl p-3 border space-y-2.5 ${
+                isDarkMode
+                  ? 'bg-amber-950/35 border-amber-700/60'
+                  : 'bg-amber-50 border-amber-200'
+              }`}
+            >
+              <div className="space-y-0.5">
+                <div
+                  className={`text-xs font-extrabold ${
+                    isDarkMode ? 'text-amber-300' : 'text-amber-900'
+                  }`}
+                >
+                  Edit archived file?
+                </div>
+                <p
+                  className={`text-xs leading-relaxed ${
+                    isDarkMode ? 'text-amber-200/90' : 'text-amber-800'
+                  }`}
+                >
+                  You are about to edit an archived season ({season.label}). Changes will update
+                  saved match scores and player stats.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsConfirmingEdit(false)}
+                  {...btnProps('secondary', 'sm', 'flex-1 min-h-[36px]')}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsConfirmingEdit(false);
+                    setIsEditUnlocked(true);
+                  }}
+                  {...btnProps('primary', 'sm', 'flex-1 min-h-[36px]')}
+                >
+                  Continue Editing
+                </button>
+              </div>
+            </div>
+          )}
 
           {canEdit && !isEditingMeta && (
             <div className="flex items-center gap-2 pt-0.5">
@@ -455,11 +614,19 @@ export function MatchHistoryArchivedSeasonView({
                 <input
                   type="text"
                   value={matchDraft.scoreSummary}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextScore = e.target.value;
+                    const inferred = inferResultFromScore(nextScore);
                     setMatchDraft((prev) =>
-                      prev ? { ...prev, scoreSummary: e.target.value } : null
-                    )
-                  }
+                      prev
+                        ? {
+                            ...prev,
+                            scoreSummary: nextScore,
+                            ...(inferred ? { result: inferred } : {})
+                          }
+                        : null
+                    );
+                  }}
                   placeholder="e.g., 32-12"
                   className={`w-full h-10 px-3 rounded-xl border text-sm font-semibold tabular-nums ${inputSurface}`}
                 />
@@ -490,6 +657,48 @@ export function MatchHistoryArchivedSeasonView({
                 ))}
               </div>
             </div>
+
+            {editingMatchRecord && (editingMatchRecord.entries || []).length > 0 && (
+              <div className={`rounded-xl border divide-y ${mutedSurface} ${dividerClass}`}>
+                <div className={`px-3 py-2 text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                  Our Court Scores
+                </div>
+                {(() => {
+                  const grouped: Array<{ court: string; players: string[]; score: string }> = [];
+                  const idxByCourt = new Map<string, number>();
+                  (editingMatchRecord.entries || []).forEach((entry) => {
+                    const courtName = entry.court || entry.format;
+                    const scoreStr =
+                      entry.ourScore && entry.oppScore
+                        ? `${entry.ourScore}-${entry.oppScore}`
+                        : entry.ourScore
+                          ? `${entry.ourScore} games`
+                          : '—';
+                    const key = `${courtName}|${scoreStr}`;
+                    const pName = playerNameById.get(entry.playerId) || 'Player';
+                    const existingIdx = idxByCourt.get(key);
+                    if (existingIdx !== undefined) {
+                      grouped[existingIdx].players.push(pName);
+                    } else {
+                      idxByCourt.set(key, grouped.length);
+                      grouped.push({ court: courtName, players: [pName], score: scoreStr });
+                    }
+                  });
+                  return grouped.map((row, idx) => (
+                    <div
+                      key={`${row.court}-${idx}`}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold">{row.court}</span>
+                        <span className={`ml-1.5 ${rowMetaTone}`}>{row.players.join(' / ')}</span>
+                      </div>
+                      <span className="font-extrabold tabular-nums shrink-0">{row.score}</span>
+                    </div>
+                  ));
+                })()}
+              </div>
+            )}
 
             <div className="flex items-center gap-2 pt-1">
               {matchDraft.id && (
@@ -646,6 +855,14 @@ export function MatchHistoryArchivedSeasonView({
                       </button>
                       <button
                         type="button"
+                        aria-label={`Remove ${p.name}`}
+                        onClick={() => handleRemovePlayer(p.playerId)}
+                        {...btnProps('destructive', 'sm', 'px-2.5 shrink-0')}
+                      >
+                        <Trash className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setEditingPlayerId(null)}
                         {...btnProps('secondary', 'sm', 'px-2.5 shrink-0')}
                       >
@@ -723,7 +940,7 @@ export function MatchHistoryArchivedSeasonView({
             <span>Copy Season Recap for Parents</span>
           </button>
 
-          {isWorkspaceOwner && onDeleteArchivedSeason && (
+          {canEdit && onDeleteArchivedSeason && (
             <div className="flex justify-center pt-1">
               {confirmDelete ? (
                 <div className="flex items-center gap-2">

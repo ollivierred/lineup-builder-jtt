@@ -21,6 +21,7 @@ import {
   getPlayerName,
   getShortCoachName,
   getTeamCoverageMetrics,
+  groupArchivedSeasonsByLabel,
   isLoggedByOtherCoach,
   isTeamInOffseason,
   isTeamInPracticeMode,
@@ -159,7 +160,7 @@ function getTeamDashboardStatus(
       const shortBy = Math.max(0, m.playableMinPlayers - m.inCount);
       statusLabel = `Short ${shortBy} Player${shortBy === 1 ? '' : 's'}`;
     } else if (isReady) {
-      statusLabel = m.isSplitHourPlayable ? 'Split Hr Ready' : 'Practice Ready';
+      statusLabel = m.isSplitHourPlayable ? 'Split Hr Ready' : 'Ready';
     } else if (m.pendingCount > 0) {
       statusLabel = `${m.pendingCount} Pending`;
       isPendingBadge = true;
@@ -167,7 +168,7 @@ function getTeamDashboardStatus(
       const openMatches = Math.max(1, m.totalMatches - m.filledMatches);
       statusLabel = `${openMatches} Open Court${openMatches === 1 ? '' : 's'}`;
     } else {
-      statusLabel = 'Practice Mode';
+      statusLabel = 'Open';
     }
   } else if (isLogged) {
     if (isLoggedByOtherCoach(loggedMatch, currentUserUid)) {
@@ -518,33 +519,28 @@ export function HomeTab({
         run: () => goSeasonHistory()
       };
     }
-    if (isWorkspaceOwner && (s.isShortPlayers || s.pendingCount > 0)) {
-      return {
-        label: 'Check-In',
-        run: () => goCheckInPlayers(s.team.id)
-      };
-    }
-    if (!isWorkspaceOwner && s.isShortPlayers) {
-      return {
-        label: 'Match Details',
-        run: () => openMatchDayInfoForTeam(s.team.id)
-      };
-    }
-    if (s.filledMatches < s.totalMatches || s.filledSlots < s.totalSlots) {
+    const isRollCallComplete = s.team.players.length > 0 && s.pendingCount === 0;
+    if (isRollCallComplete) {
       return {
         label: 'Lineup',
         run: () => goLineup(s.team.id)
       };
     }
-    if (!s.hasDetails) {
+    if (isWorkspaceOwner) {
+      return {
+        label: 'Check-In',
+        run: () => goCheckInPlayers(s.team.id)
+      };
+    }
+    if (s.isShortPlayers) {
       return {
         label: 'Match Details',
-        run: () => goMatchDetails(s.team.id)
+        run: () => openMatchDayInfoForTeam(s.team.id)
       };
     }
     return {
-      label: 'Matchday Scorecard',
-      run: () => goScorecard(s.team.id)
+      label: 'Lineup',
+      run: () => goLineup(s.team.id)
     };
   };
 
@@ -1219,7 +1215,7 @@ export function HomeTab({
                         }`}
                         style={s.isPractice ? undefined : { color: theme.accent400 }}
                       >
-                        {s.isOffseason ? 'Paused' : s.isPractice ? 'Practice' : tm.homeAway || 'Home'}
+                        {s.isOffseason ? 'Paused' : s.isPractice ? 'Matchplay' : tm.homeAway || 'Home'}
                       </span>
 
                       {(() => {
@@ -1473,8 +1469,26 @@ export function HomeTab({
       >
         <div className="flex-1 w-full max-w-6xl mx-auto px-6 xl:px-10 py-7 space-y-6 flex flex-col">
           {/* FEATURED ACTIVE TEAM HERO BANNER (SHARED VISUAL MOTIF) */}
+          {(() => {
+            const desktopHeroNextStep = getSmartNextStep(activeStatus);
+            const handleDesktopHeroActivate = (e?: ReactMouseEvent<HTMLElement>) => {
+              if (e && (e.target as HTMLElement | null)?.closest('button')) return;
+              desktopHeroNextStep.run();
+            };
+            return (
           <section
-            className="relative overflow-hidden rounded-[26px] border-2 p-6 xl:p-7 text-white shadow-[0_14px_30px_-10px_rgba(11,25,44,0.34)]"
+            role="button"
+            tabIndex={0}
+            aria-label={`Open ${desktopHeroNextStep.label} for ${activeTeam.name}`}
+            onClick={(e) => handleDesktopHeroActivate(e)}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleDesktopHeroActivate();
+              }
+            }}
+            className="relative overflow-hidden rounded-[26px] border-2 p-6 xl:p-7 text-white shadow-[0_14px_30px_-10px_rgba(11,25,44,0.34)] cursor-pointer transition-transform active:scale-[0.995]"
             style={{ background: activePalette.bg, borderColor: `${theme.accent400}B3` }}
           >
             <ConcentricArcs color={theme.accent400} />
@@ -1493,7 +1507,7 @@ export function HomeTab({
                     {activeStatus.isOffseason
                       ? 'Paused'
                       : activeStatus.isPractice
-                        ? 'Practice'
+                        ? 'Matchplay'
                         : m.homeAway || 'Home'}
                   </span>
                   {(() => {
@@ -1574,6 +1588,8 @@ export function HomeTab({
               </div>
             </div>
           </section>
+            );
+          })()}
 
           {/* 2-COLUMN DESKTOP WORKSPACE: ORDER OF PLAY + READINESS / SEASON */}
           <div className="grid grid-cols-12 gap-6 items-start flex-1">
@@ -1709,22 +1725,27 @@ export function HomeTab({
                 )}
                 {allArchivedSeasons.length > 0 &&
                   !activeStatus.isOffseason &&
-                  !activeStatus.isPractice && (
-                  <button
-                    type="button"
-                    onClick={() => (openPastSeasons ? openPastSeasons() : goSeasonHistory())}
-                    className={`w-full pt-2.5 border-t flex items-center justify-between text-xs font-bold hover:opacity-80 transition ${borderLineClass} ${subtleText}`}
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Archive className="w-3.5 h-3.5" />
-                      <span>
-                        {allArchivedSeasons.length}{' '}
-                        {allArchivedSeasons.length === 1 ? 'Past Season' : 'Past Seasons'}
-                      </span>
-                    </span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                  !activeStatus.isPractice && (() => {
+                    const seasonGroups = groupArchivedSeasonsByLabel(allArchivedSeasons);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => (openPastSeasons ? openPastSeasons() : goSeasonHistory())}
+                        className={`w-full pt-2.5 border-t flex items-center justify-between text-xs font-bold hover:opacity-80 transition ${borderLineClass} ${subtleText}`}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Archive className="w-3.5 h-3.5" />
+                          <span>
+                            {seasonGroups.length}{' '}
+                            {seasonGroups.length === 1 ? 'Past Season' : 'Past Seasons'} ·{' '}
+                            {allArchivedSeasons.length}{' '}
+                            {allArchivedSeasons.length === 1 ? 'team' : 'teams'}
+                          </span>
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    );
+                  })()}
               </div>
             </aside>
           </div>

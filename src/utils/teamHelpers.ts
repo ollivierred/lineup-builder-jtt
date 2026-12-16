@@ -1,16 +1,19 @@
+import { DEFAULT_MATCHPLAY_PRESET } from '../constants';
 import type {
   ArchivedPlayerSummary,
   ArchivedSeason,
+  ClubRosterMember,
   Court,
   CourtType,
   MatchHistoryEntry,
+  MatchplayPreset,
   Player,
   PlayerStats,
   SeasonRecord,
   Team,
   TimeSlot
 } from '../types';
-import { CLUB_PRACTICE_TEAM_ID, createCourt, createDefaultCourts, formatStandardPhone, uid } from './storage';
+import { CLUB_PRACTICE_TEAM_ID, MAX_CLUB_ROSTER, createCourt, createDefaultCourts, formatStandardPhone, sanitizeFirestoreId, uid } from './storage';
 
 export const getPlayerName = (team: Team, playerId: string): string => {
   if (!playerId) return '';
@@ -990,7 +993,7 @@ export interface MatchLoggerInfo {
 
 const RECENT_LOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-const normalizeMatchText = (value?: string): string =>
+export const normalizeMatchText = (value?: string): string =>
   String(value || '')
     .trim()
     .toLowerCase()
@@ -1288,19 +1291,183 @@ export const formatTeamLineupBlock = (team: Team): string => {
 export const hasRsvpLinkTag = (tpl: string): boolean =>
   /\[RSVP(?:\s+Link)?\]|\{RsvpLink\}/i.test(String(tpl || ''));
 
+const parseSimpleClockMins = (raw?: string | null): number | null => {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const m = clean.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+  if (!m) return null;
+  let hours = parseInt(m[1], 10);
+  const mins = m[2] ? parseInt(m[2], 10) : 0;
+  if (Number.isNaN(hours) || Number.isNaN(mins) || mins < 0 || mins > 59) return null;
+  const suffix = (m[3] || '').toLowerCase();
+  if (suffix === 'pm') {
+    if (hours < 1 || hours > 12) return null;
+    if (hours !== 12) hours += 12;
+  } else if (suffix === 'am') {
+    if (hours < 1 || hours > 12) return null;
+    if (hours === 12) hours = 0;
+  } else {
+    if (hours < 0 || hours > 23) return null;
+    if (hours >= 1 && hours <= 7) hours += 12;
+  }
+  return hours * 60 + mins;
+};
+
+const formatSimpleClockMins = (totalMins: number): string => {
+  const normalized = ((Math.round(totalMins) % 1440) + 1440) % 1440;
+  const hours24 = Math.floor(normalized / 60);
+  const mins = normalized % 60;
+  const hours12 = hours24 % 12 || 12;
+  const suffix = hours24 >= 12 ? 'PM' : 'AM';
+  return `${hours12}:${String(mins).padStart(2, '0')} ${suffix}`;
+};
+
+const extractSimpleStartClock = (raw?: string | null): string => {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  const direct = parseSimpleClockMins(clean);
+  if (direct != null) return formatSimpleClockMins(direct);
+  const rangeMatch = clean.match(/^(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*(am|pm)?$/i);
+  if (rangeMatch) {
+    const startCandidate = `${rangeMatch[1]}${rangeMatch[2] || rangeMatch[3] ? ` ${rangeMatch[2] || rangeMatch[3]}` : ''}`;
+    const mins = parseSimpleClockMins(startCandidate);
+    if (mins != null) return formatSimpleClockMins(mins);
+  }
+  return '';
+};
+
+const formatSimpleTimeRange = (start?: string | null, end?: string | null): string => {
+  const sClean = String(start || '').trim();
+  const eClean = String(end || '').trim();
+  if (!sClean && !eClean) return '';
+  if (!eClean) return sClean;
+  if (!sClean) return eClean;
+  const sMins = parseSimpleClockMins(sClean);
+  const eMins = parseSimpleClockMins(eClean);
+  if (sMins != null && eMins != null) {
+    const sFmt = formatSimpleClockMins(sMins);
+    const eFmt = formatSimpleClockMins(eMins);
+    if (sFmt.slice(-2) === eFmt.slice(-2)) {
+      return `${sFmt.slice(0, -3)} - ${eFmt}`;
+    }
+    return `${sFmt} - ${eFmt}`;
+  }
+  return `${sClean} - ${eClean}`;
+};
+
+const resolveMatchplayTemplateTimes = (
+  team: Team
+): {
+  start: string;
+  end: string;
+  roundCount: 1 | 2 | 3;
+  timeWindow: string;
+  warmup: string;
+  r1: string;
+  r2: string;
+  r3: string;
+} => {
+  const m = team.matchInfo;
+  const ciUpper = (m.checkInTime || '').trim().toUpperCase();
+  const dtUpper = (m.doublesTime || '').trim().toUpperCase();
+  const stUpper = (m.singlesTime || '').trim().toUpperCase();
+  const isLegacyDefault =
+    (ciUpper === '3:45 PM' && dtUpper === '4:00 PM' && stUpper === '5:00 PM') || ciUpper === '2:45 PM';
+  const roundCount: 1 | 2 | 3 = m.roundCount === 1 ? 1 : m.roundCount === 2 ? 2 : 3;
+
+  const warmup = isLegacyDefault ? '3:00 PM' : (m.checkInTime || '').trim();
+  const r1 = isLegacyDefault ? '3:30 PM' : (m.doublesTime || '').trim() || '3:30 PM';
+  const r2 = isLegacyDefault ? '4:00 PM' : (m.singlesTime || '').trim() || '4:00 PM';
+
+  const explicitR3 = isLegacyDefault
+    ? ''
+    : team.courts
+        .find((c) => c.timeSlot === '3rd Hr' && typeof c.roundTime === 'string' && c.roundTime.trim())
+        ?.roundTime?.trim() || '';
+
+  const r1Mins = parseSimpleClockMins(r1);
+  const r2Mins = parseSimpleClockMins(r2);
+  let gap = 30;
+  if (r1Mins != null && r2Mins != null) {
+    const diff = r2Mins - r1Mins;
+    if (diff >= 15 && diff <= 90) gap = diff;
+  }
+
+  let finalR1 = r1;
+  let finalR2 = r2;
+  let finalR3 = explicitR3 || (r2Mins != null ? formatSimpleClockMins(r2Mins + gap) : '4:30 PM');
+
+  const explicitStart = (m.startTime || '').trim();
+  const explicitEnd = (m.endTime || '').trim();
+  const explicitStartMins = parseSimpleClockMins(explicitStart);
+  const explicitEndMins = parseSimpleClockMins(explicitEnd);
+
+  if (explicitStartMins != null && explicitEndMins != null && explicitEndMins > explicitStartMins) {
+    const totalMins = explicitEndMins - explicitStartMins;
+    const warmupOffset = warmup
+      ? totalMins >= 90
+        ? 30
+        : totalMins >= 45
+          ? 15
+          : 0
+      : 0;
+    const playStartMins = explicitStartMins + warmupOffset;
+    const playSpan = Math.max(15, explicitEndMins - playStartMins);
+    const roundStep = Math.max(15, Math.round(playSpan / roundCount / 5) * 5);
+    finalR1 = formatSimpleClockMins(playStartMins);
+    finalR2 = formatSimpleClockMins(playStartMins + roundStep);
+    finalR3 = formatSimpleClockMins(playStartMins + roundStep * 2);
+  }
+
+  const lastRoundTime = roundCount === 1 ? finalR1 : roundCount === 2 ? finalR2 : finalR3;
+  const lastRoundMins = parseSimpleClockMins(lastRoundTime);
+  const derivedStart = extractSimpleStartClock(warmup) || extractSimpleStartClock(finalR1) || '3:00 PM';
+  const derivedEnd = lastRoundMins != null ? formatSimpleClockMins(lastRoundMins + gap) : '5:00 PM';
+
+  const start = explicitStart || derivedStart;
+  const end = explicitEnd || derivedEnd;
+  const timeWindow = formatSimpleTimeRange(start, end);
+
+  return { start, end, roundCount, timeWindow, warmup, r1: finalR1, r2: finalR2, r3: finalR3 };
+};
+
 export const applyTemplateTags = (tpl: string, team: Team, rsvpUrl?: string): string => {
   const m = team.matchInfo;
+  const isPractice = isTeamInPracticeMode(team);
   const pendingPlayers = team.players.filter((p) => p.status === 'pending');
   const pending = pendingPlayers.map((p) => p.name).join('\n') || 'None';
   const subPlayers = getUnassignedAvailablePlayers(team);
   const subs = subPlayers.map((p) => p.name).join('\n') || 'None';
   const cleanRsvpUrl = (rsvpUrl || '').trim();
+  const cleanLocation = (m.location || '').trim();
+  const mpTimes = resolveMatchplayTemplateTimes(team);
+  const activeRoundParts = [
+    `R1 ${mpTimes.r1}`,
+    ...(mpTimes.roundCount >= 2 ? [`R2 ${mpTimes.r2}`] : []),
+    ...(mpTimes.roundCount >= 3 ? [`R3 ${mpTimes.r3}`] : [])
+  ];
+  const roundsSummary = activeRoundParts.join(' · ');
+  const scheduleSummary = [
+    ...(mpTimes.warmup ? [`${mpTimes.warmup} Warmup`] : []),
+    ...activeRoundParts
+  ].join(', ');
 
   let text = String(tpl || '').replace(/\r\n/g, '\n');
 
   // If there are no subs, cleanly omit the default "Matchplay / Subs" block so there's no empty section
   if (subPlayers.length === 0) {
     text = text.replace(/\n{0,2}Matchplay \/ Subs:?\s*\n(?:\[Subs\]|\{Subs\})(?=\n|$)/i, '');
+  }
+
+  // Omit blank Location, Time, or Warmup label lines cleanly when empty in Matchplay templates
+  if (isPractice && !cleanLocation) {
+    text = text.replace(/(?:^|\n)[ \t]*Location:[ \t]*(?:\[Location\]|\{Location\})[ \t]*(?=\n|$)/gi, '');
+  }
+  if (!mpTimes.timeWindow) {
+    text = text.replace(/(?:^|\n)[ \t]*Time:[ \t]*(?:\[Time\]|\{Time\})[ \t]*(?=\n|$)/gi, '');
+  }
+  if (!mpTimes.warmup) {
+    text = text.replace(/(?:^|\n)[ \t]*Warmup:[ \t]*(?:\[Warmup\]|\{Warmup\})[ \t]*(?=\n|$)/gi, '');
   }
 
   // If no RSVP link is active, cleanly omit standalone link cue lines and adapt link-dependent phrasing
@@ -1316,15 +1483,26 @@ export const applyTemplateTags = (tpl: string, team: Team, rsvpUrl?: string): st
       );
   }
 
-  const opponentFallback = isTeamInPracticeMode(team) ? 'Practice Match Play' : 'Opponent';
+  const sessionFallback = 'Club Matchplay';
+  const opponentFallback = isPractice ? 'Practice Match Play' : 'Opponent';
 
   return text
     .replace(/\[Team\]|\{Team\}/g, team.name || 'My JTT Team')
     .replace(/\[Date\]|\{Date\}/g, m.date || 'TBD')
+    .replace(/\[Session\]|\{Session\}/gi, m.opponent.trim() || sessionFallback)
     .replace(/\[Opponent\]|\{Opponent\}/g, m.opponent.trim() || opponentFallback)
-    .replace(/\[Location\]|\{Location\}/g, m.location || 'TBD')
+    .replace(/\[Location\]|\{Location\}/g, cleanLocation || (isPractice ? '' : 'TBD'))
     .replace(/\[Home\/Away\]|\{HomeAway\}/g, m.homeAway || 'Home')
     .replace(/\[Check-In\]|\{CheckInTime\}/g, m.checkInTime || 'TBD')
+    .replace(/\[Time\]|\{Time\}/gi, mpTimes.timeWindow)
+    .replace(/\[Start\]|\{Start\}/gi, mpTimes.start)
+    .replace(/\[End\]|\{End\}/gi, mpTimes.end)
+    .replace(/\[Warmup\]|\{Warmup\}/gi, mpTimes.warmup)
+    .replace(/\[Rounds\]|\{Rounds\}/gi, roundsSummary)
+    .replace(/\[Schedule\]|\{Schedule\}/gi, scheduleSummary)
+    .replace(/\[R1\]|\{R1\}/gi, mpTimes.r1)
+    .replace(/\[R2\]|\{R2\}/gi, mpTimes.r2)
+    .replace(/\[R3\]|\{R3\}/gi, mpTimes.r3)
     .replace(/\[Doubles\]|\{DoublesTime\}/g, m.doublesTime || 'TBD')
     .replace(/\[Singles\]|\{SinglesTime\}/g, m.singlesTime || 'TBD')
     .replace(/\{PendingList\}/g, pending)
@@ -1639,14 +1817,99 @@ export const isTeamInPracticeMode = (team: Team | null | undefined): boolean =>
   team?.seasonStatus === 'practice' || team?.id === CLUB_PRACTICE_TEAM_ID;
 
 /**
- * Builds or refreshes the unified club-wide Practice Mode session by combining all
- * JTT team rosters into a single deduplicated player pool with subtle previous-squad tags.
- * Preserves existing practice match details, courts, RSVP poll, per-player statuses,
- * and any guest players added directly during Practice Mode.
+ * Merges a list of players (from any JTT team or Matchplay session) into the shared
+ * workspace-level Club Roster, preserving and deduplicating parent phone numbers
+ * so player contacts survive season archiving and JTT/Matchplay switches.
+ */
+export const upsertPlayersIntoClubRoster = (
+  existing: ClubRosterMember[] | undefined,
+  players: Player[],
+  defaultSquad?: string
+): ClubRosterMember[] => {
+  const byName = new Map<string, ClubRosterMember>();
+  const order: string[] = [];
+
+  (existing || []).forEach((member) => {
+    const cleanName = String(member.name || '').trim().slice(0, 100);
+    if (!cleanName) return;
+    const key = normalizeMatchText(cleanName);
+    if (!key) return;
+    const phones = normalizePlayerPhones([
+      ...(member.parentPhone ? [member.parentPhone] : []),
+      ...(member.parentPhones || [])
+    ]);
+    const parentPhone = phones[0] || '';
+    byName.set(key, {
+      id: sanitizeFirestoreId(member.id, 'club'),
+      name: cleanName,
+      gender: member.gender === 'M' || member.gender === 'F' ? member.gender : '',
+      ...(parentPhone ? { parentPhone } : {}),
+      ...(phones.length > 1 ? { parentPhones: phones } : {}),
+      ...(member.defaultSquad?.trim() ? { defaultSquad: member.defaultSquad.trim().slice(0, 60) } : {})
+    });
+    order.push(key);
+  });
+
+  const cleanDefaultSquad = String(defaultSquad || '').trim().slice(0, 60);
+
+  players.forEach((p) => {
+    const cleanName = String(p.name || '').trim().slice(0, 100);
+    if (!cleanName) return;
+    const key = normalizeMatchText(cleanName);
+    if (!key) return;
+    const srcPhones = getPlayerPhones(p);
+    const prev = byName.get(key);
+    const squadCandidate =
+      cleanDefaultSquad ||
+      (p.squadTag && p.squadTag !== 'Guest' ? p.squadTag.trim().slice(0, 60) : '');
+
+    if (prev) {
+      const mergedPhones = normalizePlayerPhones([
+        ...(prev.parentPhone ? [prev.parentPhone] : []),
+        ...(prev.parentPhones || []),
+        ...srcPhones
+      ]);
+      const parentPhone = mergedPhones[0] || '';
+      byName.set(key, {
+        ...prev,
+        name: cleanName,
+        gender: p.gender === 'M' || p.gender === 'F' ? p.gender : prev.gender,
+        ...(parentPhone ? { parentPhone } : {}),
+        ...(mergedPhones.length > 1 ? { parentPhones: mergedPhones } : {}),
+        ...(squadCandidate || prev.defaultSquad
+          ? { defaultSquad: squadCandidate || prev.defaultSquad }
+          : {})
+      });
+    } else {
+      const parentPhone = srcPhones[0] || '';
+      byName.set(key, {
+        id: sanitizeFirestoreId(p.id, 'club'),
+        name: cleanName,
+        gender: p.gender === 'M' || p.gender === 'F' ? p.gender : '',
+        ...(parentPhone ? { parentPhone } : {}),
+        ...(srcPhones.length > 1 ? { parentPhones: srcPhones } : {}),
+        ...(squadCandidate ? { defaultSquad: squadCandidate } : {})
+      });
+      order.push(key);
+    }
+  });
+
+  return order
+    .map((k) => byName.get(k)!)
+    .slice(0, MAX_CLUB_ROSTER);
+};
+
+/**
+ * Builds or refreshes the unified club-wide Matchplay (Practice) session by combining all
+ * active JTT team rosters AND the shared Club Roster into a single deduplicated player pool.
+ * Preserves existing matchplay details, courts, RSVP poll, per-player statuses,
+ * and applies saved MatchplayPreset defaults for brand-new sessions.
  */
 export const buildClubPracticeSession = (
   teams: Team[],
-  existing?: Team | null
+  existing?: Team | null,
+  clubRoster?: ClubRosterMember[],
+  preset?: MatchplayPreset
 ): Team => {
   const existingById = new Map<string, Player>();
   const existingByName = new Map<string, Player>();
@@ -1663,70 +1926,101 @@ export const buildClubPracticeSession = (
   const usedIds = new Set<string>();
   const matchedExistingIds = new Set<string>();
 
+  const addSourcePlayer = (
+    src: { id?: string; name: string; gender: string; phones: string[] },
+    squadLabel: string
+  ) => {
+    const cleanName = String(src.name || '').trim() || 'Player';
+    const nameKey = normalizeMatchText(cleanName) || src.id || uid('pp');
+    const existingEntry = mergedByName.get(nameKey);
+
+    if (existingEntry) {
+      if (squadLabel && !existingEntry.tags.includes(squadLabel)) {
+        existingEntry.tags.push(squadLabel);
+      }
+      if (!existingEntry.player.gender && src.gender) {
+        existingEntry.player.gender = src.gender;
+      }
+      existingEntry.phones = normalizePlayerPhones([
+        ...existingEntry.phones,
+        ...src.phones
+      ]);
+      return;
+    }
+
+    const prevPracticePlayer = (src.id ? existingById.get(src.id) : undefined) || existingByName.get(nameKey);
+    if (prevPracticePlayer) {
+      matchedExistingIds.add(prevPracticePlayer.id);
+    }
+
+    let resolvedId = prevPracticePlayer?.id || src.id || uid('pp');
+    if (usedIds.has(resolvedId)) {
+      resolvedId = uid('pp');
+    }
+    usedIds.add(resolvedId);
+
+    const status = prevPracticePlayer ? prevPracticePlayer.status : 'pending';
+    const phones = normalizePlayerPhones([
+      ...src.phones,
+      ...(prevPracticePlayer ? getPlayerPhones(prevPracticePlayer) : [])
+    ]);
+
+    const nextPlayer: Player = {
+      id: resolvedId,
+      name: cleanName,
+      gender: src.gender || prevPracticePlayer?.gender || '',
+      status,
+      available: status === 'in',
+      ...(prevPracticePlayer?.availabilityWindow && status === 'in'
+        ? { availabilityWindow: prevPracticePlayer.availabilityWindow }
+        : {}),
+      ...(prevPracticePlayer?.rsvpNote ? { rsvpNote: prevPracticePlayer.rsvpNote } : {}),
+      ...(prevPracticePlayer?.rsvpUpdatedAtMs
+        ? { rsvpUpdatedAtMs: prevPracticePlayer.rsvpUpdatedAtMs }
+        : {}),
+      ...(prevPracticePlayer?.practicePool
+        ? { practicePool: prevPracticePlayer.practicePool }
+        : {})
+    };
+
+    mergedByName.set(nameKey, {
+      player: nextPlayer,
+      tags: squadLabel ? [squadLabel] : [],
+      phones
+    });
+    mergedOrder.push(nameKey);
+  };
+
   teams.forEach((team) => {
     const cleanTeamName = String(team.name || '').trim().slice(0, 32);
     team.players.forEach((srcPlayer) => {
-      const cleanName = String(srcPlayer.name || '').trim() || 'Player';
-      const nameKey = normalizeMatchText(cleanName) || srcPlayer.id;
-      const srcPhones = getPlayerPhones(srcPlayer);
-      const existingEntry = mergedByName.get(nameKey);
-
-      if (existingEntry) {
-        if (cleanTeamName && !existingEntry.tags.includes(cleanTeamName)) {
-          existingEntry.tags.push(cleanTeamName);
-        }
-        if (!existingEntry.player.gender && srcPlayer.gender) {
-          existingEntry.player.gender = srcPlayer.gender;
-        }
-        existingEntry.phones = normalizePlayerPhones([
-          ...existingEntry.phones,
-          ...srcPhones
-        ]);
-        return;
-      }
-
-      const prevPracticePlayer = existingById.get(srcPlayer.id) || existingByName.get(nameKey);
-      if (prevPracticePlayer) {
-        matchedExistingIds.add(prevPracticePlayer.id);
-      }
-
-      let resolvedId = prevPracticePlayer?.id || srcPlayer.id || uid('pp');
-      if (usedIds.has(resolvedId)) {
-        resolvedId = uid('pp');
-      }
-      usedIds.add(resolvedId);
-
-      const status = prevPracticePlayer ? prevPracticePlayer.status : 'pending';
-      const phones = normalizePlayerPhones([
-        ...srcPhones,
-        ...(prevPracticePlayer ? getPlayerPhones(prevPracticePlayer) : [])
-      ]);
-
-      const nextPlayer: Player = {
-        id: resolvedId,
-        name: cleanName,
-        gender: srcPlayer.gender || prevPracticePlayer?.gender || '',
-        status,
-        available: status === 'in',
-        ...(prevPracticePlayer?.availabilityWindow && status === 'in'
-          ? { availabilityWindow: prevPracticePlayer.availabilityWindow }
-          : {}),
-        ...(prevPracticePlayer?.rsvpNote ? { rsvpNote: prevPracticePlayer.rsvpNote } : {}),
-        ...(prevPracticePlayer?.rsvpUpdatedAtMs
-          ? { rsvpUpdatedAtMs: prevPracticePlayer.rsvpUpdatedAtMs }
-          : {}),
-        ...(prevPracticePlayer?.practicePool
-          ? { practicePool: prevPracticePlayer.practicePool }
-          : {})
-      };
-
-      mergedByName.set(nameKey, {
-        player: nextPlayer,
-        tags: cleanTeamName ? [cleanTeamName] : [],
-        phones
-      });
-      mergedOrder.push(nameKey);
+      addSourcePlayer(
+        {
+          id: srcPlayer.id,
+          name: srcPlayer.name,
+          gender: srcPlayer.gender,
+          phones: getPlayerPhones(srcPlayer)
+        },
+        cleanTeamName
+      );
     });
+  });
+
+  // Also include shared Club Roster members so Matchplay works even when 0 JTT teams are active
+  (clubRoster || []).forEach((member) => {
+    const phones = normalizePlayerPhones([
+      ...(member.parentPhone ? [member.parentPhone] : []),
+      ...(member.parentPhones || [])
+    ]);
+    addSourcePlayer(
+      {
+        id: member.id,
+        name: member.name,
+        gender: member.gender,
+        phones
+      },
+      (member.defaultSquad || '').trim().slice(0, 32)
+    );
   });
 
   const combinedPlayers: Player[] = mergedOrder.map((key) => {
@@ -1741,7 +2035,7 @@ export const buildClubPracticeSession = (
     };
   });
 
-  // Preserve guest/extra players added directly in Practice Mode
+  // Preserve guest/extra players added directly in Matchplay Mode
   (existing?.players || []).forEach((p) => {
     if (matchedExistingIds.has(p.id)) return;
     const nameKey = normalizeMatchText(p.name);
@@ -1775,25 +2069,32 @@ export const buildClubPracticeSession = (
     ((existingCi === '3:45 PM' && existingDt === '4:00 PM' && existingSt === '5:00 PM') ||
       existingCi === '2:45 PM');
 
+  const effectivePreset = preset || DEFAULT_MATCHPLAY_PRESET;
   const matchInfo = existingInfo
     ? {
         ...existingInfo,
         ...(isLegacyJttTimes
           ? {
-              checkInTime: '3:00 PM',
-              doublesTime: '3:30 PM',
-              singlesTime: '4:00 PM'
+              checkInTime: effectivePreset.warmupTime || '3:00 PM',
+              doublesTime: effectivePreset.r1Time || '3:30 PM',
+              singlesTime: effectivePreset.r2Time || '4:00 PM'
             }
           : {})
       }
     : {
         date: '',
-        opponent: '',
-        location: fallbackTeam?.matchInfo?.location || '',
+        opponent: effectivePreset.sessionLabel || '',
+        location: effectivePreset.location || fallbackTeam?.matchInfo?.location || '',
         homeAway: 'Home' as const,
-        checkInTime: '3:00 PM',
-        doublesTime: '3:30 PM',
-        singlesTime: '4:00 PM',
+        checkInTime: effectivePreset.warmupTime ?? '3:00 PM',
+        doublesTime: effectivePreset.r1Time || '3:30 PM',
+        singlesTime: effectivePreset.r2Time || '4:00 PM',
+        startTime: effectivePreset.startTime || '3:00 PM',
+        endTime: effectivePreset.endTime || '5:00 PM',
+        roundCount:
+          effectivePreset.roundCount === 1 || effectivePreset.roundCount === 2 || effectivePreset.roundCount === 3
+            ? effectivePreset.roundCount
+            : 3,
         locked: false,
         lineupLocked: false
       };
@@ -1805,10 +2106,10 @@ export const buildClubPracticeSession = (
           const upgradedRoundTime =
             isLegacyJttTimes && shaped.roundTime
               ? shaped.timeSlot === '3rd Hr'
-                ? '4:30 PM'
+                ? effectivePreset.r3Time || '4:30 PM'
                 : shaped.timeSlot === '2nd Hr'
-                  ? '4:00 PM'
-                  : '3:30 PM'
+                  ? effectivePreset.r2Time || '4:00 PM'
+                  : effectivePreset.r1Time || '3:30 PM'
               : shaped.roundTime;
           return {
             ...shaped,
@@ -2109,6 +2410,64 @@ export const getMergedArchivedSeasons = (
     const tb = Date.parse(b.archivedAt || '');
     return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
   });
+};
+
+export interface ArchivedSeasonGroup {
+  key: string;
+  label: string;
+  archivedAt: string;
+  totalMatches: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  teams: ArchivedSeason[];
+}
+
+export const groupArchivedSeasonsByLabel = (
+  seasons: ArchivedSeason[]
+): ArchivedSeasonGroup[] => {
+  const byKey = new Map<string, ArchivedSeasonGroup>();
+
+  (seasons || []).forEach((s) => {
+    if (!s || !s.id) return;
+    const rawLabel = (s.label || '').trim() || 'Past Season';
+    const key = rawLabel.toLowerCase().replace(/\s+/g, ' ');
+    let group = byKey.get(key);
+    if (!group) {
+      group = {
+        key,
+        label: rawLabel,
+        archivedAt: s.archivedAt || '',
+        totalMatches: 0,
+        wins: 0,
+        losses: 0,
+        ties: 0,
+        teams: []
+      };
+      byKey.set(key, group);
+    }
+    group.teams.push(s);
+    group.totalMatches += s.record?.total ?? (s.matches?.length || 0);
+    group.wins += s.record?.wins || 0;
+    group.losses += s.record?.losses || 0;
+    group.ties += s.record?.ties || 0;
+    const curTs = Date.parse(group.archivedAt || '');
+    const nextTs = Date.parse(s.archivedAt || '');
+    if (Number.isFinite(nextTs) && (!Number.isFinite(curTs) || nextTs > curTs)) {
+      group.archivedAt = s.archivedAt;
+    }
+  });
+
+  const groups = Array.from(byKey.values());
+  groups.forEach((g) => {
+    g.teams.sort((a, b) => (a.teamName || '').localeCompare(b.teamName || ''));
+  });
+  groups.sort((a, b) => {
+    const ta = Date.parse(a.archivedAt || '');
+    const tb = Date.parse(b.archivedAt || '');
+    return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+  });
+  return groups;
 };
 
 export const buildSeasonWrapUpText = (teamName: string, season: ArchivedSeason): string => {

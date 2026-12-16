@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type {
   AppTheme,
@@ -12,12 +12,10 @@ import type {
 } from '../../types';
 import { pruneDeletedHistory, uid } from '../../utils/storage';
 import {
-  buildSeasonWrapUpText,
   computeSeasonRecord,
-  formatArchivedSeasonDate,
   formatLoggedAttribution,
-  getDefaultSeasonLabel,
   getMergedArchivedSeasons,
+  groupArchivedSeasonsByLabel,
   isTeamInOffseason,
   isTeamInPracticeMode
 } from '../../utils/teamHelpers';
@@ -25,13 +23,13 @@ import {
   Archive,
   Check,
   ChevronRight,
-  Copy,
   Plus,
   Sparkles,
   Trash,
   Upload,
   X
 } from '../Icons';
+import { ArchivedSeasonsList } from '../history/ArchivedSeasonsList';
 import { MatchHistoryArchivedSeasonView } from '../history/MatchHistoryArchivedSeasonView';
 import { MatchHistoryDetailView } from '../history/MatchHistoryDetailView';
 import { MatchHistoryEditDetailsView } from '../history/MatchHistoryEditDetailsView';
@@ -50,7 +48,9 @@ import {
 import { EditMatchModal } from './EditMatchModal';
 import { SwipeableHistoryRow } from './SwipeableHistoryRow';
 
-const TennisLinkImportScreen = lazy(() =>
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+
+const TennisLinkImportScreen = lazyWithRetry(() =>
   import('../TennisLinkImportScreen').then((m) => ({ default: m.TennisLinkImportScreen }))
 );
 
@@ -60,7 +60,12 @@ type HistoryScreen =
   | { type: 'edit-details'; matchId: string }
   | { type: 'edit-lineup'; matchId: string }
   | { type: 'player'; playerId: string }
-  | { type: 'archived-season'; seasonId: string; initialScreen?: 'detail' | 'import' }
+  | {
+      type: 'archived-season';
+      seasonId: string;
+      initialScreen?: 'detail' | 'import';
+      editUnlocked?: boolean;
+    }
   | { type: 'import' }
   | { type: 'trash' };
 
@@ -131,7 +136,7 @@ export function ExportHistorySection({
   theme,
   ui
 }: ExportHistorySectionProps) {
-  const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
+  const { cardSurface, mutedSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
 
   const groupCardBg = `border shadow-sm ${cardSurface}`;
   const rowMetaTone = subtleText;
@@ -162,15 +167,10 @@ export function ExportHistorySection({
   const [draftAvailableIds, setDraftAvailableIds] = useState<string[]>([]);
   const [customCourtKeys, setCustomCourtKeys] = useState<Record<string, boolean>>({});
 
-  const [isAddingPastTeam, setIsAddingPastTeam] = useState(false);
-  const [newPastTeamName, setNewPastTeamName] = useState('');
-  const [newPastSeasonLabel, setNewPastSeasonLabel] = useState('');
-
   useEffect(() => {
     setScreen({ type: 'overview' });
     setOpenSwipeMatchId(null);
     setIsAddingPastMatch(false);
-    setIsAddingPastTeam(false);
     setConfirmRemoveMatchId(null);
     setInlinePlayerEdit(null);
     setIsSelectingMatches(false);
@@ -196,6 +196,10 @@ export function ExportHistorySection({
   const archivedSeasons = useMemo(
     () => getMergedArchivedSeasons(workspaceArchivedSeasons, teams),
     [workspaceArchivedSeasons, teams]
+  );
+  const archivedSeasonGroups = useMemo(
+    () => groupArchivedSeasonsByLabel(archivedSeasons),
+    [archivedSeasons]
   );
   const currentWeekMatchId = loggedMatchByTeamId?.[activeTeam.id]?.id || null;
   const seasonRecord = useMemo(() => computeSeasonRecord(activeTeam), [activeTeam]);
@@ -698,7 +702,7 @@ export function ExportHistorySection({
     if (season) {
       return renderDrilldownShell(
         <MatchHistoryArchivedSeasonView
-          key={`${season.id}-${screen.initialScreen || 'detail'}`}
+          key={`${season.id}-${screen.initialScreen || 'detail'}-${screen.editUnlocked ? 'edit' : 'view'}`}
           teamName={season.teamName || activeTeam.name}
           season={season}
           isWorkspaceOwner={isWorkspaceOwner}
@@ -708,6 +712,7 @@ export function ExportHistorySection({
           onDeleteArchivedSeason={onDeleteArchivedSeason}
           showToast={showToast}
           initialScreen={screen.initialScreen || 'detail'}
+          initialEditUnlocked={Boolean(screen.editUnlocked)}
           scrollMode="page"
           isDarkMode={isDarkMode}
           theme={theme}
@@ -1100,156 +1105,44 @@ export function ExportHistorySection({
               )}
             </div>
 
-            {/* PAST SEASONS (TAP FOR FULL ARCHIVED SEASON DETAIL) */}
-            {!isSelectingMatches &&
-              (archivedSeasons.length > 0 || (isWorkspaceOwner && onCreateArchivedSeason)) && (
-                <div className={`pt-3 border-t ${borderLineClass} space-y-2 shrink-0`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Archive className={`w-4 h-4 shrink-0 ${subtleText}`} />
-                      <span className="text-xs font-extrabold tracking-wide">
-                        Past Seasons ({archivedSeasons.length})
-                      </span>
-                    </div>
-                    {isWorkspaceOwner && onCreateArchivedSeason ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewPastTeamName('');
-                          setNewPastSeasonLabel(
-                            archivedSeasons[0]?.label || getDefaultSeasonLabel()
-                          );
-                          setIsAddingPastTeam((v) => !v);
-                        }}
-                        className={`text-xs font-extrabold inline-flex items-center gap-1 ${
-                          isDarkMode ? 'text-[#C4E62D]' : 'text-[#0B192C]'
-                        }`}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Past Team</span>
-                      </button>
-                    ) : (
-                      <span className={`text-[11px] ${subtleText}`}>Tap for full archive</span>
-                    )}
+            {/* PAST SEASONS (1 SEASON -> N ARCHIVED TEAMS) */}
+            {!isSelectingMatches && archivedSeasonGroups.length > 0 && (
+              <div className={`pt-3 border-t ${borderLineClass} space-y-2.5 shrink-0`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Archive className={`w-4 h-4 shrink-0 ${subtleText}`} />
+                    <span className="text-xs font-extrabold tracking-wide">
+                      Past Seasons ({archivedSeasonGroups.length})
+                    </span>
                   </div>
-
-                  {isWorkspaceOwner && onCreateArchivedSeason && isAddingPastTeam && (
-                    <div
-                      className={`rounded-xl p-3 border space-y-2.5 ${mutedSurface} ${dividerClass}`}
-                    >
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          maxLength={60}
-                          value={newPastTeamName}
-                          onChange={(e) => setNewPastTeamName(e.target.value)}
-                          placeholder="Team name (e.g., 12U Aces)"
-                          autoFocus
-                          className={`w-full h-9 px-3 rounded-lg border text-xs font-semibold ${inputSurface}`}
-                        />
-                        <input
-                          type="text"
-                          maxLength={60}
-                          value={newPastSeasonLabel}
-                          onChange={(e) => setNewPastSeasonLabel(e.target.value)}
-                          placeholder="Season (e.g., Winter 2026)"
-                          className={`w-full h-9 px-3 rounded-lg border text-xs font-semibold ${inputSurface}`}
-                        />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={!newPastTeamName.trim()}
-                          onClick={() => {
-                            const created = onCreateArchivedSeason(
-                              newPastTeamName.trim(),
-                              newPastSeasonLabel.trim() || getDefaultSeasonLabel()
-                            );
-                            if (created) {
-                              setIsAddingPastTeam(false);
-                              setNewPastTeamName('');
-                              setScreen({
-                                type: 'archived-season',
-                                seasonId: created.id,
-                                initialScreen: 'import'
-                              });
-                            }
-                          }}
-                          {...btnProps('primary', 'sm', 'flex-1 disabled:opacity-50')}
-                        >
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>Create &amp; Import Screenshots</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setIsAddingPastTeam(false)}
-                          {...btnProps('secondary', 'sm', 'px-3 shrink-0')}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {archivedSeasons.length > 0 && (
-                    <div className={`rounded-xl border overflow-hidden divide-y ${mutedSurface} ${dividerClass}`}>
-                      {archivedSeasons.map((season) => {
-                        const { wins, losses, ties, total } = season.record;
-                        const recStr =
-                          wins + losses + ties > 0
-                            ? `${wins}-${losses}${ties > 0 ? `-${ties}` : ''}`
-                            : `${total} logged`;
-                        const archivedDate = formatArchivedSeasonDate(season.archivedAt);
-                        return (
-                          <div
-                            key={season.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setScreen({ type: 'archived-season', seasonId: season.id })
-                              }
-                              className="min-w-0 min-h-[44px] flex-1 flex items-center justify-between gap-2 text-left"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="text-sm font-extrabold truncate">
-                                    {season.teamName
-                                      ? `${season.teamName} — ${season.label}`
-                                      : season.label}
-                                  </span>
-                                  <span className={`text-xs font-extrabold tabular-nums ${subtleText}`}>
-                                    {recStr}
-                                  </span>
-                                </div>
-                                <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
-                                  {total} {total === 1 ? 'match' : 'matches'}
-                                  {archivedDate ? ` · Archived ${archivedDate}` : ''}
-                                </div>
-                              </div>
-                              <ChevronRight className={`w-4 h-4 shrink-0 ${subtleText}`} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                copyPlainText(
-                                  buildSeasonWrapUpText(season.teamName || activeTeam.name, season),
-                                  'Season recap'
-                                )
-                              }
-                              {...btnProps('secondary', 'sm', 'min-h-[36px] px-2.5 shrink-0')}
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                              <span>Recap</span>
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <span className={`text-[11px] ${subtleText}`}>Tap a team for stats</span>
                 </div>
-              )}
+
+                <ArchivedSeasonsList
+                  archivedSeasons={archivedSeasons}
+                  isWorkspaceOwner={isWorkspaceOwner}
+                  fallbackTeamName={activeTeam.name}
+                  onSelectTeam={(season, opts) =>
+                    setScreen({
+                      type: 'archived-season',
+                      seasonId: season.id,
+                      initialScreen: opts.initialScreen,
+                      editUnlocked: opts.editUnlocked
+                    })
+                  }
+                  onCopyRecap={(text, label) => copyPlainText(text, label)}
+                  onCreateArchivedSeason={onCreateArchivedSeason}
+                  onUpdateArchivedSeason={onUpdateArchivedSeason}
+                  showToast={showToast}
+                  isDarkMode={isDarkMode}
+                  ui={ui}
+                  cardClassName={`border ${mutedSurface}`}
+                  divideClassName={dividerClass}
+                  rowMetaTone={subtleText}
+                  compact
+                />
+              </div>
+            )}
 
             {/* FOOTER ACTIONS: ARCHIVE SEASON + RECENTLY DELETED (HEAD COACH) */}
             {!isSelectingMatches &&

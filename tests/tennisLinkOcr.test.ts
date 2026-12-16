@@ -235,4 +235,59 @@ describe('tennisLinkOcr pure parsing core', () => {
     expect(parsed.ourTotalGames).toBe('14');
     expect(parsed.oppTotalGames).toBe('11');
   });
+
+  it('overrides a clipped Total Team Score Games row with the exact court sum and uses unmasked Team ID when roster is empty', () => {
+    const lines: OcrRawLine[] = [
+      makeLine(20, [
+        { x: 16, text: 'Hilltop High [Team ID:******] Vs. River City Strikers [Team ID:4043530441]' }
+      ]),
+      makeLine(48, [
+        { x: 16, text: 'Date Scheduled: 11/22/2026 4:00 PM  Date Match Played: 11/22/2026' }
+      ]),
+      makeLine(74, [{ x: 16, text: 'Match Win Criteria: Games won' }]),
+      makeLine(104, [
+        { x: COL.winner, text: 'Winner' },
+        { x: COL.home, text: 'Hilltop High*' },
+        { x: COL.assign1, text: 'Assign' },
+        { x: COL.away, text: 'River City Strikers' },
+        { x: COL.assign2, text: 'Assign' },
+        { x: COL.score, text: 'Winning Team Score' },
+        { x: COL.result, text: 'Result' }
+      ]),
+      makeLine(152, [
+        { x: COL.winner, text: 'Hilltop High is the Winner' },
+        { x: COL.home, text: 'Opp One' },
+        { x: COL.away, text: 'Riley Brooks' },
+        { x: COL.score, text: '8-5' },
+        { x: COL.result, text: 'Completed' }
+      ]),
+      makeLine(204, [
+        { x: COL.winner, text: 'River City Strikers is the Winner' },
+        { x: COL.home, text: 'Opp Two' },
+        { x: COL.away, text: 'Morgan Ellis' },
+        { x: COL.score, text: '8-4' },
+        { x: COL.result, text: 'Completed' }
+      ]),
+      makeLine(260, [{ x: 16, text: 'Total Team Score:' }]),
+      // Simulate bottom-cropped OCR misread ("12" misread as "72")
+      makeLine(288, [{ x: 16, text: 'Games 72 13' }])
+    ];
+
+    const { blocks, fullText } = wrapLines(lines);
+    // Unrelated local team name AND empty roster -> unmasked numeric Team ID identifies Away side!
+    const parsed = parseTennisLinkOcrData(fullText, blocks, '18U Fall Squad', []);
+
+    expect(parsed.ourTeamSide).toBe('away');
+    expect(parsed.opponent).toBe('Hilltop High');
+    // Only our players extracted — opponent players never included
+    expect(parsed.courts.flatMap((c) => c.ourPlayers)).toEqual(['Riley Brooks', 'Morgan Ellis']);
+    // Court sum is 5+8=13 ours vs 8+4=12 opp, overriding garbled "72"
+    expect(parsed.ourTotalGames).toBe('13');
+    expect(parsed.oppTotalGames).toBe('12');
+
+    // Compact / minor typo team name matching
+    expect(teamSimilarityScore('River City Strikers', 'RiverCityStrikers')).toBeGreaterThan(0);
+    expect(teamSimilarityScore('River City Strikers', 'Striekrs')).toBeGreaterThan(0);
+  });
 });
+

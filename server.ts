@@ -210,7 +210,7 @@ function sanitizeParsedMatch(raw: RawParsedMatch) {
   let ourTotalGames = cleanDigits(raw.ourTotalGames);
   let oppTotalGames = cleanDigits(raw.oppTotalGames);
 
-  if ((!ourTotalGames || !oppTotalGames) && courts.length > 0) {
+  if (courts.length > 0) {
     let ourSum = 0;
     let oppSum = 0;
     let counted = 0;
@@ -223,7 +223,11 @@ function sanitizeParsedMatch(raw: RawParsedMatch) {
         counted += 1;
       }
     }
-    if (counted > 0) {
+    if (counted === courts.length) {
+      // Every court has a verified score — sum is exact and guards against cropped Total Team Score rows
+      ourTotalGames = String(ourSum);
+      oppTotalGames = String(oppSum);
+    } else if (counted > 0) {
       if (!ourTotalGames) ourTotalGames = String(ourSum);
       if (!oppTotalGames) oppTotalGames = String(oppSum);
     }
@@ -445,12 +449,12 @@ async function startServer() {
             ? `Known players on our team roster: ${rosterNames.join(', ')}. Use these to confirm which column is our team and to preserve accurate spelling.`
             : '',
           'Rules:',
-          '1. Home vs Away: In the table header, the team name with an asterisk (*) is the Home team; the other is Away. Strip any trailing * from team names.',
+          '1. Home vs Away & Our Team: In the table header, the team name with an asterisk (*) is the Home team; the other is Away. Strip any trailing * from team names. If one team shows a numeric Team ID (e.g., [Team ID:4043530441]) while the other is masked ([Team ID:******]), the team with the visible numeric Team ID is our team unless teamName clearly matches the other team.',
           '2. Date: Use "Date Match Played" if shown, otherwise "Date Scheduled", formatted strictly as YYYY-MM-DD.',
           '3. Courts: Read every court section (# 1 Singles, # 2 Singles, # 1 Doubles, # 2 Doubles, # 1 Mixed, etc.). Normalize labels to "#1 Singles", "#2 Doubles", etc.',
-          '4. Players: Put ONLY our team players for each court into ourPlayers (1 for singles, 2 for doubles/mixed). Never include opponent players.',
+          '4. Players: Put ONLY our team players for each court into ourPlayers (1 for singles, 2 for doubles/mixed). NEVER include opponent player names.',
           '5. CRITICAL SCORE RULE: The TennisLink column is "Winning Team Score", which ALWAYS puts the winner\'s games first (e.g., "8 - 7"). Check the "Winner" column on the left of each row to set courtWinnerSide ("home" or "away"). If our team won that court, ourScore is the higher number and oppScore is the lower number. If the opponent won that court, ourScore is the LOWER number and oppScore is the HIGHER number.',
-          '6. Total Team Score: Read the "Games" row under "Total Team Score:" for ourTotalGames and oppTotalGames, making sure each matches the correct team column.'
+          '6. Total Team Score: Read the "Games" row under "Total Team Score:" for ourTotalGames and oppTotalGames, and verify it equals the sum of ourScore and oppScore across all courts.'
         ]
           .filter(Boolean)
           .join('\n');
@@ -514,9 +518,37 @@ async function startServer() {
     }
   );
 
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
+
   // Unknown API routes return clean JSON 404
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Not found' });
+  });
+
+  // Ensure malformed JSON or oversized payloads on /api return clean JSON instead of HTML/connection drops
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    void _next;
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    if (status === 413) {
+      res.status(413).json({ error: 'Screenshot file is too large. Please try a smaller screenshot.' });
+      return;
+    }
+    if (status === 400) {
+      res.status(400).json({ error: 'Invalid upload request.' });
+      return;
+    }
+    console.error('API route error:', err instanceof Error ? err.message : 'unknown');
+    res.status(status >= 400 && status < 600 ? status : 500).json({
+      error: 'Server error while processing screenshot. Please try again.'
+    });
   });
 
   let vite: Awaited<ReturnType<typeof import('vite')['createServer']>> | null = null;
@@ -592,6 +624,10 @@ async function startServer() {
   }
 
   const server = http.createServer(app);
+  // Keep alive longer than Cloud Run / reverse-proxy idle timeouts to prevent 5s TCP FIN race conditions
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 90_000;
   let listenAttempts = 0;
   const MAX_LISTEN_RETRIES = 8;
   const LISTEN_RETRY_DELAY_MS = 350;

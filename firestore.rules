@@ -83,7 +83,7 @@ service cloud.firestore {
     function isValidMatchInfo(m) {
       return m is map
         && m.keys().hasAll(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime'])
-        && m.keys().hasOnly(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'locked', 'lineupLocked'])
+        && m.keys().hasOnly(['date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'startTime', 'endTime', 'roundCount', 'locked', 'lineupLocked'])
         && m.date is string && m.date.size() <= 64
         && m.opponent is string && m.opponent.size() <= 120
         && m.location is string && m.location.size() <= 160
@@ -91,6 +91,9 @@ service cloud.firestore {
         && m.checkInTime is string && m.checkInTime.size() <= 40
         && m.doublesTime is string && m.doublesTime.size() <= 40
         && m.singlesTime is string && m.singlesTime.size() <= 40
+        && (!('startTime' in m) || (m.startTime is string && m.startTime.size() <= 40))
+        && (!('endTime' in m) || (m.endTime is string && m.endTime.size() <= 40))
+        && (!('roundCount' in m) || (m.roundCount is int && m.roundCount >= 1 && m.roundCount <= 3))
         && (!('locked' in m) || m.locked is bool)
         && (!('lineupLocked' in m) || m.lineupLocked is bool);
     }
@@ -103,6 +106,9 @@ service cloud.firestore {
         && inc.checkInTime == ext.checkInTime
         && inc.doublesTime == ext.doublesTime
         && inc.singlesTime == ext.singlesTime
+        && inc.get('startTime', '') == ext.get('startTime', '')
+        && inc.get('endTime', '') == ext.get('endTime', '')
+        && inc.get('roundCount', 3) == ext.get('roundCount', 3)
         && inc.get('locked', false) == ext.get('locked', false);
     }
 
@@ -118,16 +124,38 @@ service cloud.firestore {
         && (listVal.size() == 0 || isValidId(listVal[0]));
     }
 
+    function isValidMatchplayPreset(p) {
+      return p is map
+        && p.keys().hasAll(['sessionLabel', 'location', 'warmupTime', 'r1Time', 'r2Time', 'r3Time', 'poolStyle', 'messageGroupBy', 'messageTemplate'])
+        && p.keys().hasOnly(['sessionLabel', 'location', 'startTime', 'endTime', 'roundCount', 'warmupTime', 'r1Time', 'r2Time', 'r3Time', 'poolStyle', 'messageGroupBy', 'messageTemplate', 'availabilityTemplate', 'followupTemplate'])
+        && p.sessionLabel is string && p.sessionLabel.size() <= 120
+        && p.location is string && p.location.size() <= 160
+        && (!('startTime' in p) || (p.startTime is string && p.startTime.size() <= 40))
+        && (!('endTime' in p) || (p.endTime is string && p.endTime.size() <= 40))
+        && (!('roundCount' in p) || (p.roundCount is int && p.roundCount >= 1 && p.roundCount <= 3))
+        && p.warmupTime is string && p.warmupTime.size() <= 40
+        && p.r1Time is string && p.r1Time.size() <= 40
+        && p.r2Time is string && p.r2Time.size() <= 40
+        && p.r3Time is string && p.r3Time.size() <= 40
+        && p.poolStyle in ['by-squad', 'mix-all']
+        && p.messageGroupBy in ['pool', 'round']
+        && p.messageTemplate is string && p.messageTemplate.size() <= 5000
+        && (!('availabilityTemplate' in p) || (p.availabilityTemplate is string && p.availabilityTemplate.size() <= 5000))
+        && (!('followupTemplate' in p) || (p.followupTemplate is string && p.followupTemplate.size() <= 5000));
+    }
+
     function isValidUserWorkspace(data, userId) {
       return data is map
         && data.keys().hasAll(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'coachContacts', 'practiceMode', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'activeTeamId', 'syncCode', 'templates', 'coachContacts', 'clubRoster', 'matchplayPreset', 'practiceMode', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidId(data.ownerId)
         && data.ownerId == userId
         && (data.activeTeamId == '' || isValidId(data.activeTeamId))
         && data.syncCode is string && data.syncCode.size() <= 128
         && isValidTemplates(data.templates)
         && (!('coachContacts' in data) || isBoundedMapList(data.coachContacts, 100))
+        && (!('clubRoster' in data) || isBoundedMapList(data.clubRoster, 150))
+        && (!('matchplayPreset' in data) || isValidMatchplayPreset(data.matchplayPreset))
         && (!('practiceMode' in data) || data.practiceMode is bool)
         && (!('archivedSeasons' in data) || isBoundedMapList(data.archivedSeasons, 60))
         && isValidEditorEmails(data.editorEmails)
@@ -321,8 +349,8 @@ service cloud.firestore {
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        // Head Coach (Owner) only: workspace templates, coach contacts, practiceMode, archivedSeasons, syncCode, and co-coach editorEmails
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'coachContacts', 'practiceMode', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'updatedAt']);
+        // Head Coach (Owner) only: workspace templates, coach contacts, clubRoster, matchplayPreset, practiceMode, archivedSeasons, syncCode, and co-coach editorEmails
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeTeamId', 'syncCode', 'templates', 'coachContacts', 'clubRoster', 'matchplayPreset', 'practiceMode', 'archivedSeasons', 'editorEmails', 'updatedByUid', 'updatedAt']);
 
       allow delete: if isOwner(userId)
         && isValidId(userId)

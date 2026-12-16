@@ -28,13 +28,22 @@ import {
   getDefaultSeasonLabel,
   getMergedArchivedSeasons,
   getTeamCoverageMetrics,
+  groupArchivedSeasonsByLabel,
   groupPlayersByHousehold,
   isLoggedByOtherCoach,
   isRecentlyLoggedMatch,
   isTeamInOffseason,
   isTeamInPracticeMode,
-  teamHasLoggableActivity
+  teamHasLoggableActivity,
+  upsertPlayersIntoClubRoster
 } from '../src/utils/teamHelpers';
+import {
+  DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
+  DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE,
+  DEFAULT_MATCHPLAY_PRESET,
+  LEGACY_DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATES,
+  LEGACY_DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATES
+} from '../src/constants';
 import { parsePreselectedPlayerIds } from '../src/components/ParentRsvpPage';
 import { CLUB_PRACTICE_TEAM_ID, normalizeState } from '../src/utils/storage';
 import { sanitizeStateForCloud } from '../src/utils/cloudSync';
@@ -57,6 +66,7 @@ import {
   formatPracticeMatchplayMessage,
   formatPracticeRoundStamp,
   formatPracticeScheduleLine,
+  getPlayerPracticeGroups,
   getPracticePoolByes,
   getPracticeRoundTimes
 } from '../src/utils/practicePools';
@@ -868,6 +878,24 @@ describe('teamHelpers', () => {
     expect(merged).toHaveLength(2);
     expect(merged[0].id).toBe(archived.id);
     expect(merged[1].id).toBe('season_legacy_1');
+
+    // Grouping 3 teams archived under the same season produces 1 past season containing 3 teams
+    const teamB = makeTeam({ id: 'team_b', name: "18's - Strikers" });
+    const teamC = makeTeam({ id: 'team_c', name: "12's - Challengers" });
+    const grouped = groupArchivedSeasonsByLabel([
+      archived,
+      buildArchivedSeason(teamB, 'Spring 2026', null, '2026-05-15T18:01:00.000Z'),
+      buildArchivedSeason(teamC, 'spring 2026', null, '2026-05-15T18:02:00.000Z')
+    ]);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].label).toBe('Spring 2026');
+    expect(grouped[0].teams).toHaveLength(3);
+    expect(grouped[0].totalMatches).toBe(1);
+    expect(grouped[0].teams.map((t) => t.teamName)).toEqual([
+      "12's - Challengers",
+      "14's - Baseline Club",
+      "18's - Strikers"
+    ]);
     expect(merged[1].teamName).toBe("12's - Legacy Squad");
 
     // normalizeState auto-lifts legacy team-level archives from ALL teams into workspace archivedSeasons
@@ -1332,18 +1360,18 @@ describe('practicePools (3-round matchplay)', () => {
       { ...makePlayer('b4', 'Ava B', 'in'), squadTag: '18U' }
     ];
     const assigned = assignSuggestedPracticePools(players, 'by-squad');
-    const poolAIds = assigned.filter((p) => p.practicePool === 'Pool A').map((p) => p.id);
-    const poolBIds = assigned.filter((p) => p.practicePool === 'Pool B').map((p) => p.id);
+    const poolAIds = assigned.filter((p) => p.practicePool === 'Group A').map((p) => p.id);
+    const poolBIds = assigned.filter((p) => p.practicePool === 'Group B').map((p) => p.id);
     expect(poolAIds).toEqual(['a1', 'a2', 'a3', 'a4']);
     expect(poolBIds).toEqual(['b1', 'b2', 'b3', 'b4']);
 
     const team = makePracticeTeam(assigned);
     const built = buildPracticePoolCourts(team);
     const scoredCourts = built.courts.map((c) => {
-      if (c.poolName === 'Pool A' && c.timeSlot === '1st Hr') {
+      if (c.poolName === 'Group A' && c.timeSlot === '1st Hr') {
         return { ...c, ourScore: '4', oppScore: '2' };
       }
-      if (c.poolName === 'Pool A' && c.timeSlot === '2nd Hr') {
+      if (c.poolName === 'Group A' && c.timeSlot === '2nd Hr') {
         return { ...c, ourScore: '4', oppScore: '1' };
       }
       return c;
@@ -1362,41 +1390,42 @@ describe('practicePools (3-round matchplay)', () => {
     expect(stats.roundStats[1].completed).toBe(1);
     expect(stats.roundStats[2].completed).toBe(0);
 
-    const poolAStats = stats.pools.find((p) => p.poolName === 'Pool A')!;
-    // a1 won both R1 (4-2) and R2 (4-1) -> 8 games won, 2 wins -> #1 in Pool A
+    const poolAStats = stats.pools.find((p) => p.poolName === 'Group A')!;
+    // a1 won both R1 (4-2) and R2 (4-1) -> 8 games won, 2 wins -> #1 in Group A
     expect(poolAStats.standings[0].playerId).toBe('a1');
     expect(poolAStats.standings[0].gamesWon).toBe(8);
     expect(poolAStats.standings[0].matchesCompleted).toBe(2);
     expect(poolAStats.standings[0].scheduledMatches).toBe(3);
   });
 
-  it('formats Practice Matchplay message without JTT wording in ordered pool-first format with warmup summary', () => {
+  it('formats Practice Matchplay message without JTT wording in ordered group-first format with round above lineup', () => {
     const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
       ...makePlayer(id, `Player ${i + 1}`, 'in'),
-      practicePool: 'Pool A'
+      practicePool: 'Group A'
     }));
     const team = makePracticeTeam(players);
     const built = buildPracticePoolCourts(team);
     const readyTeam: Team = { ...team, players: built.players, courts: built.courts };
 
     expect(formatPracticeScheduleLine(readyTeam)).toBe(
-      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
     );
 
     const poolMsg = formatPracticeMatchplayMessage(readyTeam, 'pool');
     expect(poolMsg).not.toContain('JTT Lineup');
     expect(poolMsg).not.toContain('Opponent:');
-    expect(poolMsg).toContain('Schedule: 3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3');
+    expect(poolMsg).toContain('Warmup: 3:00 PM');
     expect(poolMsg).not.toContain(PRACTICE_WARMUP_SUMMARY);
-    expect(poolMsg).toContain('POOL A (Court 1)');
-    expect(poolMsg).toContain('3:30PM R1:');
-    expect(poolMsg).toContain('4:00PM R2:');
-    expect(poolMsg).toContain('4:30PM R3:');
+    expect(poolMsg).toContain('GROUP A — Court 1\n\nR1 3:30PM');
+    expect(poolMsg).toMatch(/R1 3:30PM\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
+    expect(poolMsg).toMatch(/\n\nR2 4:00PM\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
+    expect(poolMsg).toMatch(/\n\nR3 4:30PM\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
 
     const roundMsg = formatPracticeMatchplayMessage(readyTeam, 'round');
-    expect(roundMsg).toContain('3:30PM R1');
-    expect(roundMsg).toContain('4:00PM R2');
-    expect(roundMsg).toContain('4:30PM R3');
+    expect(roundMsg).toContain('R1 3:30PM\n\nCourt 1 (Group A)\n');
+    expect(roundMsg).toContain('──────────');
+    expect(roundMsg).toContain('R2 4:00PM\n\nCourt 1 (Group A)\n');
+    expect(roundMsg).toContain('R3 4:30PM\n\nCourt 1 (Group A)\n');
   });
 
   it('auto-upgrades legacy JTT/2:45 PM times on existing Practice sessions while preserving custom edits', () => {
@@ -1410,7 +1439,7 @@ describe('practicePools (3-round matchplay)', () => {
       }
     };
     expect(formatPracticeScheduleLine(legacyPractice)).toBe(
-      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
     );
     expect(getPracticeRoundTimes(legacyPractice)).toMatchObject({
       warmup: '3:00 PM',
@@ -1429,7 +1458,7 @@ describe('practicePools (3-round matchplay)', () => {
       }
     };
     expect(formatPracticeScheduleLine(stale245Practice)).toBe(
-      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
     );
     const healed = normalizeState({
       activeTeamId: 'team-1',
@@ -1461,11 +1490,11 @@ describe('practicePools (3-round matchplay)', () => {
       }))
     };
     expect(formatPracticeScheduleLine(staleCourtsTeam)).toBe(
-      '3-3:30PM Warmup, 3:30PM R1, 4:00PM R2, 4:30PM R3'
+      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
     );
-    expect(formatPracticeRoundStamp(staleCourtsTeam, '1st Hr', staleCourtsTeam.courts[0])).toBe('3:30PM R1');
-    expect(formatPracticeRoundStamp(staleCourtsTeam, '2nd Hr', staleCourtsTeam.courts[1])).toBe('4:00PM R2');
-    expect(formatPracticeRoundStamp(staleCourtsTeam, '3rd Hr', staleCourtsTeam.courts[2])).toBe('4:30PM R3');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '1st Hr', staleCourtsTeam.courts[0])).toBe('R1 3:30PM');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '2nd Hr', staleCourtsTeam.courts[1])).toBe('R2 4:00PM');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '3rd Hr', staleCourtsTeam.courts[2])).toBe('R3 4:30PM');
 
     const healedStale = normalizeState({
       activeTeamId: 'team-1',
@@ -1480,17 +1509,30 @@ describe('practicePools (3-round matchplay)', () => {
       ...makePracticeTeam([]),
       matchInfo: {
         ...baseMatchInfo,
-        checkInTime: '2:00 PM',
-        doublesTime: '2:30 PM',
-        singlesTime: '3:00 PM'
+        checkInTime: '3:00 - 3:15 PM',
+        doublesTime: '3:30 PM',
+        singlesTime: '4:00 PM'
       }
     };
     expect(formatPracticeScheduleLine(customPractice)).toBe(
-      '2-2:30PM Warmup, 2:30PM R1, 3:00PM R2, 3:30PM R3'
+      '3:00 - 3:15 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
+    );
+
+    const clearedWarmupPractice: Team = {
+      ...makePracticeTeam([]),
+      matchInfo: {
+        ...baseMatchInfo,
+        checkInTime: '',
+        doublesTime: '3:30 PM',
+        singlesTime: '4:00 PM'
+      }
+    };
+    expect(formatPracticeScheduleLine(clearedWarmupPractice)).toBe(
+      'R1 3:30PM, R2 4:00PM, R3 4:30PM'
     );
   });
 
-  it('preserves practicePool, 3rd Hr, poolName, and roundTime through normalizeState and cloud sanitization', () => {
+  it('preserves practicePool (migrating legacy Pool A -> Group A), 3rd Hr, poolName, and roundTime through normalizeState and cloud sanitization', () => {
     const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
       ...makePlayer(id, `Player ${i + 1}`, 'in'),
       practicePool: 'Pool A'
@@ -1504,16 +1546,296 @@ describe('practicePools (3-round matchplay)', () => {
       teams: [makeTeam()],
       practiceSession
     });
-    expect(normalized.practiceSession?.players[0].practicePool).toBe('Pool A');
+    expect(normalized.practiceSession?.players[0].practicePool).toBe('Group A');
     expect(normalized.practiceSession?.courts[2].timeSlot).toBe('3rd Hr');
-    expect(normalized.practiceSession?.courts[2].poolName).toBe('Pool A');
+    expect(normalized.practiceSession?.courts[2].poolName).toBe('Group A');
     expect(normalized.practiceSession?.courts[2].roundTime).toBe('4:30 PM');
 
     const sanitized = sanitizeStateForCloud(normalized);
-    expect(sanitized.practiceSession?.players[0].practicePool).toBe('Pool A');
+    expect(sanitized.practiceSession?.players[0].practicePool).toBe('Group A');
     expect(sanitized.practiceSession?.courts[2].timeSlot).toBe('3rd Hr');
-    expect(sanitized.practiceSession?.courts[2].poolName).toBe('Pool A');
+    expect(sanitized.practiceSession?.courts[2].poolName).toBe('Group A');
     expect(sanitized.practiceSession?.courts[2].roundTime).toBe('4:30 PM');
+  });
+
+  it('harvests shared Club Roster contacts, persists them across empty JTT seasons, and applies saved Matchplay presets', () => {
+    const teamA = makeTeam({
+      id: 'team-a',
+      name: '12U Green',
+      players: [
+        { ...makePlayer('p1', 'Maya Lin', 'in'), parentPhone: '555-100-2000' },
+        { ...makePlayer('p2', 'Leo Park', 'in'), parentPhone: '555-300-4000' }
+      ]
+    });
+
+    const normalized = normalizeState({
+      activeTeamId: 'team-a',
+      teams: [teamA],
+      matchplayPreset: {
+        ...DEFAULT_MATCHPLAY_PRESET,
+        sessionLabel: 'Friday Matchplay',
+        location: 'North Courts',
+        warmupTime: '3:00 - 3:15 PM',
+        r1Time: '3:30 PM',
+        r2Time: '4:00 PM',
+        r3Time: '4:30 PM',
+        poolStyle: 'mix-all',
+        messageGroupBy: 'round'
+      }
+    });
+
+    expect(normalized.clubRoster?.length).toBe(2);
+    expect(normalized.clubRoster?.[0].parentPhone).toBe('(555) 100-2000');
+    expect(normalized.matchplayPreset?.sessionLabel).toBe('Friday Matchplay');
+    expect(normalized.matchplayPreset?.poolStyle).toBe('mix-all');
+    expect(normalized.matchplayPreset?.messageGroupBy).toBe('round');
+
+    // Merge a second phone for an existing player without losing the first
+    const updatedRoster = upsertPlayersIntoClubRoster(
+      normalized.clubRoster,
+      [{ ...makePlayer('p1-copy', 'Maya Lin', 'pending'), parentPhone: '555-999-8888' }],
+      '14U Gold'
+    );
+    expect(updatedRoster.length).toBe(2);
+    expect(updatedRoster[0].parentPhones).toEqual(['(555) 100-2000', '(555) 999-8888']);
+
+    // Even when 0 active JTT teams remain, Matchplay builds its roster from clubRoster & applies saved preset
+    const sessionFromEmpty = buildClubPracticeSession(
+      [],
+      null,
+      updatedRoster,
+      normalized.matchplayPreset
+    );
+    expect(sessionFromEmpty.players.length).toBe(2);
+    expect(sessionFromEmpty.players[0].parentPhones).toEqual(['(555) 100-2000', '(555) 999-8888']);
+    expect(sessionFromEmpty.matchInfo.opponent).toBe('Friday Matchplay');
+    expect(sessionFromEmpty.matchInfo.location).toBe('North Courts');
+    expect(sessionFromEmpty.matchInfo.checkInTime).toBe('3:00 - 3:15 PM');
+
+    // Cloud sanitization preserves both clubRoster and matchplayPreset
+    const cloudClean = sanitizeStateForCloud({
+      ...normalized,
+      teams: [],
+      activeTeamId: '',
+      clubRoster: updatedRoster
+    });
+    expect(cloudClean.clubRoster?.length).toBe(2);
+    expect(cloudClean.matchplayPreset?.sessionLabel).toBe('Friday Matchplay');
+    expect(cloudClean.matchplayPreset?.messageGroupBy).toBe('round');
+  });
+
+  it('supports custom Matchplay message templates while cleanly omitting blank Location lines', () => {
+    const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
+      ...makePlayer(id, `Player ${i + 1}`, 'in'),
+      practicePool: 'Pool A'
+    }));
+    const base = makePracticeTeam(players);
+    const built = buildPracticePoolCourts(base);
+    const readyTeam: Team = {
+      ...base,
+      matchInfo: {
+        ...base.matchInfo,
+        opponent: 'Friday Matchplay',
+        date: 'Fri, May 1',
+        location: ''
+      },
+      players: built.players,
+      courts: built.courts
+    };
+
+    const customTpl = [
+      'Tennis Matchplay — [Title]',
+      'Date: [Date]',
+      'Location: [Location]',
+      'Times: [Schedule]',
+      '',
+      '[Pools]',
+      '',
+      'Bring water!'
+    ].join('\n');
+
+    const msg = formatPracticeMatchplayMessage(readyTeam, 'pool', customTpl);
+    expect(msg).toContain('Tennis Matchplay — Friday Matchplay');
+    expect(msg).toContain('Date: Fri, May 1');
+    expect(msg).not.toContain('Location:');
+    expect(msg).toContain('Times: 3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM');
+    expect(msg).toContain('GROUP A — Court 1');
+    expect(msg).toContain('Bring water!');
+  });
+
+  it('renders Matchplay Check-In Availability and Follow-Up templates matching Matchplay Details fields 1-to-1', () => {
+    const players = [makePlayer('p1', 'Jordan Ellis', 'pending')];
+    const base = makePracticeTeam(players);
+    const mpTeam: Team = {
+      ...base,
+      matchInfo: {
+        ...base.matchInfo,
+        date: 'Sun, Dec 20',
+        opponent: 'Sunday Matchplay',
+        location: 'KCRC Merriam',
+        homeAway: 'Home',
+        checkInTime: '3:00 - 3:15 PM',
+        doublesTime: '3:30 PM',
+        singlesTime: '4:00 PM'
+      },
+      courts: [
+        {
+          id: 'c3',
+          type: 'Doubles',
+          label: 'Court 1',
+          timeSlot: '3rd Hr',
+          roundTime: '4:30 PM',
+          slots: ['', '', '', ''],
+          oppNames: ['', ''],
+          ourScore: '',
+          oppScore: '',
+          ourTb: '',
+          oppTb: '',
+          showTb: false
+        }
+      ]
+    };
+
+    const avail = applyTemplateTags(DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE, mpTeam);
+    expect(avail).toContain('Sunday Matchplay — Sun, Dec 20');
+    expect(avail).toContain('Location: KCRC Merriam');
+    expect(avail).not.toContain('(Home)');
+    expect(avail).toContain('Time: 3:00 - 5:00 PM');
+    expect(avail).not.toContain('Warmup:');
+    expect(avail).not.toContain('Rounds:');
+    expect(avail).toContain('set the groups.');
+    expect(avail).not.toContain('pools');
+    expect(avail).not.toContain('JTT');
+    expect(avail).not.toContain('Opponent:');
+    expect(avail).not.toContain('Doubles:');
+    expect(avail).not.toContain('Singles:');
+
+    // Explicit startTime, endTime, and roundCount override derived defaults
+    const customWindowTeam: Team = {
+      ...mpTeam,
+      matchInfo: {
+        ...mpTeam.matchInfo,
+        startTime: '1:00 PM',
+        endTime: '2:30 PM',
+        roundCount: 2
+      }
+    };
+    const customWindowAvail = applyTemplateTags(DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE, customWindowTeam);
+    expect(customWindowAvail).toContain('Time: 1:00 - 2:30 PM');
+    expect(applyTemplateTags('[Rounds]', customWindowTeam)).toBe('R1 1:30 PM · R2 2:00 PM');
+
+    const followup = applyTemplateTags(DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE, mpTeam);
+    expect(followup).toContain('Sunday Matchplay Reminder — Sun, Dec 20');
+    expect(followup).toContain('set the groups.');
+    expect(followup).not.toContain('pools');
+    expect(followup).not.toContain('JTT');
+
+    // Legacy untouched availability templates automatically upgrade to the clean Time: [Time] default
+    const upgraded = normalizeState({
+      teams: [],
+      activeTeamId: '',
+      matchplayPreset: {
+        ...DEFAULT_MATCHPLAY_PRESET,
+        availabilityTemplate: LEGACY_DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATES[1],
+        followupTemplate: LEGACY_DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATES[0]
+      }
+    });
+    expect(upgraded.matchplayPreset?.availabilityTemplate).toBe(DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE);
+    expect(upgraded.matchplayPreset?.followupTemplate).toBe(DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE);
+
+    // Blank location is cleanly omitted while Time still derives from round schedule
+    const minimalTeam: Team = {
+      ...mpTeam,
+      matchInfo: {
+        ...mpTeam.matchInfo,
+        location: '',
+        checkInTime: ''
+      }
+    };
+    const minimalAvail = applyTemplateTags(DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE, minimalTeam);
+    expect(minimalAvail).not.toContain('Location:');
+    expect(minimalAvail).toContain('Time: 3:30 - 5:00 PM');
+
+    // Custom Matchplay check-in templates and start/end/roundCount survive normalizeState and sanitizeStateForCloud
+    const customAvail = 'Custom [Session] on [Date] at [Warmup] ([R1]/[R2]/[R3])';
+    const customFollowup = 'Custom reminder for [Session]';
+    const normalized = normalizeState({
+      teams: [],
+      activeTeamId: '',
+      matchplayPreset: {
+        ...DEFAULT_MATCHPLAY_PRESET,
+        startTime: '2:00 PM',
+        endTime: '4:00 PM',
+        roundCount: 2,
+        availabilityTemplate: customAvail,
+        followupTemplate: customFollowup
+      }
+    });
+    expect(normalized.matchplayPreset?.availabilityTemplate).toBe(customAvail);
+    expect(normalized.matchplayPreset?.followupTemplate).toBe(customFollowup);
+    expect(normalized.matchplayPreset?.startTime).toBe('2:00 PM');
+    expect(normalized.matchplayPreset?.endTime).toBe('4:00 PM');
+    expect(normalized.matchplayPreset?.roundCount).toBe(2);
+
+    const cloudClean = sanitizeStateForCloud(normalized);
+    expect(cloudClean.matchplayPreset?.availabilityTemplate).toBe(customAvail);
+    expect(cloudClean.matchplayPreset?.followupTemplate).toBe(customFollowup);
+    expect(cloudClean.matchplayPreset?.startTime).toBe('2:00 PM');
+    expect(cloudClean.matchplayPreset?.endTime).toBe('4:00 PM');
+    expect(cloudClean.matchplayPreset?.roundCount).toBe(2);
+  });
+
+  it('auto-resolves each player or sibling household groups and filters Matchplay messages cleanly', () => {
+    const players: Player[] = [
+      { ...makePlayer('a1', 'Liam A', 'in'), practicePool: 'Group A' },
+      { ...makePlayer('a2', 'Noah A', 'in'), practicePool: 'Group A' },
+      { ...makePlayer('a3', 'Emma A', 'in'), practicePool: 'Group A' },
+      { ...makePlayer('a4', 'Mia A', 'in'), practicePool: 'Group A' },
+      { ...makePlayer('b1', 'Leo B', 'in'), practicePool: 'Group B' },
+      { ...makePlayer('b2', 'Zoe B', 'in'), practicePool: 'Group B' },
+      { ...makePlayer('b3', 'Eli B', 'in'), practicePool: 'Group B' },
+      { ...makePlayer('b4', 'Ava B', 'in'), practicePool: 'Group B' },
+      { ...makePlayer('u1', 'Sam Pending', 'pending') },
+      { ...makePlayer('o1', 'Pat Out', 'out'), practicePool: 'Group A' }
+    ];
+    const base = makePracticeTeam(players);
+    const built = buildPracticePoolCourts(base);
+    const team: Team = { ...base, players: built.players, courts: built.courts };
+
+    // Single player gets only their group
+    expect(getPlayerPracticeGroups(team, [team.players[0]])).toEqual(['Group A']);
+    expect(getPlayerPracticeGroups(team, [team.players[4]])).toEqual(['Group B']);
+
+    // Sibling household spanning Group A and Group B gets both in sorted order
+    expect(getPlayerPracticeGroups(team, [team.players[4], team.players[0]])).toEqual([
+      'Group A',
+      'Group B'
+    ]);
+
+    // Pending unassigned player and OUT player return empty group list
+    expect(getPlayerPracticeGroups(team, [team.players[8]])).toEqual([]);
+    expect(getPlayerPracticeGroups(team, [team.players[9]])).toEqual([]);
+
+    // Filtered By Group message contains ONLY Group A
+    const groupAMsg = formatPracticeMatchplayMessage(team, 'pool', undefined, ['Group A']);
+    expect(groupAMsg).toContain('GROUP A — Court 1');
+    expect(groupAMsg).toContain('Liam A');
+    expect(groupAMsg).not.toContain('GROUP B');
+    expect(groupAMsg).not.toContain('Leo B');
+    expect(groupAMsg).toContain('Warmup: 3:00 PM');
+
+    // Filtered By Round message contains ONLY Group B courts
+    const groupBRoundMsg = formatPracticeMatchplayMessage(team, 'round', undefined, ['Group B']);
+    expect(groupBRoundMsg).toContain('R1 3:30PM\n\nCourt 2 (Group B)\n');
+    expect(groupBRoundMsg).toContain('Leo B');
+    expect(groupBRoundMsg).not.toContain('Group A');
+    expect(groupBRoundMsg).not.toContain('Liam A');
+
+    // Sibling household filter includes both Group A and Group B with clean divider
+    const siblingMsg = formatPracticeMatchplayMessage(team, 'pool', undefined, ['Group A', 'Group B']);
+    expect(siblingMsg).toContain('GROUP A — Court 1');
+    expect(siblingMsg).toContain('──────────');
+    expect(siblingMsg).toContain('GROUP B — Court 2');
   });
 });
 

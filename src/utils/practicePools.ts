@@ -4,12 +4,24 @@ import { MAX_TEAM_COURTS, formatCourtMatchup, getPlayerName, splitCourtSides } f
 
 export const PRACTICE_ROUND_SLOTS: readonly TimeSlot[] = ['1st Hr', '2nd Hr', '3rd Hr'];
 
+export const normalizePracticeRoundCount = (raw?: number | null): 1 | 2 | 3 => {
+  if (raw === 1) return 1;
+  if (raw === 2) return 2;
+  return 3;
+};
+
+export const getPracticeRoundSlots = (roundCount?: number | null): readonly TimeSlot[] =>
+  PRACTICE_ROUND_SLOTS.slice(0, normalizePracticeRoundCount(roundCount));
+
 export interface PracticeRoundTimes {
+  start: string;
+  end: string;
+  roundCount: 1 | 2 | 3;
+  timeWindow: string;
   warmup: string;
   r1: string;
   r2: string;
   r3: string;
-  end: string;
 }
 
 export interface PracticePoolStandingRow {
@@ -118,37 +130,54 @@ export const formatCompactClock = (raw?: string | null): string => {
   return formatClockMinutes(mins).replace(/\s+(AM|PM)$/, '$1');
 };
 
-export const formatWarmupWindow = (warmup: string, r1: string): string => {
-  const wMins = parseClockMinutes(warmup);
-  const r1Mins = parseClockMinutes(r1);
-  if (wMins == null || r1Mins == null) {
-    return `${formatCompactClock(warmup)}-${formatCompactClock(r1)}`.replace(/^-|-$/g, '');
+export const extractStartClockFromText = (raw?: string | null): string => {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  if (parseClockMinutes(clean) != null) return formatClockMinutes(parseClockMinutes(clean)!);
+  const rangeMatch = clean.match(/^(\d{1,2}(?::\d{2})?)\s*(am|pm)?\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*(am|pm)?$/i);
+  if (rangeMatch) {
+    const startCandidate = `${rangeMatch[1]}${rangeMatch[2] || rangeMatch[3] ? ` ${rangeMatch[2] || rangeMatch[3]}` : ''}`;
+    const mins = parseClockMinutes(startCandidate);
+    if (mins != null) return formatClockMinutes(mins);
   }
-  const wHours24 = Math.floor((((Math.round(wMins) % 1440) + 1440) % 1440) / 60);
-  const wMinPart = ((Math.round(wMins) % 60) + 60) % 60;
-  const wHour12 = wHours24 % 12 || 12;
-  const wSuffix = wHours24 >= 12 ? 'PM' : 'AM';
+  return '';
+};
 
-  const rHours24 = Math.floor((((Math.round(r1Mins) % 1440) + 1440) % 1440) / 60);
-  const rMinPart = ((Math.round(r1Mins) % 60) + 60) % 60;
-  const rHour12 = rHours24 % 12 || 12;
-  const rSuffix = rHours24 >= 12 ? 'PM' : 'AM';
-
-  const wStr = wMinPart === 0 ? String(wHour12) : `${wHour12}:${String(wMinPart).padStart(2, '0')}`;
-  const rStr = rMinPart === 0 ? String(rHour12) : `${rHour12}:${String(rMinPart).padStart(2, '0')}`;
-  if (wSuffix === rSuffix) {
-    return `${wStr}-${rStr}${rSuffix}`;
+export const formatSessionTimeRange = (start?: string | null, end?: string | null): string => {
+  const sClean = String(start || '').trim();
+  const eClean = String(end || '').trim();
+  if (!sClean && !eClean) return '';
+  if (!eClean) return sClean;
+  if (!sClean) return eClean;
+  const sMins = parseClockMinutes(sClean);
+  const eMins = parseClockMinutes(eClean);
+  if (sMins != null && eMins != null) {
+    const sFmt = formatClockMinutes(sMins);
+    const eFmt = formatClockMinutes(eMins);
+    const sSuffix = sFmt.slice(-2);
+    const eSuffix = eFmt.slice(-2);
+    if (sSuffix === eSuffix) {
+      return `${sFmt.slice(0, -3)} - ${eFmt}`;
+    }
+    return `${sFmt} - ${eFmt}`;
   }
-  return `${wStr}${wSuffix}-${rStr}${rSuffix}`;
+  return `${sClean} - ${eClean}`;
+};
+
+export const formatWarmupWindow = (warmup: string, _r1?: string): string => {
+  return String(warmup || '').trim();
 };
 
 export const getPracticeRoundTimes = (team: Team): PracticeRoundTimes => {
   const m = team.matchInfo;
   const isLegacyDefault = hasLegacyJttPracticeTimes(m);
+  const roundCount = normalizePracticeRoundCount(m.roundCount);
 
   const warmup = isLegacyDefault
     ? DEFAULT_PRACTICE_TIMES.checkInTime
-    : (m.checkInTime || '').trim() || DEFAULT_PRACTICE_TIMES.checkInTime;
+    : typeof m.checkInTime === 'string'
+      ? m.checkInTime.trim()
+      : DEFAULT_PRACTICE_TIMES.checkInTime;
   const r1 = isLegacyDefault
     ? DEFAULT_PRACTICE_TIMES.doublesTime
     : (m.doublesTime || '').trim() || DEFAULT_PRACTICE_TIMES.doublesTime;
@@ -183,12 +212,42 @@ export const getPracticeRoundTimes = (team: Team): PracticeRoundTimes => {
     if (diff >= 15 && diff <= 90) gap = diff;
   }
 
-  const r3 = explicitR3 || (r2Mins != null ? formatClockMinutes(r2Mins + gap) : '4:30 PM');
+  let finalR1 = r1;
+  let finalR2 = r2;
+  let finalR3 = explicitR3 || (r2Mins != null ? formatClockMinutes(r2Mins + gap) : '4:30 PM');
 
-  const r3Mins = parseClockMinutes(r3);
-  const end = r3Mins != null ? formatClockMinutes(r3Mins + gap) : '5:00 PM';
+  const explicitStart = (m.startTime || '').trim();
+  const explicitEnd = (m.endTime || '').trim();
+  const explicitStartMins = parseClockMinutes(explicitStart);
+  const explicitEndMins = parseClockMinutes(explicitEnd);
 
-  return { warmup, r1, r2, r3, end };
+  if (explicitStartMins != null && explicitEndMins != null && explicitEndMins > explicitStartMins) {
+    const totalMins = explicitEndMins - explicitStartMins;
+    const warmupOffset = warmup
+      ? totalMins >= 90
+        ? 30
+        : totalMins >= 45
+          ? 15
+          : 0
+      : 0;
+    const playStartMins = explicitStartMins + warmupOffset;
+    const playSpan = Math.max(15, explicitEndMins - playStartMins);
+    const roundStep = Math.max(15, Math.round(playSpan / roundCount / 5) * 5);
+    finalR1 = formatClockMinutes(playStartMins);
+    finalR2 = formatClockMinutes(playStartMins + roundStep);
+    finalR3 = formatClockMinutes(playStartMins + roundStep * 2);
+  }
+
+  const lastRoundTime = roundCount === 1 ? finalR1 : roundCount === 2 ? finalR2 : finalR3;
+  const lastRoundMins = parseClockMinutes(lastRoundTime);
+  const derivedStart = extractStartClockFromText(warmup) || extractStartClockFromText(finalR1) || '3:00 PM';
+  const derivedEnd = lastRoundMins != null ? formatClockMinutes(lastRoundMins + gap) : '5:00 PM';
+
+  const start = explicitStart || derivedStart;
+  const end = explicitEnd || derivedEnd;
+  const timeWindow = formatSessionTimeRange(start, end);
+
+  return { start, end, roundCount, timeWindow, warmup, r1: finalR1, r2: finalR2, r3: finalR3 };
 };
 
 export const getPracticeSlotTime = (team: Team, slot: TimeSlot, _court?: Court): string => {
@@ -201,25 +260,31 @@ export const getPracticeSlotTime = (team: Team, slot: TimeSlot, _court?: Court):
 export const formatPracticeRoundStamp = (team: Team, slot: TimeSlot, court?: Court): string => {
   const compactTime = formatCompactClock(getPracticeSlotTime(team, slot, court));
   const roundNum = getPracticeRoundNumber(slot);
-  return `${compactTime} R${roundNum}`;
+  return `R${roundNum} ${compactTime}`;
 };
 
 export const formatPracticeScheduleLine = (team: Team): string => {
   const times = getPracticeRoundTimes(team);
-  const warmupWindow = formatWarmupWindow(times.warmup, times.r1);
-  return `${warmupWindow} Warmup, ${formatCompactClock(times.r1)} R1, ${formatCompactClock(times.r2)} R2, ${formatCompactClock(times.r3)} R3`;
+  const warmupVal = formatWarmupWindow(times.warmup);
+  const roundParts = [
+    `R1 ${formatCompactClock(times.r1)}`,
+    ...(times.roundCount >= 2 ? [`R2 ${formatCompactClock(times.r2)}`] : []),
+    ...(times.roundCount >= 3 ? [`R3 ${formatCompactClock(times.r3)}`] : [])
+  ];
+  const parts = [...(warmupVal ? [`${warmupVal} Warmup`] : []), ...roundParts];
+  return parts.join(', ');
 };
 
 export const getPoolLetterName = (index: number): string => {
   if (index >= 0 && index < 26) {
-    return `Pool ${String.fromCharCode(65 + index)}`;
+    return `Group ${String.fromCharCode(65 + index)}`;
   }
-  return `Pool ${index + 1}`;
+  return `Group ${index + 1}`;
 };
 
 export const comparePoolNames = (a: string, b: string): number => {
-  const aMatch = a.match(/^Pool\s+([A-Z]|\d+)$/i);
-  const bMatch = b.match(/^Pool\s+([A-Z]|\d+)$/i);
+  const aMatch = a.match(/^(?:Group|Pool)\s+([A-Z]|\d+)$/i);
+  const bMatch = b.match(/^(?:Group|Pool)\s+([A-Z]|\d+)$/i);
   if (aMatch && bMatch) {
     const aTok = aMatch[1].toUpperCase();
     const bTok = bMatch[1].toUpperCase();
@@ -658,7 +723,7 @@ export const buildPracticePoolCourts = (
     const baseCourtNum = nextCourtNumber;
     nextCourtNumber += courtsNeeded;
 
-    for (let rIdx = 0; rIdx < 3; rIdx++) {
+    for (let rIdx = 0; rIdx < times.roundCount; rIdx++) {
       const slot = PRACTICE_ROUND_SLOTS[rIdx];
       const roundMatches = rounds[rIdx];
       for (const spec of roundMatches) {
@@ -854,30 +919,97 @@ export const computePracticeScorecardStats = (team: Team): PracticeScorecardStat
   };
 };
 
+export const getPlayerPracticeGroups = (team: Team, players: Player[]): string[] => {
+  const groups = new Set<string>();
+  const validCourtGroups = new Set<string>();
+  team.courts.forEach((c) => {
+    const clean = (c.poolName || '').trim();
+    if (clean) validCourtGroups.add(clean);
+  });
+
+  players.forEach((player) => {
+    if (player.status === 'out') return;
+    const courtGroupsForPlayer = new Set<string>();
+    team.courts.forEach((c) => {
+      const cleanPool = (c.poolName || '').trim();
+      if (!cleanPool) return;
+      if (c.slots.includes(player.id)) {
+        courtGroupsForPlayer.add(cleanPool);
+      }
+    });
+
+    if (courtGroupsForPlayer.size > 0) {
+      courtGroupsForPlayer.forEach((g) => groups.add(g));
+      return;
+    }
+
+    const assigned = (player.practicePool || '').trim();
+    if (assigned && (validCourtGroups.size === 0 || validCourtGroups.has(assigned))) {
+      groups.add(assigned);
+    }
+  });
+
+  return Array.from(groups).sort(comparePoolNames);
+};
+
 export const formatPracticeMatchplayMessage = (
   team: Team,
-  groupBy: 'pool' | 'round' = 'pool'
+  groupBy: 'pool' | 'round' = 'pool',
+  customTemplate?: string,
+  filterGroups?: string[]
 ): string => {
   const m = team.matchInfo;
   const title = (m.opponent || '').trim() || 'Club Matchplay';
   const datePart = (m.date || '').trim();
   const locationPart = (m.location || '').trim();
+  const times = getPracticeRoundTimes(team);
+  const warmupPart = times.warmup.trim();
+  const scheduleLine = formatPracticeScheduleLine(team);
 
-  const usedSlots = PRACTICE_ROUND_SLOTS.filter((slot) =>
+  const configuredSlots = getPracticeRoundSlots(times.roundCount);
+  const usedSlots = configuredSlots.filter((slot) =>
     team.courts.some((c) => c.timeSlot === slot)
   );
-  const activeSlots = usedSlots.length > 0 ? usedSlots : PRACTICE_ROUND_SLOTS;
+  const activeSlots = usedSlots.length > 0 ? usedSlots : configuredSlots;
 
-  const headerLines: string[] = [
-    datePart ? `${title} · ${datePart}` : title
-  ];
-  if (locationPart) {
-    headerLines.push(`Location: ${locationPart}`);
-  }
-  headerLines.push(`Schedule: ${formatPracticeScheduleLine(team)}`);
+  const allPoolNames = getPracticePoolNames(team);
+  const filterSet =
+    filterGroups && filterGroups.length > 0
+      ? new Set(
+          filterGroups
+            .map((g) => g.trim().replace(/^Pool\s+/i, 'Group ').toLowerCase())
+            .filter(Boolean)
+        )
+      : null;
+  const matchesFilter = (poolName?: string) => {
+    if (!filterSet) return true;
+    const normalized = (poolName || '').trim().replace(/^Pool\s+/i, 'Group ').toLowerCase();
+    return normalized.length > 0 && filterSet.has(normalized);
+  };
 
-  const poolNames = getPracticePoolNames(team);
-  const hasPools = poolNames.length > 0 && team.courts.some((c) => Boolean(c.poolName?.trim()));
+  const formatCourtLines = (c: Court, includeFormatHeading = false): string[] => {
+    if (c.isDefaulted) {
+      return includeFormatHeading
+        ? [`${c.type === 'Singles' ? 'Singles' : 'Doubles'}: Default`]
+        : ['Default'];
+    }
+    const matchup = formatCourtMatchup(team, c, 'Open');
+    if (c.type !== 'Singles' && matchup.isHeadToHead) {
+      return includeFormatHeading
+        ? [`${c.type}:`, matchup.sideAText, `vs ${matchup.sideBText}`]
+        : [matchup.sideAText, `vs ${matchup.sideBText}`];
+    }
+    return includeFormatHeading
+      ? [`${c.type === 'Singles' ? 'Singles' : 'Doubles'}: ${matchup.fullText}`]
+      : [matchup.fullText];
+  };
+
+  const poolNames = filterSet ? allPoolNames.filter((name) => matchesFilter(name)) : allPoolNames;
+  const hasPools =
+    poolNames.length > 0 &&
+    team.courts.some((c) => Boolean(c.poolName?.trim()) && matchesFilter(c.poolName));
+
+  let poolsText = '';
 
   if (groupBy === 'pool' && hasPools) {
     const poolBlocks: string[] = [];
@@ -888,89 +1020,140 @@ export const formatPracticeMatchplayMessage = (
       const courtNums = Array.from(
         new Set(poolCourts.map((c) => c.label.split('·')[0]?.trim() || c.label.trim()).filter(Boolean))
       );
+      const displayName = poolName.replace(/^Pool\s+/i, 'Group ');
       const heading =
         courtNums.length > 0
-          ? `${poolName.toUpperCase()} (${courtNums.join(' & ')})`
-          : poolName.toUpperCase();
+          ? `${displayName.toUpperCase()} — ${courtNums.join(' & ')}`
+          : displayName.toUpperCase();
 
-      const lines: string[] = [heading];
+      const roundSections: string[] = [];
       activeSlots.forEach((slot) => {
         const slotCourts = poolCourts.filter((c) => c.timeSlot === slot);
         if (slotCourts.length === 0) return;
         const roundStamp = formatPracticeRoundStamp(team, slot, slotCourts[0]);
         const byes = getPracticePoolByes(team, poolName, slot);
 
-        slotCourts.forEach((c, idx) => {
-          const matchup = c.isDefaulted
-            ? 'Default'
-            : formatCourtMatchup(team, c, 'Open').fullText;
-          const prefix =
-            slotCourts.length > 1
-              ? `${roundStamp} (${c.type === 'Singles' ? 'Singles' : 'Doubles'})`
-              : roundStamp;
-          lines.push(`${prefix}: ${matchup}`);
-          if (idx === slotCourts.length - 1 && byes.length > 0) {
-            lines.push(`  Bye: ${byes.map((b) => b.name).join(', ')}`);
-          }
+        const roundLines: string[] = [roundStamp];
+        slotCourts.forEach((c) => {
+          roundLines.push(...formatCourtLines(c, slotCourts.length > 1));
         });
+        if (byes.length > 0) {
+          roundLines.push(`Bye: ${byes.map((b) => b.name).join(', ')}`);
+        }
+        roundSections.push(roundLines.join('\n'));
       });
 
-      poolBlocks.push(lines.join('\n'));
+      poolBlocks.push([heading, ...roundSections].join('\n\n'));
     });
 
-    // Any unpooled courts
-    const unpooled = team.courts.filter((c) => !c.poolName?.trim());
-    if (unpooled.length > 0) {
-      const extraLines = ['OPEN COURTS'];
-      PRACTICE_ROUND_SLOTS.forEach((slot) => {
-        unpooled
-          .filter((c) => c.timeSlot === slot)
-          .forEach((c) => {
-            const stamp = formatPracticeRoundStamp(team, c.timeSlot, c);
-            const matchup = c.isDefaulted ? 'Default' : formatCourtMatchup(team, c, 'Open').fullText;
-            extraLines.push(`${stamp} · ${c.label}: ${matchup}`);
-          });
-      });
-      poolBlocks.push(extraLines.join('\n'));
-    }
-
-    return `${headerLines.join('\n')}\n\n${poolBlocks.join('\n\n')}`.trim();
-  }
-
-  // Group by Round fallback when pools haven't been built yet
-  const roundBlocks: string[] = [];
-  activeSlots.forEach((slot) => {
-    const slotCourts = team.courts.filter((c) => c.timeSlot === slot);
-    if (slotCourts.length === 0) return;
-    const stamp = formatPracticeRoundStamp(team, slot, slotCourts[0]);
-    const lines: string[] = [stamp];
-
-    slotCourts.forEach((c, idx) => {
-      const matchup = c.isDefaulted ? 'Default' : formatCourtMatchup(team, c, 'Open').fullText;
-      const courtShort = c.label.split('·')[0]?.trim() || `Court ${idx + 1}`;
-      const tag = c.poolName?.trim() ? `${courtShort} (${c.poolName.trim()})` : c.label || `Court ${idx + 1}`;
-      lines.push(`${tag}: ${matchup}`);
-    });
-
-    if (hasPools) {
-      const roundByes: string[] = [];
-      poolNames.forEach((poolName) => {
-        const byes = getPracticePoolByes(team, poolName, slot);
-        byes.forEach((b) => roundByes.push(`${b.name} (${poolName})`));
-      });
-      if (roundByes.length > 0) {
-        lines.push(`Byes: ${roundByes.join(', ')}`);
+    // Any ungrouped courts (only shown when not filtering to specific group(s))
+    if (!filterSet) {
+      const unpooled = team.courts.filter((c) => !c.poolName?.trim());
+      if (unpooled.length > 0) {
+        const extraSections: string[] = ['OPEN COURTS'];
+        PRACTICE_ROUND_SLOTS.forEach((slot) => {
+          unpooled
+            .filter((c) => c.timeSlot === slot)
+            .forEach((c) => {
+              const stamp = formatPracticeRoundStamp(team, c.timeSlot, c);
+              extraSections.push([`${stamp} · ${c.label}`, ...formatCourtLines(c)].join('\n'));
+            });
+        });
+        poolBlocks.push(extraSections.join('\n\n'));
       }
     }
 
-    roundBlocks.push(lines.join('\n'));
-  });
+    poolsText = poolBlocks.join('\n\n──────────\n\n');
+  } else {
+    // Group by Round (or fallback when groups haven't been built yet)
+    const roundBlocks: string[] = [];
+    activeSlots.forEach((slot) => {
+      const slotCourts = team.courts.filter(
+        (c) => c.timeSlot === slot && matchesFilter(c.poolName)
+      );
+      if (slotCourts.length === 0) return;
+      const stamp = formatPracticeRoundStamp(team, slot, slotCourts[0]);
+      const courtBlocks: string[] = [stamp];
 
-  if (roundBlocks.length === 0) {
-    return `${headerLines.join('\n')}\n\nNo pools built yet — open Lineup and tap Build 3 Rounds.`;
+      slotCourts.forEach((c, idx) => {
+        const courtShort = c.label.split('·')[0]?.trim() || `Court ${idx + 1}`;
+        const groupLabel = c.poolName?.trim().replace(/^Pool\s+/i, 'Group ');
+        const tag = groupLabel ? `${courtShort} (${groupLabel})` : c.label || `Court ${idx + 1}`;
+        if (c.isDefaulted) {
+          courtBlocks.push(`${tag}: Default`);
+        } else {
+          const matchup = formatCourtMatchup(team, c, 'Open');
+          if (c.type !== 'Singles' && matchup.isHeadToHead) {
+            courtBlocks.push(`${tag}\n${matchup.sideAText}\nvs ${matchup.sideBText}`);
+          } else {
+            courtBlocks.push(`${tag}: ${matchup.fullText}`);
+          }
+        }
+      });
+
+      if (hasPools) {
+        const roundByes: string[] = [];
+        poolNames.forEach((poolName) => {
+          const byes = getPracticePoolByes(team, poolName, slot);
+          const groupLabel = poolName.replace(/^Pool\s+/i, 'Group ');
+          byes.forEach((b) => roundByes.push(`${b.name} (${groupLabel})`));
+        });
+        if (roundByes.length > 0) {
+          courtBlocks.push(`Byes: ${roundByes.join(', ')}`);
+        }
+      }
+
+      roundBlocks.push(courtBlocks.join('\n\n'));
+    });
+
+    poolsText =
+      roundBlocks.length > 0
+        ? roundBlocks.join('\n\n──────────\n\n')
+        : 'No groups built yet — open Lineup and tap Build 3 Rounds.';
   }
 
-  return `${headerLines.join('\n')}\n\n${roundBlocks.join('\n\n')}`.trim();
+  const trimmedTpl = (customTemplate || '').trim();
+  if (trimmedTpl) {
+    const hasExplicitDateTag = trimmedTpl.includes('[Date]');
+    const titleToken = !hasExplicitDateTag && datePart ? `${title} · ${datePart}` : title;
+    const processedLines = trimmedTpl.split('\n').reduce<string[]>((acc, line) => {
+      if (!locationPart && /^\s*Location\s*:\s*\[Location\]\s*$/i.test(line)) {
+        return acc;
+      }
+      if (!datePart && /^\s*Date\s*:\s*\[Date\]\s*$/i.test(line)) {
+        return acc;
+      }
+      if (!warmupPart && /^\s*Warmup\s*:\s*\[Warmup\]\s*$/i.test(line)) {
+        return acc;
+      }
+      if (!times.timeWindow && /^\s*Time\s*:\s*\[Time\]\s*$/i.test(line)) {
+        return acc;
+      }
+      const replaced = line
+        .replace(/\[Title\]/g, titleToken)
+        .replace(/\[Date\]/g, datePart)
+        .replace(/\[Location\]/g, locationPart)
+        .replace(/\[Time\]/gi, times.timeWindow)
+        .replace(/\[Warmup\]/g, warmupPart)
+        .replace(/\[Schedule\]/g, scheduleLine)
+        .replace(/\[(?:Groups|Pools)\]/gi, poolsText);
+      acc.push(replaced);
+      return acc;
+    }, []);
+    return processedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  const headerLines: string[] = [
+    datePart ? `${title} · ${datePart}` : title
+  ];
+  if (locationPart) {
+    headerLines.push(`Location: ${locationPart}`);
+  }
+  if (warmupPart) {
+    headerLines.push(`Warmup: ${warmupPart}`);
+  }
+
+  return `${headerLines.join('\n')}\n\n${poolsText}`.trim();
 };
 
 export const formatPracticePlayerRosterTag = (team: Team, playerId: string): string => {

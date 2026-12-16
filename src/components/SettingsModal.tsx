@@ -1,11 +1,12 @@
 import type { User } from 'firebase/auth';
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
   AppAccessMode,
   AppState,
   AppTheme,
   ArchivedSeason,
+  MatchplayPreset,
   SettingsTab,
   Team,
   TemplateKey,
@@ -13,7 +14,7 @@ import type {
 } from '../types';
 import type { CoachInviteRecord } from '../utils/cloudSync';
 import { createDefaultCourts, uid } from '../utils/storage';
-import { getMergedArchivedSeasons } from '../utils/teamHelpers';
+import { getMergedArchivedSeasons, groupArchivedSeasonsByLabel } from '../utils/teamHelpers';
 import { useDialogFocus } from '../utils/uiHelpers';
 import {
   Archive,
@@ -37,23 +38,24 @@ import {
   Users,
   X
 } from './Icons';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 import { PWAInstallButton, PWAInstalledFooter } from './PWAControls';
-const SettingsRosterSection = lazy(() =>
+const SettingsRosterSection = lazyWithRetry(() =>
   import('./settings/SettingsRosterSection').then((m) => ({ default: m.SettingsRosterSection }))
 );
-const SettingsBackupSection = lazy(() =>
+const SettingsBackupSection = lazyWithRetry(() =>
   import('./settings/SettingsBackupSection').then((m) => ({ default: m.SettingsBackupSection }))
 );
-const SettingsSyncSection = lazy(() =>
+const SettingsSyncSection = lazyWithRetry(() =>
   import('./settings/SettingsSyncSection').then((m) => ({ default: m.SettingsSyncSection }))
 );
-const SettingsTeamsSection = lazy(() =>
+const SettingsTeamsSection = lazyWithRetry(() =>
   import('./settings/SettingsTeamsSection').then((m) => ({ default: m.SettingsTeamsSection }))
 );
-const SettingsArchivesSection = lazy(() =>
+const SettingsArchivesSection = lazyWithRetry(() =>
   import('./settings/SettingsArchivesSection').then((m) => ({ default: m.SettingsArchivesSection }))
 );
-const SettingsTemplatesSection = lazy(() =>
+const SettingsTemplatesSection = lazyWithRetry(() =>
   import('./settings/SettingsTemplatesSection').then((m) => ({ default: m.SettingsTemplatesSection }))
 );
 
@@ -129,6 +131,8 @@ interface SettingsModalProps {
   isPracticeMode: boolean;
   onTogglePracticeMode: (enable: boolean) => void;
   onSyncPracticePool: () => void;
+  onUpdateMatchplayPreset: (patch: Partial<MatchplayPreset>) => void;
+  onApplyMatchplayPresetToSession: (presetOverride?: MatchplayPreset) => void;
   updateAvailable: boolean;
   isCheckingUpdate: boolean;
   isUpdatingApp: boolean;
@@ -147,7 +151,7 @@ interface SettingsModalProps {
 const SECTION_TITLES: Record<SettingsTab, string> = {
   hub: 'Settings',
   roster: 'Roster & Contacts',
-  templates: 'Message Templates',
+  templates: 'Templates & Presets',
   teams: 'Teams',
   archives: 'Past Seasons',
   sync: 'Co-Coaches & Workspaces',
@@ -236,6 +240,8 @@ export function SettingsModal({
   isPracticeMode,
   onTogglePracticeMode,
   onSyncPracticePool,
+  onUpdateMatchplayPreset,
+  onApplyMatchplayPresetToSession,
   updateAvailable,
   isCheckingUpdate,
   isUpdatingApp,
@@ -320,6 +326,7 @@ export function SettingsModal({
 
   // Hub summary metadata
   const allArchivedSeasons = getMergedArchivedSeasons(appState.archivedSeasons, appState.teams);
+  const archivedSeasonGroups = groupArchivedSeasonsByLabel(allArchivedSeasons);
   const activeIncomingInvites = incomingInvites.filter((inv) => inv.status !== 'declined');
   const pendingIncomingCount = activeIncomingInvites.filter((inv) => inv.status === 'pending').length;
   const requestedIncomingCount = activeIncomingInvites.filter((inv) => inv.status === 'requested').length;
@@ -492,7 +499,7 @@ export function SettingsModal({
               {/* Section 1: Everyday Coaching */}
               <div className="space-y-1.5">
                 <h3 className={`px-1.5 text-xs font-bold tracking-tight ${rowMetaTone}`}>
-                  {isPracticeMode ? 'Practice Controls' : 'Everyday Coaching'}
+                  {isPracticeMode ? 'Matchplay Controls' : 'Everyday Coaching'}
                 </h3>
                 <div className={`rounded-2xl overflow-hidden divide-y ${groupCardBg} ${groupDivide}`}>
                   {canManageAdmin && (
@@ -500,7 +507,7 @@ export function SettingsModal({
                       type="button"
                       role="switch"
                       aria-checked={isPracticeMode}
-                      aria-label="Toggle Practice Mode"
+                      aria-label="Toggle Matchplay Mode"
                       onClick={() => onTogglePracticeMode(!isPracticeMode)}
                       className={`w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${rowInteractive}`}
                     >
@@ -514,11 +521,11 @@ export function SettingsModal({
                         }`}
                       />
                       <div className="flex-1 min-w-0">
-                        <div className="text-[15px] font-semibold truncate">Practice Mode</div>
+                        <div className="text-[15px] font-semibold truncate">Matchplay Mode</div>
                         <div className={`text-xs truncate ${rowMetaTone}`}>
                           {isPracticeMode
-                            ? 'On · All club players combined (JTT teams preserved)'
-                            : 'Combine all players for open practice & scrimmages'}
+                            ? 'On · Shared club roster active (JTT teams preserved)'
+                            : 'Switch to open matchplay with saved presets'}
                         </div>
                       </div>
                       <span
@@ -555,11 +562,11 @@ export function SettingsModal({
                       <Users className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                       <div className="flex-1 min-w-0">
                         <div className="text-[15px] font-semibold truncate">
-                          {isPracticeMode ? 'Practice Roster & Contacts' : 'Roster & Contacts'}
+                          {isPracticeMode ? 'Matchplay Roster & Contacts' : 'Roster & Contacts'}
                         </div>
                         {isPracticeMode && (
                           <div className={`text-xs truncate tabular-nums ${rowMetaTone}`}>
-                            {activeTeam.players.length} combined club players
+                            {activeTeam.players.length} club players
                           </div>
                         )}
                       </div>
@@ -633,11 +640,11 @@ export function SettingsModal({
                       <RotateCcw className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                       <div className="flex-1 min-w-0">
                         <div className="text-[15px] font-semibold truncate">
-                          {isPracticeMode ? 'Reset Practice' : 'Reset Week'}
+                          {isPracticeMode ? 'Reset Matchplay' : 'Reset Week'}
                         </div>
                         <div className={`text-xs truncate ${rowMetaTone}`}>
                           {isPracticeMode
-                            ? 'Clear practice courts, scores & roll call'
+                            ? 'Clear courts & roll call, keep saved preset'
                             : 'Log results, reset courts & load next match'}
                         </div>
                       </div>
@@ -679,10 +686,12 @@ export function SettingsModal({
                       <Archive className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                       <div className="flex-1 min-w-0">
                         <div className="text-[15px] font-semibold truncate">
-                          Past Seasons ({allArchivedSeasons.length})
+                          Past Seasons ({archivedSeasonGroups.length})
                         </div>
                         <div className={`text-xs truncate ${rowMetaTone}`}>
-                          View archived team records, matches &amp; player stats
+                          {allArchivedSeasons.length}{' '}
+                          {allArchivedSeasons.length === 1 ? 'archived team' : 'archived teams'} ·
+                          Records, matches &amp; player stats
                         </div>
                       </div>
                       <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
@@ -746,9 +755,9 @@ export function SettingsModal({
                       >
                         <MessageSquare className={`w-5 h-5 shrink-0 ${rowIconTone}`} />
                         <div className="flex-1 min-w-0">
-                          <div className="text-[15px] font-semibold truncate">Message Templates</div>
+                          <div className="text-[15px] font-semibold truncate">Templates &amp; Presets</div>
                           <div className={`text-xs truncate ${rowMetaTone}`}>
-                            Customize check-in, follow-up &amp; lineup text
+                            JTT message templates &amp; saved Matchplay defaults
                           </div>
                         </div>
                         <ChevronRight className={`w-4 h-4 shrink-0 ${rowMetaTone}`} />
@@ -1014,6 +1023,10 @@ export function SettingsModal({
                   settingsTemplateTab={settingsTemplateTab}
                   setSettingsTemplateTab={setSettingsTemplateTab}
                   resetTemplateToDefault={resetTemplateToDefault}
+                  isPracticeMode={isPracticeMode}
+                  onUpdateMatchplayPreset={onUpdateMatchplayPreset}
+                  onApplyMatchplayPresetToSession={onApplyMatchplayPresetToSession}
+                  showToast={showToast}
                   isDarkMode={isDarkMode}
                   ui={ui}
                   groupCardBg={groupCardBg}

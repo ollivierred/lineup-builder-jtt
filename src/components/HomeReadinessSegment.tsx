@@ -39,13 +39,9 @@ export function HomeReadinessSegment({
       ? 'Ready'
       : isSplitHourPlayable
         ? 'Split Hr'
-        : `Need ${shortBy} more`;
+        : '';
 
-  const statusNote = isShortPlayers
-    ? `Need ${playableMinPlayers} min`
-    : isSplitHourPlayable && !isCovered
-      ? '1D + 1S / hr'
-      : '';
+  const statusNote = isSplitHourPlayable && !isCovered ? '1D + 1S / hr' : '';
 
   const statusTone = isLight
     ? isShortPlayers
@@ -115,16 +111,20 @@ export function HomeReadinessSegment({
         className="block w-full text-left space-y-2.5 phone-landscape:space-y-2 group"
       >
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-            <span className={`text-sm font-black uppercase tracking-wider ${statusTone}`}>
-              {statusHeadline}
-            </span>
-            {statusNote && (
-              <span className={`text-sm font-semibold tabular-nums ${mutedLabel}`}>
-                {statusNote}
-              </span>
-            )}
-          </div>
+          {(statusHeadline || statusNote) && (
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+              {statusHeadline && (
+                <span className={`text-sm font-black uppercase tracking-wider ${statusTone}`}>
+                  {statusHeadline}
+                </span>
+              )}
+              {statusNote && (
+                <span className={`text-sm font-semibold tabular-nums ${mutedLabel}`}>
+                  {statusNote}
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
             {nonZero.length > 0 ? (

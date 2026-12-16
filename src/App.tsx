@@ -1,58 +1,56 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { AccessGateScreen } from './components/AccessGateScreen';
 import type { ArchiveSeasonOptions } from './components/ArchiveSeasonModal';
 import { BottomDock } from './components/BottomDock';
+import { CheckInTab } from './components/CheckInTab';
 import { DesktopSidebar } from './components/DesktopSidebar';
+import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
 import { Bell, Check, ChevronDown, Settings, TennisBall, X } from './components/Icons';
+import { LineupTab } from './components/LineupTab';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
 import type { WrapUpWeekOptions } from './components/Modals';
 import { NoActiveTeamsHub } from './components/NoActiveTeamsHub';
 import { OfflineIndicator } from './components/PWAControls';
 import { TeamSwitcherBar } from './components/TeamSwitcherBar';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const CheckInTab = lazy(() =>
-  import('./components/CheckInTab').then((m) => ({ default: m.CheckInTab }))
-);
-const LineupTab = lazy(() =>
-  import('./components/LineupTab').then((m) => ({ default: m.LineupTab }))
-);
-const ExportTab = lazy(() =>
-  import('./components/ExportTab').then((m) => ({ default: m.ExportTab }))
-);
-const SettingsModal = lazy(() =>
+const SettingsModal = lazyWithRetry(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
-const NotificationsModal = lazy(() =>
+const NotificationsModal = lazyWithRetry(() =>
   import('./components/NotificationsModal').then((m) => ({ default: m.NotificationsModal }))
 );
-const JttGuideModal = lazy(() =>
+const JttGuideModal = lazyWithRetry(() =>
   import('./components/JttGuide').then((m) => ({ default: m.JttGuideModal }))
 );
-const ParentRsvpPage = lazy(() =>
+const ParentRsvpPage = lazyWithRetry(() =>
   import('./components/ParentRsvpPage').then((m) => ({ default: m.ParentRsvpPage }))
 );
-const ResetWeekModal = lazy(() =>
+const ResetWeekModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.ResetWeekModal }))
 );
-const ArchiveSeasonModal = lazy(() =>
+const ArchiveSeasonModal = lazyWithRetry(() =>
   import('./components/ArchiveSeasonModal').then((m) => ({ default: m.ArchiveSeasonModal }))
 );
-const SlotPickerModal = lazy(() =>
+const SlotPickerModal = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.SlotPickerModal }))
 );
-const ScorecardCourtDrawer = lazy(() =>
+const ScorecardCourtDrawer = lazyWithRetry(() =>
   import('./components/Modals').then((m) => ({ default: m.ScorecardCourtDrawer }))
 );
-const CoCoachInviteModal = lazy(() =>
+const CoCoachInviteModal = lazyWithRetry(() =>
   import('./components/CoCoachInviteModal').then((m) => ({ default: m.CoCoachInviteModal }))
 );
-const MatchDayInfoSheet = lazy(() =>
+const MatchDayInfoSheet = lazyWithRetry(() =>
   import('./components/MatchDayInfoSheet').then((m) => ({ default: m.MatchDayInfoSheet }))
 );
 import {
   APPROVED_COACH_UIDS_KEY,
   DARK_MODE_KEY,
+  DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
+  DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE,
+  DEFAULT_MATCHPLAY_PRESET,
   DETAILS_LOCK_KEY,
   MATCH_DAY_MODE_KEY,
   STORAGE_KEY,
@@ -75,6 +73,7 @@ import type {
   ExportSubTab,
   HomeNudge,
   MatchHistoryEntry,
+  MatchplayPreset,
   SettingsTab,
   SlotRef,
   StepId,
@@ -126,6 +125,7 @@ import {
   isTeamInOffseason,
   isTeamInPracticeMode,
   teamHasLoggableActivity,
+  upsertPlayersIntoClubRoster,
   type MatchLoggerInfo
 } from './utils/teamHelpers';
 import { getUiStyles } from './utils/uiHelpers';
@@ -234,7 +234,9 @@ export default function App() {
 
   const isPracticeMode = Boolean(appState.practiceMode);
   const hasNoActiveTeams = !isPracticeMode && appState.teams.length === 0;
-  const practiceSession = appState.practiceSession || buildClubPracticeSession(appState.teams);
+  const practiceSession =
+    appState.practiceSession ||
+    buildClubPracticeSession(appState.teams, null, appState.clubRoster, appState.matchplayPreset);
   const activeTeamIdx = Math.max(
     0,
     appState.teams.findIndex((t) => t.id === appState.activeTeamId)
@@ -305,15 +307,83 @@ export default function App() {
   const updateActiveTeam = (updater: (t: Team) => Team) => {
     setAppState((prev) => {
       if (prev.practiceMode) {
-        const basePractice = prev.practiceSession || buildClubPracticeSession(prev.teams);
+        const basePractice =
+          prev.practiceSession ||
+          buildClubPracticeSession(prev.teams, null, prev.clubRoster, prev.matchplayPreset);
+        const nextPractice = updater(basePractice);
+        const nextClubRoster =
+          nextPractice.players !== basePractice.players
+            ? upsertPlayersIntoClubRoster(prev.clubRoster, nextPractice.players)
+            : prev.clubRoster;
+
+        let nextPreset = prev.matchplayPreset;
+        const basePreset = prev.matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
+        const miChanged = nextPractice.matchInfo !== basePractice.matchInfo;
+        const prevR3 =
+          basePractice.courts.find((c) => c.timeSlot === '3rd Hr')?.roundTime?.trim() || '';
+        const nextR3 =
+          nextPractice.courts.find((c) => c.timeSlot === '3rd Hr')?.roundTime?.trim() || '';
+        const r3Changed = Boolean(nextR3) && nextR3 !== prevR3;
+
+        if (miChanged || r3Changed) {
+          const patch: Partial<MatchplayPreset> = {};
+          if (nextPractice.matchInfo.opponent !== basePractice.matchInfo.opponent && nextPractice.matchInfo.opponent.trim()) {
+            patch.sessionLabel = nextPractice.matchInfo.opponent.trim().slice(0, 120);
+          }
+          if (nextPractice.matchInfo.location !== basePractice.matchInfo.location) {
+            patch.location = nextPractice.matchInfo.location.trim().slice(0, 160);
+          }
+          if (nextPractice.matchInfo.startTime !== basePractice.matchInfo.startTime) {
+            patch.startTime = (nextPractice.matchInfo.startTime || '').trim().slice(0, 40);
+          }
+          if (nextPractice.matchInfo.endTime !== basePractice.matchInfo.endTime) {
+            patch.endTime = (nextPractice.matchInfo.endTime || '').trim().slice(0, 40);
+          }
+          if (
+            nextPractice.matchInfo.roundCount !== basePractice.matchInfo.roundCount &&
+            (nextPractice.matchInfo.roundCount === 1 ||
+              nextPractice.matchInfo.roundCount === 2 ||
+              nextPractice.matchInfo.roundCount === 3)
+          ) {
+            patch.roundCount = nextPractice.matchInfo.roundCount;
+          }
+          if (nextPractice.matchInfo.checkInTime !== basePractice.matchInfo.checkInTime) {
+            patch.warmupTime = nextPractice.matchInfo.checkInTime.trim().slice(0, 40);
+          }
+          if (nextPractice.matchInfo.doublesTime !== basePractice.matchInfo.doublesTime && nextPractice.matchInfo.doublesTime.trim()) {
+            patch.r1Time = nextPractice.matchInfo.doublesTime.trim().slice(0, 40);
+          }
+          if (nextPractice.matchInfo.singlesTime !== basePractice.matchInfo.singlesTime && nextPractice.matchInfo.singlesTime.trim()) {
+            patch.r2Time = nextPractice.matchInfo.singlesTime.trim().slice(0, 40);
+          }
+          if (r3Changed) {
+            patch.r3Time = nextR3.slice(0, 40);
+          }
+          if (Object.keys(patch).length > 0) {
+            nextPreset = { ...basePreset, ...patch };
+          }
+        }
+
         return {
           ...prev,
-          practiceSession: updater(basePractice)
+          practiceSession: nextPractice,
+          ...(nextClubRoster ? { clubRoster: nextClubRoster } : {}),
+          ...(nextPreset ? { matchplayPreset: nextPreset } : {})
         };
       }
+      let nextClubRoster = prev.clubRoster;
+      const nextTeams = prev.teams.map((t) => {
+        if (t.id !== prev.activeTeamId) return t;
+        const updated = updater(t);
+        if (updated.players !== t.players) {
+          nextClubRoster = upsertPlayersIntoClubRoster(prev.clubRoster, updated.players, updated.name);
+        }
+        return updated;
+      });
       return {
         ...prev,
-        teams: prev.teams.map((t) => (t.id === prev.activeTeamId ? updater(t) : t))
+        teams: nextTeams,
+        ...(nextClubRoster ? { clubRoster: nextClubRoster } : {})
       };
     });
   };
@@ -324,7 +394,9 @@ export default function App() {
       let targetTeamId = prev.activeTeamId;
       let next: AppState;
       if (prev.practiceMode) {
-        const basePractice = prev.practiceSession || buildClubPracticeSession(prev.teams);
+        const basePractice =
+          prev.practiceSession ||
+          buildClubPracticeSession(prev.teams, null, prev.clubRoster, prev.matchplayPreset);
         targetTeamId = CLUB_PRACTICE_TEAM_ID;
         next = {
           ...prev,
@@ -907,7 +979,9 @@ export default function App() {
   const confirmFullReset = (options: WrapUpWeekOptions) => {
     if (!canManageAdmin) return showToast('Head Coach only');
     if (appState.practiceMode) {
-      const currentPractice = appState.practiceSession || buildClubPracticeSession(appState.teams);
+      const currentPractice =
+        appState.practiceSession ||
+        buildClubPracticeSession(appState.teams, null, appState.clubRoster, appState.matchplayPreset);
       const previousPracticeSnapshot = {
         courts: currentPractice.courts.map((c) => ({
           ...c,
@@ -921,30 +995,34 @@ export default function App() {
       const pollToClose = currentPractice.rsvpPollId || null;
 
       setAppState((prev) => {
-        const basePractice = prev.practiceSession || buildClubPracticeSession(prev.teams);
+        const basePractice =
+          prev.practiceSession ||
+          buildClubPracticeSession(prev.teams, null, prev.clubRoster, prev.matchplayPreset);
+        const preset = prev.matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
         const { rsvpPollId: _clearedPoll, ...restPractice } = basePractice;
         void _clearedPoll;
         return {
           ...prev,
           practiceSession: {
             ...restPractice,
-            courts: createDefaultCourts(),
+            courts: createDefaultCourts(true),
             players: basePractice.players.map((p) => {
-              const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, ...basePlayer } = p;
+              const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, practicePool: _pp, ...basePlayer } = p;
               void _w;
               void _n;
               void _ts;
+              void _pp;
               return { ...basePlayer, status: 'pending', available: false };
             }),
             matchInfo: {
               ...basePractice.matchInfo,
-              opponent: '',
-              location: '',
+              opponent: preset.sessionLabel || '',
+              location: preset.location || '',
               homeAway: 'Home' as const,
               date: '',
-              checkInTime: '',
-              doublesTime: '',
-              singlesTime: '',
+              checkInTime: preset.warmupTime ?? '3:00 PM',
+              doublesTime: preset.r1Time || '3:30 PM',
+              singlesTime: preset.r2Time || '4:00 PM',
               locked: false,
               lineupLocked: false
             }
@@ -958,11 +1036,13 @@ export default function App() {
       clearTeamScoreDrafts(new Set([CLUB_PRACTICE_TEAM_ID]));
       setIsResetModalOpen(false);
 
-      showToast('Reset Club Practice for next session', {
+      showToast('Reset Matchplay for next session (saved defaults applied)', {
         label: 'Undo',
         onClick: () => {
           setAppState((prev) => {
-            const basePractice = prev.practiceSession || buildClubPracticeSession(prev.teams);
+            const basePractice =
+              prev.practiceSession ||
+              buildClubPracticeSession(prev.teams, null, prev.clubRoster, prev.matchplayPreset);
             return {
               ...prev,
               practiceSession: {
@@ -976,7 +1056,7 @@ export default function App() {
               }
             };
           });
-          showToast('Practice reset undone');
+          showToast('Matchplay reset undone');
         }
       });
       return;
@@ -1190,6 +1270,14 @@ export default function App() {
         })
         .slice(0, MAX_WORKSPACE_ARCHIVED_SEASONS);
 
+      // Preserve all archived teams' players & parent contacts in the shared Club Roster
+      let preservedClubRoster = prev.clubRoster;
+      prev.teams.forEach((t) => {
+        if (ids.has(t.id)) {
+          preservedClubRoster = upsertPlayersIntoClubRoster(preservedClubRoster, t.players, t.name);
+        }
+      });
+
       const remainingTeams = prev.teams.filter((t) => !ids.has(t.id));
       const nextActiveTeamId = remainingTeams.some((t) => t.id === prev.activeTeamId)
         ? prev.activeTeamId
@@ -1199,7 +1287,8 @@ export default function App() {
         ...prev,
         teams: remainingTeams,
         activeTeamId: nextActiveTeamId,
-        archivedSeasons: mergedWorkspaceArchives
+        archivedSeasons: mergedWorkspaceArchives,
+        ...(preservedClubRoster ? { clubRoster: preservedClubRoster } : {})
       };
     });
 
@@ -1273,7 +1362,12 @@ export default function App() {
         return {
           ...prev,
           practiceMode: true,
-          practiceSession: buildClubPracticeSession(prev.teams, prev.practiceSession)
+          practiceSession: buildClubPracticeSession(
+            prev.teams,
+            prev.practiceSession,
+            prev.clubRoster,
+            prev.matchplayPreset
+          )
         };
       }
       return {
@@ -1283,9 +1377,9 @@ export default function App() {
     });
 
     if (enable) {
-      showToast('Practice Mode on — all club players combined, JTT teams preserved');
+      showToast('Switched to Matchplay — shared club roster active');
     } else {
-      showToast('Exited Practice Mode — JTT teams restored');
+      showToast('Switched to JTT');
     }
   };
 
@@ -1293,9 +1387,63 @@ export default function App() {
     if (!canManageAdmin) return showToast('Head Coach only');
     setAppState((prev) => ({
       ...prev,
-      practiceSession: buildClubPracticeSession(prev.teams, prev.practiceSession)
+      practiceSession: buildClubPracticeSession(
+        prev.teams,
+        prev.practiceSession,
+        prev.clubRoster,
+        prev.matchplayPreset
+      )
     }));
-    showToast('Synced club practice roster from JTT teams');
+    showToast('Synced Matchplay roster from Club Roster & JTT teams');
+  };
+
+  const updateMatchplayPreset = (patch: Partial<MatchplayPreset>) => {
+    if (!canManageAdmin) return showToast('Head Coach only');
+    setAppState((prev) => ({
+      ...prev,
+      matchplayPreset: {
+        ...(prev.matchplayPreset || DEFAULT_MATCHPLAY_PRESET),
+        ...patch
+      }
+    }));
+  };
+
+  const applyMatchplayPresetToSession = (presetOverride?: MatchplayPreset) => {
+    if (!canManageAdmin) return showToast('Head Coach only');
+    setAppState((prev) => {
+      const preset = presetOverride || prev.matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
+      const basePractice =
+        prev.practiceSession ||
+        buildClubPracticeSession(prev.teams, null, prev.clubRoster, preset);
+      return {
+        ...prev,
+        matchplayPreset: preset,
+        practiceSession: {
+          ...basePractice,
+          matchInfo: {
+            ...basePractice.matchInfo,
+            opponent: preset.sessionLabel,
+            location: preset.location,
+            startTime: preset.startTime || '3:00 PM',
+            endTime: preset.endTime || '5:00 PM',
+            roundCount:
+              preset.roundCount === 1 || preset.roundCount === 2 || preset.roundCount === 3
+                ? preset.roundCount
+                : 3,
+            checkInTime: preset.warmupTime,
+            doublesTime: preset.r1Time,
+            singlesTime: preset.r2Time
+          },
+          courts: basePractice.courts.map((c) => {
+            if (c.timeSlot === '1st Hr') return { ...c, roundTime: preset.r1Time };
+            if (c.timeSlot === '2nd Hr') return { ...c, roundTime: preset.r2Time };
+            if (c.timeSlot === '3rd Hr') return { ...c, roundTime: preset.r3Time };
+            return c;
+          })
+        }
+      };
+    });
+    showToast('Applied Matchplay preset to current session');
   };
 
   const createArchivedSeason = (teamName: string, label: string): ArchivedSeason | null => {
@@ -1489,7 +1637,7 @@ export default function App() {
     } else if (openSlots > 0) {
       homeNudge = {
         text: isPracticeTeam
-          ? `${openSlots} practice spot${openSlots === 1 ? '' : 's'} open — open Lineup to build pools.`
+          ? `${openSlots} practice spot${openSlots === 1 ? '' : 's'} open — open Lineup to build groups.`
           : `${openSlots} lineup spot${openSlots === 1 ? '' : 's'} still open for this match.`,
         action: isPracticeTeam ? 'Build Rounds' : 'Fill Spots',
         step: 2
@@ -1517,8 +1665,14 @@ export default function App() {
     }
   }
 
-  const activeCheckInTemplate =
-    checkInTextMode === 'followup' ? appState.templates.followup : appState.templates.availability;
+  const activeMatchplayPreset = appState.matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
+  const activeCheckInTemplate = isPracticeMode
+    ? checkInTextMode === 'followup'
+      ? activeMatchplayPreset.followupTemplate || DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE
+      : activeMatchplayPreset.availabilityTemplate || DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE
+    : checkInTextMode === 'followup'
+      ? appState.templates.followup
+      : appState.templates.availability;
   const isActiveRsvpOpen = Boolean(activeTeam.rsvpPollId) && activeRsvpPoll?.isOpen !== false;
   const activeRsvpUrl = isActiveRsvpOpen && activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId) : '';
   const activeCheckInMessage = attachRsvpLinkToMessage(
@@ -1686,7 +1840,7 @@ export default function App() {
                     <TennisBall className="w-[18px] h-[18px]" />
                   </span>
                   <span className="text-[15px] font-extrabold tracking-tight truncate">
-                    {activeTeam.name}
+                    {isPracticeMode ? 'Court Captain' : activeTeam.name}
                   </span>
                   {isPracticeMode && (
                     <span
@@ -1696,7 +1850,7 @@ export default function App() {
                           : 'bg-teal-50 text-teal-700 border border-teal-200'
                       }`}
                     >
-                      Practice
+                      Matchplay
                     </span>
                   )}
                 </div>
@@ -1901,8 +2055,19 @@ export default function App() {
                       isDarkMode ? 'text-slate-100' : 'text-slate-900'
                     }`}
                   >
-                    {activeTeam.name}
+                    {isPracticeMode ? 'Court Captain' : activeTeam.name}
                   </span>
+                  {isPracticeMode && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
+                        isDarkMode
+                          ? 'bg-teal-500/20 text-teal-300 border border-teal-400/30'
+                          : 'bg-teal-50 text-teal-700 border border-teal-200'
+                      }`}
+                    >
+                      Matchplay
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -1964,6 +2129,56 @@ export default function App() {
           </div>
 
           <OfflineIndicator isDarkMode={isDarkMode} edgeToEdgeDesktop />
+          {canManageAdmin && (
+            <div className="lg:hidden mb-3 shrink-0">
+              <div
+                role="group"
+                aria-label="Workspace mode"
+                className={`grid grid-cols-2 p-1 rounded-2xl border shadow-2xs gap-1 ${
+                  isDarkMode
+                    ? 'bg-[#0F1B2E] border-slate-800'
+                    : 'bg-white border-slate-200/90'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-pressed={!isPracticeMode}
+                  onClick={() => {
+                    if (isPracticeMode) togglePracticeMode(false);
+                  }}
+                  className={`min-h-[38px] py-1.5 px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${
+                    !isPracticeMode
+                      ? isDarkMode
+                        ? 'bg-[#C4E62D] text-[#0B192C]'
+                        : 'bg-[#0B192C] text-[#C4E62D]'
+                      : isDarkMode
+                        ? 'text-slate-400 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-950'
+                  }`}
+                >
+                  JTT
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isPracticeMode}
+                  onClick={() => {
+                    if (!isPracticeMode) togglePracticeMode(true);
+                  }}
+                  className={`min-h-[38px] py-1.5 px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${
+                    isPracticeMode
+                      ? isDarkMode
+                        ? 'bg-teal-400 text-slate-950'
+                        : 'bg-[#0B192C] text-[#C4E62D]'
+                      : isDarkMode
+                        ? 'text-slate-400 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-950'
+                  }`}
+                >
+                  Matchplay
+                </button>
+              </div>
+            </div>
+          )}
             {hasNoActiveTeams ? (
               <NoActiveTeamsHub
                 archivedSeasons={getMergedArchivedSeasons(appState.archivedSeasons)}
@@ -2114,6 +2329,8 @@ export default function App() {
                   setActiveSlotPicker={setActiveSlotPicker}
                   smartAutoFillLineup={smartAutoFillLineup}
                   applyPracticePools={applyPracticePools}
+                  matchplayPreset={appState.matchplayPreset || DEFAULT_MATCHPLAY_PRESET}
+                  onUpdateMatchplayPreset={updateMatchplayPreset}
                   addCourt={addCourt}
                   configureCourts={configureCourts}
                   moveCourtTimeSlot={moveCourtTimeSlot}
@@ -2169,6 +2386,8 @@ export default function App() {
                   workspaceArchivedSeasons={appState.archivedSeasons || []}
                   lineupTextMessage={lineupTextMessage}
                   lineupTemplate={appState.templates.lineup}
+                  matchplayPreset={appState.matchplayPreset || DEFAULT_MATCHPLAY_PRESET}
+                  onUpdateMatchplayPreset={updateMatchplayPreset}
                   coachTextMessage={coachTextMessage}
                   coachContacts={appState.coachContacts || []}
                   onAddCoachContact={addCoachContact}
@@ -2408,6 +2627,8 @@ export default function App() {
             isPracticeMode={isPracticeMode}
             onTogglePracticeMode={togglePracticeMode}
             onSyncPracticePool={syncPracticePoolFromRosters}
+            onUpdateMatchplayPreset={updateMatchplayPreset}
+            onApplyMatchplayPresetToSession={applyMatchplayPresetToSession}
             updateAvailable={updateAvailable}
             isCheckingUpdate={isCheckingUpdate}
             isUpdatingApp={isUpdatingApp}
