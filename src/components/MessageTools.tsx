@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import type { MouseEvent } from 'react';
 import type { AppTheme, Player, UiStyles } from '../types';
 import { buildSmsHref } from '../utils/teamHelpers';
+import { useDesktopSmsBridge } from './DesktopSmsBridgeControl';
 import { Check, ChevronDown, ChevronRight, Copy, Lock, MessageSquare, Phone, Users } from './Icons';
 
 const PLAYER_TAG_SPLIT_RE =
@@ -135,6 +137,7 @@ interface PlayerTextRowsProps {
   disabled?: boolean;
   disabledReason?: string;
   tabletTwoCol?: boolean;
+  showToast?: (msg: string) => void;
   isDarkMode: boolean;
   ui: UiStyles;
 }
@@ -147,11 +150,30 @@ export function PlayerTextRows({
   disabled = false,
   disabledReason,
   tabletTwoCol = false,
+  showToast,
   isDarkMode,
   ui
 }: PlayerTextRowsProps) {
   const { mutedSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
   const [expandedRowKey, setExpandedRowKey] = useState<string | null>(null);
+  const { isConnected: isDesktopBridgeConnected, sendViaGoogleMessages } =
+    useDesktopSmsBridge(showToast);
+
+  const handleSmsClick = (
+    e: MouseEvent<HTMLAnchorElement>,
+    rowKey: string,
+    phones: string[],
+    message: string,
+    recipientLabel: string,
+    closeDrawer = false
+  ) => {
+    onMarkSent(rowKey);
+    if (closeDrawer) setExpandedRowKey(null);
+    if (isDesktopBridgeConnected) {
+      e.preventDefault();
+      void sendViaGoogleMessages({ phones, message, recipientLabel });
+    }
+  };
 
   const secondaryBtnClasses = btnProps('secondary', 'sm').className;
   const sentPillClasses = isDarkMode
@@ -331,7 +353,7 @@ export function PlayerTextRows({
                   >
                     <a
                       href={groupSmsHref}
-                      onClick={() => onMarkSent(rowKey)}
+                      onClick={(e) => handleSmsClick(e, rowKey, phones, message, rowName)}
                       aria-label={`Group text all ${phones.length} contacts for ${rowName}`}
                       className={`inline-flex items-center justify-center gap-1.5 pl-3 pr-2.5 py-1.5 text-xs font-extrabold transition ${
                         wasSent ? 'hover:opacity-85' : splitHoverClasses
@@ -376,7 +398,7 @@ export function PlayerTextRows({
                 ) : (
                   <a
                     href={groupSmsHref}
-                    onClick={() => onMarkSent(rowKey)}
+                    onClick={(e) => handleSmsClick(e, rowKey, phones, message, rowName)}
                     aria-label={`Text ${rowName}'s parent`}
                     className={
                       wasSent
@@ -438,10 +460,7 @@ export function PlayerTextRows({
                   <>
                     <a
                       href={groupSmsHref}
-                      onClick={() => {
-                        onMarkSent(rowKey);
-                        setExpandedRowKey(null);
-                      }}
+                      onClick={(e) => handleSmsClick(e, rowKey, phones, message, rowName, true)}
                       aria-label={`${groupLabel} for ${rowName}`}
                       className={`px-3 py-2 flex items-center justify-between gap-2 text-xs transition ${drawerRowHover}`}
                     >
@@ -458,10 +477,7 @@ export function PlayerTextRows({
                       <a
                         key={`${rowKey}-contact-${nIdx}`}
                         href={buildSmsHref([num], message)}
-                        onClick={() => {
-                          onMarkSent(rowKey);
-                          setExpandedRowKey(null);
-                        }}
+                        onClick={(e) => handleSmsClick(e, rowKey, [num], message, rowName, true)}
                         aria-label={`Text ${rowName} at ${num}`}
                         className={`px-3 py-2 flex items-center justify-between gap-2 text-xs transition ${drawerRowHover}`}
                       >

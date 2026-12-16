@@ -16,6 +16,7 @@ import {
   hasPlayerNameTag,
   isTeamInPracticeMode
 } from '../../utils/teamHelpers';
+import { DesktopSmsBridgeControl } from '../DesktopSmsBridgeControl';
 import { Copy, Eye, LinkIcon, Lock, MoreHorizontal, Phone, RefreshCw, Unlock } from '../Icons';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from '../MessageTools';
 
@@ -567,6 +568,8 @@ export function CheckInMessagesSection({
           )}
         </div>
 
+        <DesktopSmsBridgeControl isDarkMode={isDarkMode} ui={ui} showToast={showToast} />
+
         <div className="flex-1 flex flex-col">
           {targetPlayers.length === 0 ? (
             <p className={`text-xs py-2 ${subtleText}`}>
@@ -605,6 +608,7 @@ export function CheckInMessagesSection({
                   disabled={!isDetailsLocked}
                   disabledReason="Lock Match Details to enable texting"
                   tabletTwoCol={true}
+                  showToast={showToast}
                   isDarkMode={isDarkMode}
                   ui={ui}
                 />

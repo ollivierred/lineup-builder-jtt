@@ -24,6 +24,7 @@ import {
   getPlayerPracticeGroups,
   getPracticePoolNames
 } from '../../utils/practicePools';
+import { DesktopSmsBridgeControl, useDesktopSmsBridge } from '../DesktopSmsBridgeControl';
 import { Check, Copy, MessageSquare, Phone, Plus, Trash, X } from '../Icons';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from '../MessageTools';
 import type { LockNoticeAction } from '../MessageTools';
@@ -85,6 +86,8 @@ export function ExportMessagesSection({
   const m = activeTeam.matchInfo;
   const isPractice = isTeamInPracticeMode(activeTeam);
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
+  const { isConnected: isDesktopBridgeConnected, sendViaGoogleMessages } =
+    useDesktopSmsBridge(showToast);
   const [sentLineupIds, setSentLineupIds] = useState<Set<string>>(() => new Set());
   const [sentCoachIds, setSentCoachIds] = useState<Set<string>>(() => new Set());
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('all');
@@ -658,6 +661,8 @@ export function ExportMessagesSection({
             )}
           </div>
 
+          <DesktopSmsBridgeControl isDarkMode={isDarkMode} ui={ui} showToast={showToast} />
+
           <div className="flex-1 flex flex-col">
             {lineupContactEntries.length === 0 ? (
               <div className={`rounded-xl border p-3 flex items-center justify-between gap-2.5 ${mutedSurface}`}>
@@ -700,6 +705,7 @@ export function ExportMessagesSection({
                           : 'Lock Lineup to enable texting'
                     }
                     tabletTwoCol={true}
+                    showToast={showToast}
                     isDarkMode={isDarkMode}
                     ui={ui}
                   />
@@ -762,6 +768,8 @@ export function ExportMessagesSection({
               </button>
             )}
           </div>
+
+          <DesktopSmsBridgeControl isDarkMode={isDarkMode} ui={ui} showToast={showToast} />
 
           {isCoachFormOpen && (
             <div className={`rounded-xl border p-3.5 space-y-3 shrink-0 ${mutedSurface}`}>
@@ -915,7 +923,17 @@ export function ExportMessagesSection({
                         {isDetailsLocked && isLineupLocked ? (
                           <a
                             href={smsHref}
-                            onClick={() => markCoachSent(c.id)}
+                            onClick={(e) => {
+                              markCoachSent(c.id);
+                              if (isDesktopBridgeConnected) {
+                                e.preventDefault();
+                                void sendViaGoogleMessages({
+                                  phones: [c.phone],
+                                  message: coachTextMessage,
+                                  recipientLabel: c.name
+                                });
+                              }
+                            }}
                             aria-label={`Text coach ${c.name}`}
                             className={
                               wasSent
