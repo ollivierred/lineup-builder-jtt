@@ -115,7 +115,7 @@ export default defineConfig({
       transformIndexHtml: {
         order: 'post',
         handler(html, ctx) {
-          const ogRsvpImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-rsvp-v3.jpg` : '../og-rsvp-v3.jpg';
+          const ogRsvpImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-rsvp-v4.jpg` : '../og-rsvp-v4.jpg';
           const ogAppImage = PUBLIC_SITE_URL ? `${PUBLIC_SITE_URL}/og-app-v3.jpg` : './og-app-v3.jpg';
           const ogRsvpUrlTag = PUBLIC_SITE_URL
             ? `<meta property="og:url" content="${PUBLIC_SITE_URL}/rsvp/" />`
