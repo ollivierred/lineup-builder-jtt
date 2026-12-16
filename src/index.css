@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
-@custom-variant phone-landscape (@media (orientation: landscape) and (max-height: 520px) and (max-width: 1023px));
+@custom-variant phone-landscape (@media (orientation: landscape) and (min-width: 560px) and (max-height: 520px) and (max-width: 1023px));
 
 * {
   box-sizing: border-box;
@@ -91,3 +91,48 @@ textarea:focus::placeholder {
     scroll-behavior: auto !important;
   }
 }
+
+.matchplay-print-portal {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 0.45in;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+    height: auto !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.matchplay-printing > #root {
+    display: none !important;
+  }
+
+  body.matchplay-printing > .matchplay-print-portal {
+    display: block !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-page-break {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .print-page-break:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}
+

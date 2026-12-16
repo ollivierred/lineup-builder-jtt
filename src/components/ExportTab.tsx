@@ -256,20 +256,22 @@ export function ExportTab({
 
         <div className="flex items-center gap-2.5 text-xs font-bold tabular-nums min-w-0">
           <span className="truncate font-extrabold">{activeTeam.name}</span>
-          <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
+          <span className={`shrink-0 ${isDarkMode ? 'text-white/25' : 'text-slate-300'}`} aria-hidden="true">·</span>
           {isTeamInPracticeMode(activeTeam) ? (
-            <span className={isDarkMode ? 'text-teal-300 font-extrabold' : 'text-teal-700 font-extrabold'}>
+            <span className={`whitespace-nowrap shrink-0 font-extrabold ${isDarkMode ? 'text-teal-300' : 'text-teal-700'}`}>
               Matchplay
             </span>
           ) : (
-            <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>
+            <span className={`whitespace-nowrap shrink-0 ${isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>
               {m.homeAway || 'Home'}
             </span>
           )}
           {m.date && (
             <>
-              <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
-              <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{m.date}</span>
+              <span className={`shrink-0 ${isDarkMode ? 'text-white/25' : 'text-slate-300'}`} aria-hidden="true">·</span>
+              <span className={`whitespace-nowrap shrink-0 ${isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                {m.date}
+              </span>
             </>
           )}
         </div>

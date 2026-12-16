@@ -12,6 +12,7 @@ import { parseScheduleLines } from '../../utils/scheduleHelpers';
 import { uid } from '../../utils/storage';
 import { isTeamInPracticeMode } from '../../utils/teamHelpers';
 import {
+  formatRoundDuration,
   formatWarmupWindow,
   getPracticeRoundTimes
 } from '../../utils/practicePools';
@@ -44,7 +45,6 @@ interface CheckInDetailsSectionProps {
   setCheckInSubTab: (tab: CheckInSubTab) => void;
   updateMatchInfo: <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => void;
   updateMatchDate: (nextDate: string, applyAll: boolean) => void;
-  updatePracticeRound3Time?: (nextTime: string) => void;
   isDetailsLocked: boolean;
   onToggleDetailsLock: () => void;
   onAddScheduledMatches: (matches: ScheduledMatch[]) => void;
@@ -284,7 +284,7 @@ export function CheckInDetailsSection({
           <div className={`flex items-center justify-between gap-3 lg:pb-4 lg:border-b ${borderLineClass}`}>
             <div className="min-w-0">
               <h2 className="text-base md:text-lg lg:text-xl font-black tracking-tight leading-tight">
-                Match Details
+                {isPractice ? 'Matchplay Details' : 'Match Details'}
               </h2>
             </div>
             <button
@@ -387,7 +387,7 @@ export function CheckInDetailsSection({
               <div className="grid grid-cols-2 gap-3">
                 <div className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
                   <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
-                    Practice Date
+                    Session Date
                   </span>
                   <div className="mt-0.5 text-sm font-extrabold truncate">
                     {m.date || <span className={`font-semibold ${subtleText}`}>Not set</span>}
@@ -403,20 +403,38 @@ export function CheckInDetailsSection({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 {[
                   { label: 'Time', val: practiceTimes.timeWindow },
-                  { label: 'Warmup', val: formatWarmupWindow(practiceTimes.warmup) },
-                  {
-                    label: 'Rounds',
-                    val: `${practiceTimes.roundCount} ${practiceTimes.roundCount === 1 ? 'Round' : 'Rounds'}`
-                  }
+                  { label: 'Warmup', val: formatWarmupWindow(practiceTimes.warmup) }
                 ].map((item) => (
-                  <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
+                  <div key={item.label} className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
                     <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
                       {item.label}
                     </span>
-                    <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
+                    <div className="mt-0.5 text-sm font-extrabold tabular-nums">
+                      {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  {
+                    label: 'Rounds',
+                    val: `${practiceTimes.roundCount} ${practiceTimes.roundCount === 1 ? 'Round' : 'Rounds'}`
+                  },
+                  {
+                    label: 'Each Round',
+                    val: formatRoundDuration(practiceTimes.roundDurationMinutes)
+                  }
+                ].map((item) => (
+                  <div key={item.label} className={`rounded-xl border px-3.5 py-3 ${mutedSurface}`}>
+                    <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
+                      {item.label}
+                    </span>
+                    <div className="mt-0.5 text-sm font-extrabold tabular-nums">
                       {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
                     </div>
                   </div>
@@ -461,17 +479,17 @@ export function CheckInDetailsSection({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2 sm:gap-3">
                 {[
                   { label: 'Check-In', val: m.checkInTime },
                   { label: 'Doubles', val: m.doublesTime },
                   { label: 'Singles', val: m.singlesTime }
                 ].map((item) => (
-                  <div key={item.label} className={`rounded-xl border px-3 py-3 text-center ${mutedSurface}`}>
+                  <div key={item.label} className={`rounded-xl border px-2 sm:px-3 py-3 text-center ${mutedSurface}`}>
                     <span className={`block text-[11px] font-bold uppercase tracking-wide ${subtleText}`}>
                       {item.label}
                     </span>
-                    <div className="mt-0.5 text-sm font-extrabold tabular-nums truncate">
+                    <div className="mt-0.5 text-[13px] sm:text-sm font-extrabold tabular-nums truncate">
                       {item.val || <span className={`font-semibold ${subtleText}`}>—</span>}
                     </div>
                   </div>
@@ -485,7 +503,7 @@ export function CheckInDetailsSection({
               <div className="block min-w-0">
                 <div className="h-4 flex items-center">
                   <span className={`text-xs font-bold uppercase tracking-wide leading-4 ${subtleText}`}>
-                    Practice Date
+                    Session Date
                   </span>
                 </div>
                 <MatchDatePicker

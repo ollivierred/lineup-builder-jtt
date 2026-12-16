@@ -4,10 +4,12 @@ import {
   assignSuggestedPracticePools,
   comparePoolNames,
   formatPracticeScheduleLine,
-  getPoolLetterName
+  getPoolLetterName,
+  getPracticeRoundTimes
 } from '../utils/practicePools';
 import { useDialogFocus } from '../utils/uiHelpers';
 import { Plus, Sparkles, X } from './Icons';
+import { InlineMeta } from './InlineMeta';
 
 interface PracticePoolsModalProps {
   activeTeam: Team;
@@ -23,21 +25,26 @@ interface PracticePoolsModalProps {
   ui: UiStyles;
 }
 
-function describePoolPlan(count: number, format: 'Doubles' | 'Singles'): string {
+function describePoolPlan(count: number, format: 'Doubles' | 'Singles', roundCount: number): string {
+  const roundLabel = `${roundCount} ${roundCount === 1 ? 'round' : 'rounds'}`;
   if (count < 2) return 'Need at least 2 players';
   if (format === 'Singles' || count <= 3) {
-    if (count === 4) return '2 Singles courts · 3 rounds · 0 sit-outs';
-    if (count === 3) return '1 Singles court · 3-round round-robin';
-    if (count === 2) return '1 Singles court · 3 short rounds';
+    if (count === 4) return `2 Singles courts · ${roundLabel} · 0 sit-outs`;
+    if (count === 3) return `1 Singles court · ${roundLabel} round-robin`;
+    if (count === 2) return `1 Singles court · ${roundLabel}`;
     const courts = Math.floor(count / 2);
-    return `${courts} Singles ${courts === 1 ? 'court' : 'courts'} · 3 rounds`;
+    return `${courts} Singles ${courts === 1 ? 'court' : 'courts'} · ${roundLabel}`;
   }
-  if (count === 4) return '1 Doubles court · 3 unique partners · 0 sit-outs';
-  if (count === 5) return '1 Doubles court · 3 rounds · 1 rotating bye';
-  if (count === 6) return '1 Doubles + 1 Singles · all 6 play 3 rounds';
+  if (count === 4) {
+    return roundCount > 1
+      ? `1 Doubles court · ${roundCount} unique partners · 0 sit-outs`
+      : '1 Doubles court · 0 sit-outs';
+  }
+  if (count === 5) return `1 Doubles court · ${roundLabel} · 1 rotating bye`;
+  if (count === 6) return `1 Doubles + 1 Singles · all 6 play ${roundLabel}`;
   const d = Math.floor(count / 4);
   const s = count % 4 >= 2 ? 1 : 0;
-  return `${d}D${s ? ` + ${s}S` : ''} · 3-round rotation`;
+  return `${d}D${s ? ` + ${s}S` : ''} · ${roundLabel} rotation`;
 }
 
 export function PracticePoolsModal({
@@ -53,6 +60,7 @@ export function PracticePoolsModal({
   const { cardSurface, mutedSurface, subtleText, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
   const scheduleLine = formatPracticeScheduleLine(activeTeam);
+  const roundCount = getPracticeRoundTimes(activeTeam).roundCount;
   const [selectedStyle, setSelectedStyle] = useState<MatchplayPoolStyle>(defaultPoolStyle);
 
   const [draftPlayers, setDraftPlayers] = useState<Player[]>(() => {
@@ -157,11 +165,12 @@ export function PracticePoolsModal({
         <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${borderLineClass}`}>
           <div className="min-w-0">
             <h2 id="practice-pools-title" className="text-base font-black tracking-tight">
-              3-Round Matchplay Groups
+              Matchplay Groups
             </h2>
-            <p className={`text-xs font-semibold mt-0.5 tabular-nums ${subtleText}`}>
-              {inPlayers.length} IN · {scheduleLine}
-            </p>
+            <InlineMeta
+              parts={[`${inPlayers.length} IN`, scheduleLine]}
+              className={`text-xs font-semibold mt-0.5 leading-snug tabular-nums ${subtleText}`}
+            />
           </div>
           <button
             type="button"
@@ -208,7 +217,7 @@ export function PracticePoolsModal({
             <div className={`rounded-2xl border p-6 text-center space-y-1.5 ${mutedSurface}`}>
               <p className="text-sm font-extrabold">Need at least 2 players checked IN</p>
               <p className={`text-xs font-semibold ${subtleText}`}>
-                Mark players IN on Check-In, then build your 3-round groups here.
+                Mark players IN on Check-In, then build your matchplay groups here.
               </p>
             </div>
           ) : (
@@ -241,7 +250,7 @@ export function PracticePoolsModal({
                         </span>
                       </div>
                       <p className={`text-[11px] font-semibold mt-0.5 ${subtleText}`}>
-                        {describePoolPlan(members.length, format)}
+                        {describePoolPlan(members.length, format, roundCount)}
                       </p>
                     </div>
 
@@ -318,8 +327,8 @@ export function PracticePoolsModal({
 
         {/* Footer */}
         <div className={`px-5 py-3.5 border-t flex items-center justify-between gap-3 shrink-0 pb-[max(0.875rem,env(safe-area-inset-bottom))] ${borderLineClass}`}>
-          <span className={`text-xs font-semibold ${subtleText}`}>
-            Each group keeps its own court all 3 rounds
+          <span className={`text-xs font-semibold leading-snug ${subtleText}`}>
+            Each group keeps its own court {roundCount === 1 ? 'for the round' : `all ${roundCount} rounds`}
           </span>
           <button
             type="button"
@@ -331,7 +340,7 @@ export function PracticePoolsModal({
             {...btnProps('primary', 'md', 'shrink-0 whitespace-nowrap disabled:opacity-45')}
           >
             <Sparkles className="w-4 h-4" />
-            <span>Build 3 Rounds</span>
+            <span>Build {roundCount} {roundCount === 1 ? 'Round' : 'Rounds'}</span>
           </button>
         </div>
       </div>

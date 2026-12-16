@@ -873,7 +873,7 @@ export function ExportHistorySection({
               >
                 <Sparkles className="w-4 h-4 shrink-0" />
                 <span>
-                  Practice Mode active — scrimmages &amp; practice scores stay off your official JTT record.
+                  Matchplay active — session scores stay off your official JTT record.
                 </span>
               </div>
             )}

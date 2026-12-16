@@ -8,6 +8,7 @@ import {
   hasPracticePoolStructure
 } from '../utils/practicePools';
 import { ChevronRight } from './Icons';
+import { InlineMeta } from './InlineMeta';
 import { TennisCourtSvg } from './TennisCourtSvg';
 
 interface MobileDashboardLineupProps {
@@ -166,9 +167,10 @@ export function MobileDashboardLineup({
             isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/75'
           }`}
         >
-          <div className="text-xs font-extrabold tabular-nums">
-            {formatPracticeScheduleLine(activeTeam)}
-          </div>
+          <InlineMeta
+            parts={[formatPracticeScheduleLine(activeTeam)]}
+            className="text-xs font-extrabold tabular-nums leading-snug"
+          />
         </div>
       )}
 

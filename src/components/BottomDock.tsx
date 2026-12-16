@@ -31,7 +31,7 @@ export function BottomDock({
   return (
     <nav
       aria-label="Main navigation"
-      className="lg:hidden phone-landscape:hidden fixed bottom-0 inset-x-0 z-40 pointer-events-none px-3.5 md:px-6 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2"
+      className="lg:hidden phone-landscape:hidden [@media(max-width:559px)_and_(max-height:480px)]:hidden fixed bottom-0 inset-x-0 z-40 pointer-events-none px-3.5 md:px-6 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2"
     >
       <div className="relative z-10 max-w-md md:max-w-xl mx-auto">
         <div

@@ -320,7 +320,7 @@ export function ExportMessagesSection({
   const secondaryBtnClasses = btnProps('secondary', 'sm').className;
 
   const canSendMessages = isDetailsLocked && isLineupLocked;
-  const detailsLabel = isPractice ? 'Practice Details' : 'Match Details';
+  const detailsLabel = isPractice ? 'Matchplay Details' : 'Match Details';
   const lockMessage =
     !isDetailsLocked && !isLineupLocked
       ? `Lock ${detailsLabel} and Lineup to send or copy messages.`
@@ -415,7 +415,7 @@ export function ExportMessagesSection({
             <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
               {effectiveMode === 'lineup'
                 ? isPractice
-                  ? '3-round group & court schedule for parents and players'
+                  ? 'Group & court schedule for parents and players'
                   : 'Formatted lineup & subs for parents and players'
                 : 'Clean court matchups to text the opposing coach'}
             </p>

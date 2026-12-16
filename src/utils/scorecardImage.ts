@@ -4,7 +4,8 @@ import {
   PRACTICE_ROUND_SLOTS,
   computePracticeScorecardStats,
   formatPracticeRoundStamp,
-  formatPracticeScheduleLine
+  formatPracticeScheduleLine,
+  getPracticeRoundTimes
 } from './practicePools';
 
 interface ScorecardImageInput {
@@ -131,7 +132,7 @@ export function renderScorecardCanvas({
   const outerPad = 32;
   const cardX = outerPad;
   const cardW = width - outerPad * 2;
-  const headerH = 196;
+  const headerH = isPractice ? 168 : 196;
   const sectionHeaderH = 44;
 
   const getCourtRowHeight = (court: Court) => {
@@ -198,12 +199,12 @@ export function renderScorecardCanvas({
   ctx.fillStyle = theme.accent400;
   ctx.textAlign = 'left';
   ctx.fillText(
-    isPractice ? '3-ROUND PRACTICE MATCHPLAY' : 'JTT MATCH SCORECARD',
+    isPractice ? 'MATCHPLAY SCORECARD' : 'JTT MATCH SCORECARD',
     cardX + 28,
     outerPad + 34
   );
 
-  const badgeText = isPractice ? 'PRACTICE' : (m.homeAway || 'Home').toUpperCase();
+  const badgeText = isPractice ? 'MATCHPLAY' : (m.homeAway || 'Home').toUpperCase();
   ctx.font = `900 12px ${FONT_STACK}`;
   const badgeW = Math.max(66, ctx.measureText(badgeText).width + 24);
   const badgeX = cardX + cardW - 28 - badgeW;
@@ -218,35 +219,27 @@ export function renderScorecardCanvas({
   const centerX = cardX + cardW / 2;
 
   if (isPractice && practiceStats) {
+    const practiceTimes = getPracticeRoundTimes(team);
     // Session Title
-    ctx.font = `800 22px ${FONT_STACK}`;
+    ctx.font = `800 26px ${FONT_STACK}`;
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
-    const sessionTitle = (m.opponent || '').trim() || team.name || 'Club Practice';
-    ctx.fillText(truncateText(ctx, sessionTitle, cardW - 56), centerX, outerPad + 72);
+    const sessionTitle = (m.opponent || '').trim() || team.name || 'Club Matchplay';
+    ctx.fillText(truncateText(ctx, sessionTitle, cardW - 56), centerX, outerPad + 82);
 
-    // Completed / Total matches
-    ctx.font = `900 36px ${FONT_STACK}`;
-    ctx.fillStyle =
-      practiceStats.totalMatches > 0 &&
-      practiceStats.completedMatches === practiceStats.totalMatches
-        ? theme.accent400
-        : '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      `${practiceStats.completedMatches} / ${practiceStats.totalMatches} MATCHES`,
-      centerX,
-      outerPad + 116
-    );
-
-    // Date, Location & Ordered Schedule line
-    ctx.font = `600 13px ${FONT_STACK}`;
+    // Date, Location & Time Window
+    ctx.font = `600 14px ${FONT_STACK}`;
     ctx.fillStyle = '#CBD5E1';
     ctx.textAlign = 'center';
-    const locLine = `${m.date || 'Practice Day'} · ${m.location.trim() || 'Location TBD'}`;
-    ctx.fillText(truncateText(ctx, locLine, cardW - 56), centerX, outerPad + 150);
-    ctx.fillStyle = '#E2E8F0';
-    ctx.fillText(truncateText(ctx, formatPracticeScheduleLine(team), cardW - 56), centerX, outerPad + 172);
+    const locLine = [m.date || 'Matchplay', m.location.trim(), practiceTimes.timeWindow]
+      .filter(Boolean)
+      .join(' · ');
+    ctx.fillText(truncateText(ctx, locLine, cardW - 56), centerX, outerPad + 118);
+
+    // Warmup & Rounds Schedule Line
+    ctx.font = `700 14px ${FONT_STACK}`;
+    ctx.fillStyle = '#F1F5F9';
+    ctx.fillText(truncateText(ctx, formatPracticeScheduleLine(team), cardW - 56), centerX, outerPad + 144);
   } else {
     // Matchup row: Team vs Opponent
     const matchupY = outerPad + 74;

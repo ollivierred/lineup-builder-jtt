@@ -29,7 +29,6 @@ interface CheckInTabProps {
   activeCheckInTemplate: string;
   updateMatchInfo: <K extends keyof MatchInfo>(field: K, value: MatchInfo[K]) => void;
   updateMatchDate: (nextDate: string, applyAll: boolean) => void;
-  updatePracticeRound3Time?: (nextTime: string) => void;
   isDetailsLocked: boolean;
   onToggleDetailsLock: () => void;
   onLockDetails: () => void;
@@ -75,7 +74,6 @@ export function CheckInTab({
   activeCheckInTemplate,
   updateMatchInfo,
   updateMatchDate,
-  updatePracticeRound3Time,
   isDetailsLocked,
   onToggleDetailsLock,
   onLockDetails,
@@ -190,12 +188,12 @@ export function CheckInTab({
 
         <div className="flex items-center gap-3 text-xs font-bold tabular-nums min-w-0">
           <span className="truncate font-extrabold">{activeTeam.name}</span>
-          <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
-          <span className={isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}>{inCount} IN</span>
-          <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
-          <span className={isDarkMode ? 'text-amber-300' : 'text-amber-700'}>{pendingCount} ?</span>
-          <span className={isDarkMode ? 'text-white/25' : 'text-slate-300'} aria-hidden="true">·</span>
-          <span className={isDarkMode ? 'text-rose-400' : 'text-rose-600'}>{outCount} OUT</span>
+          <span className={`shrink-0 ${isDarkMode ? 'text-white/25' : 'text-slate-300'}`} aria-hidden="true">·</span>
+          <span className={`whitespace-nowrap shrink-0 ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>{inCount} IN</span>
+          <span className={`shrink-0 ${isDarkMode ? 'text-white/25' : 'text-slate-300'}`} aria-hidden="true">·</span>
+          <span className={`whitespace-nowrap shrink-0 ${isDarkMode ? 'text-amber-300' : 'text-amber-700'}`}>{pendingCount} ?</span>
+          <span className={`shrink-0 ${isDarkMode ? 'text-white/25' : 'text-slate-300'}`} aria-hidden="true">·</span>
+          <span className={`whitespace-nowrap shrink-0 ${isDarkMode ? 'text-rose-400' : 'text-rose-600'}`}>{outCount} OUT</span>
         </div>
       </div>
 
@@ -210,7 +208,6 @@ export function CheckInTab({
           setCheckInSubTab={setCheckInSubTab}
           updateMatchInfo={updateMatchInfo}
           updateMatchDate={updateMatchDate}
-          updatePracticeRound3Time={updatePracticeRound3Time}
           isDetailsLocked={isDetailsLocked}
           onToggleDetailsLock={onToggleDetailsLock}
           onAddScheduledMatches={onAddScheduledMatches}

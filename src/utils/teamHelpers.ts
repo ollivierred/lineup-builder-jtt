@@ -1355,12 +1355,33 @@ const formatSimpleTimeRange = (start?: string | null, end?: string | null): stri
   return `${sClean} - ${eClean}`;
 };
 
+const parseSimpleWarmupEndMins = (raw?: string | null): number | null => {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const rangeMatch = clean.match(
+    /^\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*[-–—]\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)?$/i
+  );
+  if (!rangeMatch) return null;
+  const endCandidate = `${rangeMatch[1]}${rangeMatch[2] ? ` ${rangeMatch[2]}` : ''}`;
+  return parseSimpleClockMins(endCandidate);
+};
+
+const parseSimpleWarmupDurMins = (raw?: string | null): number | null => {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const durMatch = clean.match(/^(\d{1,3})\s*(?:m|min|mins|minute|minutes)$/i);
+  if (!durMatch) return null;
+  const mins = parseInt(durMatch[1], 10);
+  return !Number.isNaN(mins) && mins >= 0 && mins <= 120 ? mins : null;
+};
+
 const resolveMatchplayTemplateTimes = (
   team: Team
 ): {
   start: string;
   end: string;
   roundCount: 1 | 2 | 3;
+  roundDurationMinutes: number;
   timeWindow: string;
   warmup: string;
   r1: string;
@@ -1401,34 +1422,70 @@ const resolveMatchplayTemplateTimes = (
   const explicitEnd = (m.endTime || '').trim();
   const explicitStartMins = parseSimpleClockMins(explicitStart);
   const explicitEndMins = parseSimpleClockMins(explicitEnd);
+  const warmupRangeEndMins = parseSimpleWarmupEndMins(warmup);
+  const warmupDurationMins = parseSimpleWarmupDurMins(warmup);
 
-  if (explicitStartMins != null && explicitEndMins != null && explicitEndMins > explicitStartMins) {
-    const totalMins = explicitEndMins - explicitStartMins;
-    const warmupOffset = warmup
-      ? totalMins >= 90
-        ? 30
-        : totalMins >= 45
-          ? 15
-          : 0
-      : 0;
-    const playStartMins = explicitStartMins + warmupOffset;
-    const playSpan = Math.max(15, explicitEndMins - playStartMins);
-    const roundStep = Math.max(15, Math.round(playSpan / roundCount / 5) * 5);
+  const legacyLastRoundTime = roundCount === 1 ? finalR1 : roundCount === 2 ? finalR2 : finalR3;
+  const legacyLastRoundMins = parseSimpleClockMins(legacyLastRoundTime);
+  const fallbackStart = extractSimpleStartClock(warmup) || extractSimpleStartClock(finalR1) || '3:00 PM';
+  const fallbackEnd = legacyLastRoundMins != null ? formatSimpleClockMins(legacyLastRoundMins + gap) : '5:00 PM';
+
+  const effectiveStartMins = explicitStartMins ?? parseSimpleClockMins(fallbackStart);
+  const effectiveEndMins = explicitEndMins ?? parseSimpleClockMins(fallbackEnd);
+
+  let roundDurationMinutes = gap;
+
+  const shouldAutoDeriveRounds =
+    (explicitStartMins != null || explicitEndMins != null) &&
+    effectiveStartMins != null &&
+    effectiveEndMins != null &&
+    effectiveEndMins > effectiveStartMins;
+
+  if (shouldAutoDeriveRounds) {
+    const totalMins = effectiveEndMins - effectiveStartMins;
+    let playStartMins = effectiveStartMins;
+    if (
+      warmupRangeEndMins != null &&
+      warmupRangeEndMins > effectiveStartMins &&
+      warmupRangeEndMins < effectiveEndMins
+    ) {
+      playStartMins = warmupRangeEndMins;
+    } else if (
+      warmupDurationMins != null &&
+      effectiveStartMins + warmupDurationMins < effectiveEndMins
+    ) {
+      playStartMins = effectiveStartMins + warmupDurationMins;
+    } else if (warmup) {
+      const defaultOffset = totalMins >= 90 ? 30 : totalMins >= 45 ? 15 : 0;
+      playStartMins = effectiveStartMins + defaultOffset;
+    }
+    const playSpan = Math.max(15, effectiveEndMins - playStartMins);
+    const exactPerRound = playSpan / roundCount;
+    const roundStep =
+      playSpan % roundCount === 0
+        ? Math.max(10, exactPerRound)
+        : Math.max(10, Math.floor(exactPerRound / 5) * 5);
+    roundDurationMinutes = roundStep;
     finalR1 = formatSimpleClockMins(playStartMins);
     finalR2 = formatSimpleClockMins(playStartMins + roundStep);
     finalR3 = formatSimpleClockMins(playStartMins + roundStep * 2);
   }
 
-  const lastRoundTime = roundCount === 1 ? finalR1 : roundCount === 2 ? finalR2 : finalR3;
-  const lastRoundMins = parseSimpleClockMins(lastRoundTime);
-  const derivedStart = extractSimpleStartClock(warmup) || extractSimpleStartClock(finalR1) || '3:00 PM';
-  const derivedEnd = lastRoundMins != null ? formatSimpleClockMins(lastRoundMins + gap) : '5:00 PM';
-
-  const start = explicitStart || derivedStart;
-  const end = explicitEnd || derivedEnd;
+  const start = explicitStart || fallbackStart;
+  const end = explicitEnd || fallbackEnd;
   const timeWindow = formatSimpleTimeRange(start, end);
 
-  return { start, end, roundCount, timeWindow, warmup, r1: finalR1, r2: finalR2, r3: finalR3 };
+  return {
+    start,
+    end,
+    roundCount,
+    roundDurationMinutes,
+    timeWindow,
+    warmup,
+    r1: finalR1,
+    r2: finalR2,
+    r3: finalR3
+  };
 };
 
 export const applyTemplateTags = (tpl: string, team: Team, rsvpUrl?: string): string => {

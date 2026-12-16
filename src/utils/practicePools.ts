@@ -1,6 +1,6 @@
 import type { Court, CourtType, Player, Team, TimeSlot } from '../types';
 import { uid } from './storage';
-import { MAX_TEAM_COURTS, formatCourtMatchup, getPlayerName, splitCourtSides } from './teamHelpers';
+import { MAX_TEAM_COURTS, formatCourtMatchup, splitCourtSides } from './teamHelpers';
 
 export const PRACTICE_ROUND_SLOTS: readonly TimeSlot[] = ['1st Hr', '2nd Hr', '3rd Hr'];
 
@@ -17,6 +17,7 @@ export interface PracticeRoundTimes {
   start: string;
   end: string;
   roundCount: 1 | 2 | 3;
+  roundDurationMinutes: number;
   timeWindow: string;
   warmup: string;
   r1: string;
@@ -168,6 +169,31 @@ export const formatWarmupWindow = (warmup: string, _r1?: string): string => {
   return String(warmup || '').trim();
 };
 
+const parseWarmupRangeEndMinutes = (raw?: string | null): number | null => {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const rangeMatch = clean.match(
+    /^\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*[-–—]\s*(\d{1,2}(?::\d{2})?)\s*(am|pm)?$/i
+  );
+  if (!rangeMatch) return null;
+  const endCandidate = `${rangeMatch[1]}${rangeMatch[2] ? ` ${rangeMatch[2]}` : ''}`;
+  return parseClockMinutes(endCandidate);
+};
+
+const parseWarmupDurationMinutes = (raw?: string | null): number | null => {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const durMatch = clean.match(/^(\d{1,3})\s*(?:m|min|mins|minute|minutes)$/i);
+  if (!durMatch) return null;
+  const mins = parseInt(durMatch[1], 10);
+  return !Number.isNaN(mins) && mins >= 0 && mins <= 120 ? mins : null;
+};
+
+export const formatRoundDuration = (minutes: number): string => {
+  const safe = Math.max(5, Math.round(minutes));
+  return `${safe} min`;
+};
+
 export const getPracticeRoundTimes = (team: Team): PracticeRoundTimes => {
   const m = team.matchInfo;
   const isLegacyDefault = hasLegacyJttPracticeTimes(m);
@@ -220,34 +246,70 @@ export const getPracticeRoundTimes = (team: Team): PracticeRoundTimes => {
   const explicitEnd = (m.endTime || '').trim();
   const explicitStartMins = parseClockMinutes(explicitStart);
   const explicitEndMins = parseClockMinutes(explicitEnd);
+  const warmupRangeEndMins = parseWarmupRangeEndMinutes(warmup);
+  const warmupDurationMins = parseWarmupDurationMinutes(warmup);
 
-  if (explicitStartMins != null && explicitEndMins != null && explicitEndMins > explicitStartMins) {
-    const totalMins = explicitEndMins - explicitStartMins;
-    const warmupOffset = warmup
-      ? totalMins >= 90
-        ? 30
-        : totalMins >= 45
-          ? 15
-          : 0
-      : 0;
-    const playStartMins = explicitStartMins + warmupOffset;
-    const playSpan = Math.max(15, explicitEndMins - playStartMins);
-    const roundStep = Math.max(15, Math.round(playSpan / roundCount / 5) * 5);
+  const legacyLastRoundTime = roundCount === 1 ? finalR1 : roundCount === 2 ? finalR2 : finalR3;
+  const legacyLastRoundMins = parseClockMinutes(legacyLastRoundTime);
+  const fallbackStart = extractStartClockFromText(warmup) || extractStartClockFromText(finalR1) || '3:00 PM';
+  const fallbackEnd = legacyLastRoundMins != null ? formatClockMinutes(legacyLastRoundMins + gap) : '5:00 PM';
+
+  const effectiveStartMins = explicitStartMins ?? parseClockMinutes(fallbackStart);
+  const effectiveEndMins = explicitEndMins ?? parseClockMinutes(fallbackEnd);
+
+  let roundDurationMinutes = gap;
+
+  const shouldAutoDeriveRounds =
+    (explicitStartMins != null || explicitEndMins != null) &&
+    effectiveStartMins != null &&
+    effectiveEndMins != null &&
+    effectiveEndMins > effectiveStartMins;
+
+  if (shouldAutoDeriveRounds) {
+    const totalMins = effectiveEndMins - effectiveStartMins;
+    let playStartMins = effectiveStartMins;
+    if (
+      warmupRangeEndMins != null &&
+      warmupRangeEndMins > effectiveStartMins &&
+      warmupRangeEndMins < effectiveEndMins
+    ) {
+      playStartMins = warmupRangeEndMins;
+    } else if (
+      warmupDurationMins != null &&
+      effectiveStartMins + warmupDurationMins < effectiveEndMins
+    ) {
+      playStartMins = effectiveStartMins + warmupDurationMins;
+    } else if (warmup) {
+      const defaultOffset = totalMins >= 90 ? 30 : totalMins >= 45 ? 15 : 0;
+      playStartMins = effectiveStartMins + defaultOffset;
+    }
+    const playSpan = Math.max(15, effectiveEndMins - playStartMins);
+    const exactPerRound = playSpan / roundCount;
+    const roundStep =
+      playSpan % roundCount === 0
+        ? Math.max(10, exactPerRound)
+        : Math.max(10, Math.floor(exactPerRound / 5) * 5);
+    roundDurationMinutes = roundStep;
     finalR1 = formatClockMinutes(playStartMins);
     finalR2 = formatClockMinutes(playStartMins + roundStep);
     finalR3 = formatClockMinutes(playStartMins + roundStep * 2);
   }
 
-  const lastRoundTime = roundCount === 1 ? finalR1 : roundCount === 2 ? finalR2 : finalR3;
-  const lastRoundMins = parseClockMinutes(lastRoundTime);
-  const derivedStart = extractStartClockFromText(warmup) || extractStartClockFromText(finalR1) || '3:00 PM';
-  const derivedEnd = lastRoundMins != null ? formatClockMinutes(lastRoundMins + gap) : '5:00 PM';
-
-  const start = explicitStart || derivedStart;
-  const end = explicitEnd || derivedEnd;
+  const start = explicitStart || fallbackStart;
+  const end = explicitEnd || fallbackEnd;
   const timeWindow = formatSessionTimeRange(start, end);
 
-  return { start, end, roundCount, timeWindow, warmup, r1: finalR1, r2: finalR2, r3: finalR3 };
+  return {
+    start,
+    end,
+    roundCount,
+    roundDurationMinutes,
+    timeWindow,
+    warmup,
+    r1: finalR1,
+    r2: finalR2,
+    r3: finalR3
+  };
 };
 
 export const getPracticeSlotTime = (team: Team, slot: TimeSlot, _court?: Court): string => {
@@ -257,22 +319,21 @@ export const getPracticeSlotTime = (team: Team, slot: TimeSlot, _court?: Court):
   return times.r1;
 };
 
-export const formatPracticeRoundStamp = (team: Team, slot: TimeSlot, court?: Court): string => {
-  const compactTime = formatCompactClock(getPracticeSlotTime(team, slot, court));
-  const roundNum = getPracticeRoundNumber(slot);
-  return `R${roundNum} ${compactTime}`;
+export const formatPracticeRoundStamp = (_team: Team, slot: TimeSlot, _court?: Court): string => {
+  return getPracticeRoundLabel(slot);
 };
 
 export const formatPracticeScheduleLine = (team: Team): string => {
   const times = getPracticeRoundTimes(team);
   const warmupVal = formatWarmupWindow(times.warmup);
-  const roundParts = [
-    `R1 ${formatCompactClock(times.r1)}`,
-    ...(times.roundCount >= 2 ? [`R2 ${formatCompactClock(times.r2)}`] : []),
-    ...(times.roundCount >= 3 ? [`R3 ${formatCompactClock(times.r3)}`] : [])
+  const roundLabel = `${times.roundCount} ${times.roundCount === 1 ? 'round' : 'rounds'}`;
+  const durationLabel = `${formatRoundDuration(times.roundDurationMinutes)} each`;
+  const parts = [
+    ...(warmupVal ? [`Warmup ${warmupVal}`] : []),
+    roundLabel,
+    durationLabel
   ];
-  const parts = [...(warmupVal ? [`${warmupVal} Warmup`] : []), ...roundParts];
-  return parts.join(', ');
+  return parts.join(' · ');
 };
 
 export const getPoolLetterName = (index: number): string => {
@@ -1109,7 +1170,7 @@ export const formatPracticeMatchplayMessage = (
     poolsText =
       roundBlocks.length > 0
         ? roundBlocks.join('\n\n──────────\n\n')
-        : 'No groups built yet — open Lineup and tap Build 3 Rounds.';
+        : 'No groups built yet — open Lineup and build your matchplay rounds.';
   }
 
   const trimmedTpl = (customTemplate || '').trim();
@@ -1149,15 +1210,12 @@ export const formatPracticeMatchplayMessage = (
   if (locationPart) {
     headerLines.push(`Location: ${locationPart}`);
   }
+  if (times.timeWindow) {
+    headerLines.push(`Time: ${times.timeWindow}`);
+  }
   if (warmupPart) {
     headerLines.push(`Warmup: ${warmupPart}`);
   }
 
   return `${headerLines.join('\n')}\n\n${poolsText}`.trim();
-};
-
-export const formatPracticePlayerRosterTag = (team: Team, playerId: string): string => {
-  const player = team.players.find((p) => p.id === playerId);
-  if (!player) return getPlayerName(team, playerId);
-  return player.name;
 };

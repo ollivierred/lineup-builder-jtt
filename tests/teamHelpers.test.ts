@@ -1408,24 +1408,27 @@ describe('practicePools (3-round matchplay)', () => {
     const readyTeam: Team = { ...team, players: built.players, courts: built.courts };
 
     expect(formatPracticeScheduleLine(readyTeam)).toBe(
-      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
+      'Warmup 3:00 PM · 3 rounds · 30 min each'
     );
 
     const poolMsg = formatPracticeMatchplayMessage(readyTeam, 'pool');
     expect(poolMsg).not.toContain('JTT Lineup');
     expect(poolMsg).not.toContain('Opponent:');
+    expect(poolMsg).toContain('Time: 3:00 - 5:00 PM');
     expect(poolMsg).toContain('Warmup: 3:00 PM');
+    expect(poolMsg).not.toContain('30 min');
     expect(poolMsg).not.toContain(PRACTICE_WARMUP_SUMMARY);
-    expect(poolMsg).toContain('GROUP A — Court 1\n\nR1 3:30PM');
-    expect(poolMsg).toMatch(/R1 3:30PM\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
-    expect(poolMsg).toMatch(/\n\nR2 4:00PM\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
-    expect(poolMsg).toMatch(/\n\nR3 4:30PM\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
+    expect(poolMsg).toContain('GROUP A — Court 1\n\nRound 1');
+    expect(poolMsg).toMatch(/Round 1\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
+    expect(poolMsg).toMatch(/\n\nRound 2\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
+    expect(poolMsg).toMatch(/\n\nRound 3\nPlayer \d+ \/ Player \d+\nvs Player \d+ \/ Player \d+/);
+    expect(poolMsg).not.toContain('R1 3:30PM');
 
     const roundMsg = formatPracticeMatchplayMessage(readyTeam, 'round');
-    expect(roundMsg).toContain('R1 3:30PM\n\nCourt 1 (Group A)\n');
+    expect(roundMsg).toContain('Round 1\n\nCourt 1 (Group A)\n');
     expect(roundMsg).toContain('──────────');
-    expect(roundMsg).toContain('R2 4:00PM\n\nCourt 1 (Group A)\n');
-    expect(roundMsg).toContain('R3 4:30PM\n\nCourt 1 (Group A)\n');
+    expect(roundMsg).toContain('Round 2\n\nCourt 1 (Group A)\n');
+    expect(roundMsg).toContain('Round 3\n\nCourt 1 (Group A)\n');
   });
 
   it('auto-upgrades legacy JTT/2:45 PM times on existing Practice sessions while preserving custom edits', () => {
@@ -1439,7 +1442,7 @@ describe('practicePools (3-round matchplay)', () => {
       }
     };
     expect(formatPracticeScheduleLine(legacyPractice)).toBe(
-      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
+      'Warmup 3:00 PM · 3 rounds · 30 min each'
     );
     expect(getPracticeRoundTimes(legacyPractice)).toMatchObject({
       warmup: '3:00 PM',
@@ -1458,7 +1461,7 @@ describe('practicePools (3-round matchplay)', () => {
       }
     };
     expect(formatPracticeScheduleLine(stale245Practice)).toBe(
-      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
+      'Warmup 3:00 PM · 3 rounds · 30 min each'
     );
     const healed = normalizeState({
       activeTeamId: 'team-1',
@@ -1490,11 +1493,11 @@ describe('practicePools (3-round matchplay)', () => {
       }))
     };
     expect(formatPracticeScheduleLine(staleCourtsTeam)).toBe(
-      '3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
+      'Warmup 3:00 PM · 3 rounds · 30 min each'
     );
-    expect(formatPracticeRoundStamp(staleCourtsTeam, '1st Hr', staleCourtsTeam.courts[0])).toBe('R1 3:30PM');
-    expect(formatPracticeRoundStamp(staleCourtsTeam, '2nd Hr', staleCourtsTeam.courts[1])).toBe('R2 4:00PM');
-    expect(formatPracticeRoundStamp(staleCourtsTeam, '3rd Hr', staleCourtsTeam.courts[2])).toBe('R3 4:30PM');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '1st Hr', staleCourtsTeam.courts[0])).toBe('Round 1');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '2nd Hr', staleCourtsTeam.courts[1])).toBe('Round 2');
+    expect(formatPracticeRoundStamp(staleCourtsTeam, '3rd Hr', staleCourtsTeam.courts[2])).toBe('Round 3');
 
     const healedStale = normalizeState({
       activeTeamId: 'team-1',
@@ -1515,7 +1518,7 @@ describe('practicePools (3-round matchplay)', () => {
       }
     };
     expect(formatPracticeScheduleLine(customPractice)).toBe(
-      '3:00 - 3:15 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM'
+      'Warmup 3:00 - 3:15 PM · 3 rounds · 30 min each'
     );
 
     const clearedWarmupPractice: Team = {
@@ -1528,7 +1531,7 @@ describe('practicePools (3-round matchplay)', () => {
       }
     };
     expect(formatPracticeScheduleLine(clearedWarmupPractice)).toBe(
-      'R1 3:30PM, R2 4:00PM, R3 4:30PM'
+      '3 rounds · 30 min each'
     );
   });
 
@@ -1658,7 +1661,7 @@ describe('practicePools (3-round matchplay)', () => {
     expect(msg).toContain('Tennis Matchplay — Friday Matchplay');
     expect(msg).toContain('Date: Fri, May 1');
     expect(msg).not.toContain('Location:');
-    expect(msg).toContain('Times: 3:00 PM Warmup, R1 3:30PM, R2 4:00PM, R3 4:30PM');
+    expect(msg).toContain('Times: Warmup 3:00 PM · 3 rounds · 30 min each');
     expect(msg).toContain('GROUP A — Court 1');
     expect(msg).toContain('Bring water!');
   });
@@ -1723,6 +1726,25 @@ describe('practicePools (3-round matchplay)', () => {
     const customWindowAvail = applyTemplateTags(DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE, customWindowTeam);
     expect(customWindowAvail).toContain('Time: 1:00 - 2:30 PM');
     expect(applyTemplateTags('[Rounds]', customWindowTeam)).toBe('R1 1:30 PM · R2 2:00 PM');
+    expect(getPracticeRoundTimes(customWindowTeam).roundDurationMinutes).toBe(30);
+
+    // Explicit warmup window (e.g. 3:00 - 3:15 PM) accurately derives each round duration & start times
+    const shortWarmupTeam: Team = {
+      ...mpTeam,
+      matchInfo: {
+        ...mpTeam.matchInfo,
+        startTime: '3:00 PM',
+        endTime: '5:00 PM',
+        checkInTime: '3:00 - 3:15 PM',
+        roundCount: 3
+      }
+    };
+    const shortWarmupTimes = getPracticeRoundTimes(shortWarmupTeam);
+    expect(shortWarmupTimes.roundDurationMinutes).toBe(35);
+    expect(shortWarmupTimes.r1).toBe('3:15 PM');
+    expect(shortWarmupTimes.r2).toBe('3:50 PM');
+    expect(shortWarmupTimes.r3).toBe('4:25 PM');
+    expect(applyTemplateTags('[Rounds]', shortWarmupTeam)).toBe('R1 3:15 PM · R2 3:50 PM · R3 4:25 PM');
 
     const followup = applyTemplateTags(DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE, mpTeam);
     expect(followup).toContain('Sunday Matchplay Reminder — Sun, Dec 20');
@@ -1826,7 +1848,7 @@ describe('practicePools (3-round matchplay)', () => {
 
     // Filtered By Round message contains ONLY Group B courts
     const groupBRoundMsg = formatPracticeMatchplayMessage(team, 'round', undefined, ['Group B']);
-    expect(groupBRoundMsg).toContain('R1 3:30PM\n\nCourt 2 (Group B)\n');
+    expect(groupBRoundMsg).toContain('Round 1\n\nCourt 2 (Group B)\n');
     expect(groupBRoundMsg).toContain('Leo B');
     expect(groupBRoundMsg).not.toContain('Group A');
     expect(groupBRoundMsg).not.toContain('Liam A');

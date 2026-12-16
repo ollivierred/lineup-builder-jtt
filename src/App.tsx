@@ -1525,7 +1525,6 @@ export default function App() {
     lockForMessaging,
     updateMatchInfo,
     updateMatchDate,
-    updatePracticeRound3Time,
     setPlayerStatus,
     clearPlayerAvailabilityWindow,
     clearPlayerRsvpNote,
@@ -1778,9 +1777,9 @@ export default function App() {
         theme={theme}
       />
 
-      {/* STICKY TOP HEADER & TEAM SWITCHER BAR (PORTRAIT MOBILE / TABLET) */}
+      {/* STICKY TOP HEADER & WORKSPACE / TEAM SWITCHER BAR (PORTRAIT MOBILE / TABLET) */}
       <header className="lg:hidden phone-landscape:hidden sticky top-0 z-40">
-        {isMobileTeamMenuOpen && !isPracticeMode && appState.teams.length > 1 && (
+        {isMobileTeamMenuOpen && (canManageAdmin || (!isPracticeMode && appState.teams.length > 1)) && (
           <div
             aria-hidden="true"
             onClick={() => setIsMobileTeamMenuOpen(false)}
@@ -1797,13 +1796,17 @@ export default function App() {
           <div className="max-w-lg md:max-w-3xl lg:max-w-6xl mx-auto px-3.5 md:px-6 h-14 flex items-center justify-between gap-2.5">
             <h1 className="sr-only">Court Captain</h1>
             <div className="flex-1 min-w-0 flex items-center gap-2">
-              {!isPracticeMode && appState.teams.length > 1 ? (
+              {canManageAdmin || (!isPracticeMode && appState.teams.length > 1) ? (
                 <button
                   type="button"
                   onClick={() => setIsMobileTeamMenuOpen((open) => !open)}
                   aria-haspopup="menu"
                   aria-expanded={isMobileTeamMenuOpen}
-                  aria-label={`Switch team (currently ${activeTeam.name})`}
+                  aria-label={
+                    isPracticeMode
+                      ? 'Switch workspace or team (currently Matchplay)'
+                      : `Switch workspace or team (currently ${appState.teams.length > 0 ? activeTeam.name : 'JTT'})`
+                  }
                   className={`min-h-[44px] -ml-1 pl-1 pr-2.5 py-1 rounded-full flex items-center gap-2 min-w-0 max-w-full transition active:scale-[0.98] ${
                     isMobileTeamMenuOpen
                       ? isDarkMode
@@ -1821,8 +1824,20 @@ export default function App() {
                   >
                     <TennisBall className="w-[18px] h-[18px]" />
                   </span>
+                  {isPracticeMode && (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
+                      }`}
+                    />
+                  )}
                   <span className="text-[15px] font-extrabold tracking-tight truncate">
-                    {activeTeam.name}
+                    {isPracticeMode
+                      ? 'Matchplay'
+                      : appState.teams.length > 0
+                        ? activeTeam.name
+                        : 'JTT'}
                   </span>
                   <ChevronDown
                     className={`w-4 h-4 shrink-0 transition-transform ${
@@ -1839,20 +1854,17 @@ export default function App() {
                   >
                     <TennisBall className="w-[18px] h-[18px]" />
                   </span>
-                  <span className="text-[15px] font-extrabold tracking-tight truncate">
-                    {isPracticeMode ? 'Court Captain' : activeTeam.name}
-                  </span>
                   {isPracticeMode && (
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
-                        isDarkMode
-                          ? 'bg-teal-500/20 text-teal-300 border border-teal-400/30'
-                          : 'bg-teal-50 text-teal-700 border border-teal-200'
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
                       }`}
-                    >
-                      Matchplay
-                    </span>
+                    />
                   )}
+                  <span className="text-[15px] font-extrabold tracking-tight truncate">
+                    {isPracticeMode ? 'Matchplay' : activeTeam.name}
+                  </span>
                 </div>
               )}
             </div>
@@ -1911,75 +1923,133 @@ export default function App() {
             </div>
           </div>
 
-          {isMobileTeamMenuOpen && !isPracticeMode && appState.teams.length > 1 && (
+          {isMobileTeamMenuOpen && (canManageAdmin || (!isPracticeMode && appState.teams.length > 1)) && (
             <div className="max-w-lg md:max-w-3xl mx-auto px-3.5 md:px-6 pb-3 pt-1">
               <div
                 role="menu"
-                aria-label="Switch team"
-                className={`rounded-2xl border shadow-xl p-1.5 space-y-1 max-h-[55vh] overflow-y-auto ${
+                aria-label="Switch workspace or team"
+                className={`rounded-2xl border shadow-xl p-1.5 space-y-1 max-h-[60vh] overflow-y-auto ${
                   isDarkMode
                     ? 'bg-[#0F1B2E] border-slate-700/80 text-white'
                     : 'bg-white border-slate-200/90 text-slate-900'
                 }`}
               >
-                {appState.teams.map((team) => {
-                  const isActive = team.id === activeTeam.id;
-                  const tm = getTeamCoverageMetrics(team);
-                  const isOff = isTeamInOffseason(team);
-                  const isLogged = !isOff && effectiveLoggedTeamIds.has(team.id);
-                  const statusLabel = isOff
-                    ? 'Off-Season'
-                    : isLogged
-                      ? 'Logged'
-                      : tm.isShortPlayers
-                        ? `Short ${Math.max(1, tm.playableMinPlayers - tm.inCount)}`
-                        : tm.pendingCount > 0
-                          ? `${tm.pendingCount} ?`
-                          : tm.isPlayable && tm.totalMatches > 0 && tm.filledMatches === tm.totalMatches
-                            ? 'Ready'
-                            : `${tm.filledMatches}/${tm.totalMatches}`;
-                  const statusClass = isOff
-                    ? isDarkMode
-                      ? 'text-sky-300'
-                      : 'text-sky-700'
-                    : isLogged
-                      ? isDarkMode
-                        ? 'text-emerald-400'
-                        : 'text-emerald-700'
-                      : tm.isShortPlayers
-                        ? isDarkMode
-                          ? 'text-rose-400'
-                          : 'text-rose-600'
-                        : tm.pendingCount > 0
-                          ? isDarkMode
-                            ? 'text-amber-300'
-                            : 'text-amber-700'
-                          : tm.isPlayable && tm.totalMatches > 0 && tm.filledMatches === tm.totalMatches
-                            ? isDarkMode
-                              ? 'text-emerald-400'
-                              : 'text-emerald-700'
-                            : isDarkMode
-                              ? 'text-slate-400'
-                              : 'text-slate-500';
-                  const dateMeta = team.matchInfo.date?.trim();
-                  const subtitle = isOff
-                    ? `Off-Season · ${team.players.length} players`
-                    : dateMeta
-                      ? `${dateMeta} · ${tm.inCount} IN`
-                      : `${tm.inCount} IN`;
+                {canManageAdmin && (
+                  <div
+                    className={`px-3 pt-1 pb-0.5 text-[10px] font-extrabold uppercase tracking-[0.14em] ${
+                      isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    JTT Teams
+                  </div>
+                )}
 
-                  return (
+                {appState.teams.length > 0 ? (
+                  appState.teams.map((team) => {
+                    const isActive = !isPracticeMode && team.id === activeTeam.id;
+                    const tm = getTeamCoverageMetrics(team);
+                    const isOff = isTeamInOffseason(team);
+                    const isLogged = !isOff && effectiveLoggedTeamIds.has(team.id);
+                    const statusLabel = isOff
+                      ? 'Off-Season'
+                      : isLogged
+                        ? 'Logged'
+                        : tm.isShortPlayers
+                          ? `Short ${Math.max(1, tm.playableMinPlayers - tm.inCount)}`
+                          : tm.pendingCount > 0
+                            ? `${tm.pendingCount} ?`
+                            : tm.isPlayable && tm.totalMatches > 0 && tm.filledMatches === tm.totalMatches
+                              ? 'Ready'
+                              : `${tm.filledMatches}/${tm.totalMatches}`;
+                    const statusClass = isOff
+                      ? isDarkMode
+                        ? 'text-sky-300'
+                        : 'text-sky-700'
+                      : isLogged
+                        ? isDarkMode
+                          ? 'text-emerald-400'
+                          : 'text-emerald-700'
+                        : tm.isShortPlayers
+                          ? isDarkMode
+                            ? 'text-rose-400'
+                            : 'text-rose-600'
+                          : tm.pendingCount > 0
+                            ? isDarkMode
+                              ? 'text-amber-300'
+                              : 'text-amber-700'
+                            : tm.isPlayable && tm.totalMatches > 0 && tm.filledMatches === tm.totalMatches
+                              ? isDarkMode
+                                ? 'text-emerald-400'
+                                : 'text-emerald-700'
+                              : isDarkMode
+                                ? 'text-slate-400'
+                                : 'text-slate-500';
+                    const dateMeta = team.matchInfo.date?.trim();
+                    const subtitle = isOff
+                      ? `Off-Season · ${team.players.length} players`
+                      : dateMeta
+                        ? `${dateMeta} · ${tm.inCount} IN`
+                        : `${tm.inCount} IN`;
+
+                    return (
+                      <button
+                        key={team.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isActive}
+                        onClick={() => {
+                          if (isPracticeMode) togglePracticeMode(false);
+                          selectTeam(team.id);
+                          setIsMobileTeamMenuOpen(false);
+                        }}
+                        className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition active:scale-[0.99] ${
+                          isActive
+                            ? isDarkMode
+                              ? 'bg-[#172740] ring-1 ring-slate-700/80'
+                              : 'bg-slate-100/90 ring-1 ring-slate-200/90'
+                            : isDarkMode
+                              ? 'hover:bg-white/5'
+                              : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-extrabold tracking-tight truncate">
+                            {team.name}
+                          </div>
+                          <div
+                            className={`text-[11px] font-semibold truncate tabular-nums mt-0.5 ${
+                              isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                            }`}
+                          >
+                            {subtitle}
+                          </div>
+                        </div>
+                        <div className="shrink-0 flex items-center gap-2">
+                          <span className={`text-[11px] font-extrabold tabular-nums ${statusClass}`}>
+                            {statusLabel}
+                          </span>
+                          {isActive && (
+                            <Check
+                              className="w-4 h-4 shrink-0"
+                              style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                            />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })
+                ) : (
+                  canManageAdmin && (
                     <button
-                      key={team.id}
                       type="button"
                       role="menuitemradio"
-                      aria-checked={isActive}
+                      aria-checked={!isPracticeMode}
                       onClick={() => {
-                        selectTeam(team.id);
+                        if (isPracticeMode) togglePracticeMode(false);
                         setIsMobileTeamMenuOpen(false);
                       }}
-                      className={`w-full min-h-[50px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition active:scale-[0.99] ${
-                        isActive
+                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition active:scale-[0.99] ${
+                        !isPracticeMode
                           ? isDarkMode
                             ? 'bg-[#172740] ring-1 ring-slate-700/80'
                             : 'bg-slate-100/90 ring-1 ring-slate-200/90'
@@ -1988,32 +2058,86 @@ export default function App() {
                             : 'hover:bg-slate-50'
                       }`}
                     >
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold tracking-tight">JTT Home</div>
+                        <div
+                          className={`text-[11px] font-semibold truncate mt-0.5 ${
+                            isDarkMode ? 'text-slate-400' : 'text-slate-500'
+                          }`}
+                        >
+                          No active season teams
+                        </div>
+                      </div>
+                      {!isPracticeMode && (
+                        <Check
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+                        />
+                      )}
+                    </button>
+                  )
+                )}
+
+                {canManageAdmin && (
+                  <>
+                    <div
+                      className={`my-1 border-t ${
+                        isDarkMode ? 'border-slate-800' : 'border-slate-200/80'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isPracticeMode}
+                      onClick={() => {
+                        if (!isPracticeMode) togglePracticeMode(true);
+                        setIsMobileTeamMenuOpen(false);
+                      }}
+                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition active:scale-[0.99] ${
+                        isPracticeMode
+                          ? isDarkMode
+                            ? 'bg-teal-500/12 ring-1 ring-teal-400/35'
+                            : 'bg-teal-50 ring-1 ring-teal-200'
+                          : isDarkMode
+                            ? 'hover:bg-white/5'
+                            : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
+                        }`}
+                      />
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-extrabold tracking-tight truncate">
-                          {team.name}
+                          Matchplay
                         </div>
                         <div
                           className={`text-[11px] font-semibold truncate tabular-nums mt-0.5 ${
                             isDarkMode ? 'text-slate-400' : 'text-slate-500'
                           }`}
                         >
-                          {subtitle}
+                          {[
+                            appState.practiceSession?.matchInfo?.opponent?.trim() ||
+                              appState.matchplayPreset?.sessionLabel?.trim() ||
+                              'Club Matchplay',
+                            appState.practiceSession?.matchInfo?.date?.trim()
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </div>
                       </div>
-                      <div className="shrink-0 flex items-center gap-2">
-                        <span className={`text-[11px] font-extrabold tabular-nums ${statusClass}`}>
-                          {statusLabel}
-                        </span>
-                        {isActive && (
-                          <Check
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-                          />
-                        )}
-                      </div>
+                      {isPracticeMode && (
+                        <Check
+                          className={`w-4 h-4 shrink-0 ${
+                            isDarkMode ? 'text-teal-300' : 'text-teal-700'
+                          }`}
+                        />
+                      )}
                     </button>
-                  );
-                })}
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -2050,29 +2174,74 @@ export default function App() {
                   >
                     <TennisBall className="w-3.5 h-3.5" />
                   </span>
+                  {isPracticeMode && (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
+                      }`}
+                    />
+                  )}
                   <span
                     className={`text-xs font-extrabold tracking-tight truncate ${
                       isDarkMode ? 'text-slate-100' : 'text-slate-900'
                     }`}
                   >
-                    {isPracticeMode ? 'Court Captain' : activeTeam.name}
+                    {isPracticeMode ? 'Matchplay' : activeTeam.name}
                   </span>
-                  {isPracticeMode && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider shrink-0 ${
-                        isDarkMode
-                          ? 'bg-teal-500/20 text-teal-300 border border-teal-400/30'
-                          : 'bg-teal-50 text-teal-700 border border-teal-200'
-                      }`}
-                    >
-                      Matchplay
-                    </span>
-                  )}
                 </div>
               )}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {canManageAdmin && (
+                <div
+                  role="group"
+                  aria-label="Workspace mode"
+                  className={`inline-flex items-center p-0.5 rounded-full border ${
+                    isDarkMode
+                      ? 'bg-[#0F1B2E] border-slate-800'
+                      : 'bg-white border-slate-200/90'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={!isPracticeMode}
+                    onClick={() => {
+                      if (isPracticeMode) togglePracticeMode(false);
+                    }}
+                    className={`h-7 px-2.5 rounded-full text-[11px] font-extrabold transition ${
+                      !isPracticeMode
+                        ? isDarkMode
+                          ? 'bg-slate-700 text-white'
+                          : 'bg-slate-900 text-white'
+                        : isDarkMode
+                          ? 'text-slate-400 hover:text-white'
+                          : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    JTT
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={isPracticeMode}
+                    onClick={() => {
+                      if (!isPracticeMode) togglePracticeMode(true);
+                    }}
+                    className={`h-7 px-2.5 rounded-full text-[11px] font-extrabold transition ${
+                      isPracticeMode
+                        ? isDarkMode
+                          ? 'bg-teal-500/25 text-teal-200'
+                          : 'bg-teal-600 text-white'
+                        : isDarkMode
+                          ? 'text-slate-400 hover:text-white'
+                          : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    Matchplay
+                  </button>
+                </div>
+              )}
               {isMatchDayPreview && (
                 <button
                   type="button"
@@ -2129,56 +2298,6 @@ export default function App() {
           </div>
 
           <OfflineIndicator isDarkMode={isDarkMode} edgeToEdgeDesktop />
-          {canManageAdmin && (
-            <div className="lg:hidden mb-3 shrink-0">
-              <div
-                role="group"
-                aria-label="Workspace mode"
-                className={`grid grid-cols-2 p-1 rounded-2xl border shadow-2xs gap-1 ${
-                  isDarkMode
-                    ? 'bg-[#0F1B2E] border-slate-800'
-                    : 'bg-white border-slate-200/90'
-                }`}
-              >
-                <button
-                  type="button"
-                  aria-pressed={!isPracticeMode}
-                  onClick={() => {
-                    if (isPracticeMode) togglePracticeMode(false);
-                  }}
-                  className={`min-h-[38px] py-1.5 px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${
-                    !isPracticeMode
-                      ? isDarkMode
-                        ? 'bg-[#C4E62D] text-[#0B192C]'
-                        : 'bg-[#0B192C] text-[#C4E62D]'
-                      : isDarkMode
-                        ? 'text-slate-400 hover:text-white'
-                        : 'text-slate-600 hover:text-slate-950'
-                  }`}
-                >
-                  JTT
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={isPracticeMode}
-                  onClick={() => {
-                    if (!isPracticeMode) togglePracticeMode(true);
-                  }}
-                  className={`min-h-[38px] py-1.5 px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${
-                    isPracticeMode
-                      ? isDarkMode
-                        ? 'bg-teal-400 text-slate-950'
-                        : 'bg-[#0B192C] text-[#C4E62D]'
-                      : isDarkMode
-                        ? 'text-slate-400 hover:text-white'
-                        : 'text-slate-600 hover:text-slate-950'
-                  }`}
-                >
-                  Matchplay
-                </button>
-              </div>
-            </div>
-          )}
             {hasNoActiveTeams ? (
               <NoActiveTeamsHub
                 archivedSeasons={getMergedArchivedSeasons(appState.archivedSeasons)}
@@ -2274,7 +2393,6 @@ export default function App() {
                   activeCheckInTemplate={activeCheckInTemplate}
                   updateMatchInfo={updateMatchInfo}
                   updateMatchDate={updateMatchDate}
-                  updatePracticeRound3Time={updatePracticeRound3Time}
                   isDetailsLocked={isActiveDetailsLocked}
                   onToggleDetailsLock={toggleDetailsLock}
                   onLockDetails={lockDetailsNow}

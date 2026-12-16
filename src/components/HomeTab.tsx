@@ -36,6 +36,7 @@ import {
 } from '../utils/practicePools';
 import { HomeReadinessSegment } from './HomeReadinessSegment';
 import { MobileDashboardLineup } from './MobileDashboardLineup';
+import { InlineMeta } from './InlineMeta';
 import {
   Archive,
   ArrowRight,
@@ -494,7 +495,7 @@ export function HomeTab({
     }
     const locSuffix = includeLocation && tm.location.trim() ? ` · ${tm.location.trim()}` : '';
     if (isPractice) {
-      const label = tm.opponent.trim() || '3-Round Matchplay';
+      const label = tm.opponent.trim() || 'Matchplay';
       return `${label} · ${tm.date || formatPracticeScheduleLine(team)}${locSuffix}`;
     }
     return `vs ${tm.opponent || 'Opponent TBD'} · ${tm.date || 'Date TBD'}${locSuffix}`;
@@ -729,9 +730,10 @@ export function HomeTab({
             isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/75'
           }`}
         >
-          <div className="text-xs font-extrabold tabular-nums">
-            {formatPracticeScheduleLine(activeTeam)}
-          </div>
+          <InlineMeta
+            parts={[formatPracticeScheduleLine(activeTeam)]}
+            className="text-xs font-extrabold tabular-nums leading-snug"
+          />
         </div>
       )}
 
@@ -1104,7 +1106,7 @@ export function HomeTab({
         <section className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-base font-extrabold tracking-tight">
-              {isPracticeMode ? 'Club Practice' : 'Your Teams'}
+              {isPracticeMode ? 'Matchplay' : 'Your Teams'}
             </h3>
             {isWorkspaceOwner && (
               <div className="flex items-center gap-1 -mr-1">
@@ -1116,7 +1118,7 @@ export function HomeTab({
                       isDarkMode ? 'text-teal-300' : 'text-teal-700'
                     }`}
                   >
-                    <span>Exit Practice</span>
+                    <span>Exit Matchplay</span>
                   </button>
                 )}
                 <button
@@ -1627,10 +1629,10 @@ export function HomeTab({
                           }`}
                         >
                           <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                          <span>Practice Mode</span>
+                          <span>Matchplay</span>
                         </div>
                         <div className="text-lg font-extrabold tracking-tight leading-snug pt-0.5">
-                          Match Play &amp; Scrimmages
+                          Club Matchplay
                         </div>
                         <p className={`text-xs ${subtleText}`}>
                           All {activeTeam.players.length} club players combined — JTT teams &amp; records stay untouched.
@@ -1642,11 +1644,11 @@ export function HomeTab({
                         <button
                           type="button"
                           onClick={openResetConfirmModal}
-                          aria-label="Reset practice courts and roll call"
+                          aria-label="Reset matchplay courts and roll call"
                           {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Reset Practice</span>
+                          <span>Reset Matchplay</span>
                         </button>
                         {onTogglePracticeMode && (
                           <button
@@ -1654,7 +1656,7 @@ export function HomeTab({
                             onClick={() => onTogglePracticeMode(false)}
                             {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
                           >
-                            <span>Exit Practice</span>
+                            <span>Exit Matchplay</span>
                           </button>
                         )}
                       </div>

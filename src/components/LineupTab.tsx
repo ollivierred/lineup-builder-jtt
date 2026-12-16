@@ -9,9 +9,9 @@ import {
 } from '../utils/teamHelpers';
 import {
   PRACTICE_ROUND_SLOTS,
-  formatCompactClock,
   formatPracticeRoundStamp,
   formatPracticeScheduleLine,
+  formatRoundDuration,
   formatWarmupWindow,
   getPracticePoolByes,
   getPracticePoolNames,
@@ -612,7 +612,7 @@ export function LineupTab({
                     {isPractice
                       ? practiceHasPools
                         ? 'Shuffle Groups'
-                        : 'Build 3 Rounds'
+                        : `Build ${practiceTimes?.roundCount ?? 3} ${(practiceTimes?.roundCount ?? 3) === 1 ? 'Round' : 'Rounds'}`
                       : 'Auto-Fill'}
                   </span>
                 </button>
@@ -620,7 +620,7 @@ export function LineupTab({
                   <button
                     type="button"
                     onClick={() => setIsPoolsModalOpen(true)}
-                    aria-label="Edit 3-round matchplay groups"
+                    aria-label="Edit matchplay groups"
                     {...btnProps(
                       'secondary',
                       'sm',
@@ -646,7 +646,7 @@ export function LineupTab({
                     : 'bg-teal-50 border-teal-200 text-teal-800'
                 }`}
               >
-                Practice Mode
+                Matchplay
               </span>
             )}
             <span
@@ -662,7 +662,9 @@ export function LineupTab({
               {!isPractice && (m.doublesTime || m.singlesTime)
                 ? ` · ${[m.doublesTime, m.singlesTime].filter(Boolean).join(' / ')}`
                 : ''}
-              {` · ${filledCourtsCount}/${activeTeam.courts.length} ${activeTeam.courts.length === 1 ? 'Match' : 'Matches'} Filled`}
+              {!isPractice
+                ? ` · ${filledCourtsCount}/${activeTeam.courts.length} ${activeTeam.courts.length === 1 ? 'Match' : 'Matches'} Filled`
+                : ''}
             </span>
           </div>
         </div>
@@ -675,7 +677,7 @@ export function LineupTab({
                 <button
                   type="button"
                   onClick={() => setIsPoolsModalOpen(true)}
-                  aria-label="Edit 3-round matchplay groups"
+                  aria-label="Edit matchplay groups"
                   {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0 tabular-nums')}
                 >
                   {practicePoolNames.length > 0
@@ -697,7 +699,7 @@ export function LineupTab({
                   {isPractice
                     ? practiceHasPools
                       ? 'Shuffle Groups'
-                      : 'Build 3 Rounds'
+                      : `Build ${practiceTimes?.roundCount ?? 3} ${(practiceTimes?.roundCount ?? 3) === 1 ? 'Round' : 'Rounds'}`
                     : 'Auto-Fill'}
                 </span>
               </button>
@@ -817,39 +819,34 @@ export function LineupTab({
             isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
           }`}
         >
-          {/* Practice Mode Clean 4-Column Schedule Strip */}
+          {/* Practice Mode 3-Column Summary Strip: Warmup, Rounds, Each Round */}
           {isPractice && practiceTimes && (
             <div
               className={`rounded-2xl lg:rounded-none border lg:border-0 overflow-hidden ${cardSurface} lg:bg-transparent`}
             >
               <div
-                className={`grid divide-x ${dividerClass} ${
-                  practiceTimes.roundCount === 1
-                    ? 'grid-cols-2'
-                    : practiceTimes.roundCount === 2
-                      ? 'grid-cols-3'
-                      : 'grid-cols-4'
-                }`}
+                className={`grid grid-cols-[minmax(0,1.45fr)_minmax(0,0.8fr)_minmax(0,1fr)] sm:grid-cols-3 divide-x ${dividerClass}`}
               >
                 {[
                   {
                     label: 'Warmup',
-                    time: formatWarmupWindow(practiceTimes.warmup) || '—'
+                    value: formatWarmupWindow(practiceTimes.warmup) || '—'
                   },
-                  { label: 'R1', time: formatCompactClock(practiceTimes.r1) },
-                  ...(practiceTimes.roundCount >= 2
-                    ? [{ label: 'R2', time: formatCompactClock(practiceTimes.r2) }]
-                    : []),
-                  ...(practiceTimes.roundCount >= 3
-                    ? [{ label: 'R3', time: formatCompactClock(practiceTimes.r3) }]
-                    : [])
+                  {
+                    label: 'Rounds',
+                    value: String(practiceTimes.roundCount)
+                  },
+                  {
+                    label: 'Each Round',
+                    value: formatRoundDuration(practiceTimes.roundDurationMinutes)
+                  }
                 ].map((slot) => (
-                  <div key={slot.label} className="px-2 py-2.5 text-center min-w-0">
+                  <div key={slot.label} className="px-2.5 py-2.5 text-center min-w-0">
                     <div className={`text-[10px] font-bold uppercase tracking-wider ${subtleText}`}>
                       {slot.label}
                     </div>
                     <div className="mt-0.5 text-xs font-extrabold tabular-nums truncate">
-                      {slot.time}
+                      {slot.value}
                     </div>
                   </div>
                 ))}

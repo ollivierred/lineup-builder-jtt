@@ -663,21 +663,10 @@ export function useLineupMatchActions({
       players: built.players,
       courts: built.courts
     }));
+    const builtRounds = new Set(built.courts.map((c) => c.timeSlot)).size;
     showToast(
-      `Built 3 rounds across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'} (${built.courts.length} matches)`
+      `Built ${builtRounds} ${builtRounds === 1 ? 'round' : 'rounds'} across ${built.poolNames.length} ${built.poolNames.length === 1 ? 'group' : 'groups'}`
     );
-  };
-
-  const updatePracticeRound3Time = (nextTime: string) => {
-    const clean = nextTime.trim();
-    updateActiveTeam((t) => ({
-      ...t,
-      courts: t.courts.map((c) =>
-        c.timeSlot === '3rd Hr'
-          ? { ...c, ...(clean ? { roundTime: clean } : { roundTime: undefined }) }
-          : c
-      )
-    }));
   };
 
   const moveCourtTimeSlot = (courtId: string, targetSlot: TimeSlot) => {
@@ -806,12 +795,12 @@ export function useLineupMatchActions({
         showTb: false
       }))
     }));
-    showToast('Cleared practice scores');
+    showToast('Cleared matchplay scores');
   };
 
   const logActiveTeamFromScorecard = () => {
     if (isTeamInPracticeMode(activeTeam)) {
-      showToast("Practice Mode — scrimmage scores aren't logged to JTT history");
+      showToast("Matchplay — session scores aren't logged to JTT history");
       return;
     }
     const existingLog = loggedMatchByTeamId[activeTeam.id];
@@ -992,7 +981,6 @@ export function useLineupMatchActions({
     addCourt,
     configureCourts,
     applyPracticePools,
-    updatePracticeRound3Time,
     moveCourtTimeSlot,
     toggleCourtDefault,
     removeCourt,

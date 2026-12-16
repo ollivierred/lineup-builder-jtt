@@ -45,10 +45,6 @@ function writeStoredTokenId(tokenId: string): void {
   }
 }
 
-export function hasStoredFcmRegistration(): boolean {
-  return Boolean(readStoredTokenId());
-}
-
 function detectDevicePlatform(): string {
   if (typeof navigator === 'undefined') return 'web';
   const ua = navigator.userAgent || '';

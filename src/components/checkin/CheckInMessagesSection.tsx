@@ -13,7 +13,8 @@ import {
   buildPersonalizedCheckInMessage,
   getPlayerPhones,
   groupPlayersByHousehold,
-  hasPlayerNameTag
+  hasPlayerNameTag,
+  isTeamInPracticeMode
 } from '../../utils/teamHelpers';
 import { Copy, Eye, LinkIcon, Lock, MoreHorizontal, Phone, RefreshCw, Unlock } from '../Icons';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from '../MessageTools';
@@ -76,6 +77,7 @@ export function CheckInMessagesSection({
   ui
 }: CheckInMessagesSectionProps) {
   const { cardSurface, mutedSurface, subtleText, dividerClass, borderLineClass, segmentedTrack, segmentedTabProps, btnProps } = ui;
+  const isPractice = isTeamInPracticeMode(activeTeam);
   const rsvpMenuRef = useRef<HTMLDivElement | null>(null);
   const [textedKeys, setTextedKeys] = useState<Set<string>>(() => new Set());
   const [isRsvpMenuOpen, setIsRsvpMenuOpen] = useState(false);
@@ -232,7 +234,7 @@ export function CheckInMessagesSection({
               `shrink-0${!isWorkspaceOwner ? ' opacity-45 cursor-not-allowed' : ''}`
             )}
           >
-            Edit Template
+            {isPractice ? 'Edit Preset' : 'Edit Template'}
           </button>
         </div>
 
@@ -263,7 +265,11 @@ export function CheckInMessagesSection({
 
         {!isDetailsLocked && (
           <MessageLockNotice
-            message="Lock Match Details to enable sending and copying."
+            message={
+              isPractice
+                ? 'Lock Matchplay Details to enable sending and copying.'
+                : 'Lock Match Details to enable sending and copying.'
+            }
             actions={[
               ...(isWorkspaceOwner
                 ? [
@@ -300,7 +306,9 @@ export function CheckInMessagesSection({
                     ? isRsvpOpen
                       ? `${rsvpResponseCount}/${activeTeam.players.length} responded · Auto-attached to texts`
                       : `${rsvpResponseCount}/${activeTeam.players.length} responded · Link paused`
-                    : 'Parents tap IN, OUT, or hours — no login needed.'}
+                    : isPractice
+                      ? 'Parents tap IN or OUT — no login needed.'
+                      : 'Parents tap IN, OUT, or hours — no login needed.'}
               </p>
             </div>
 

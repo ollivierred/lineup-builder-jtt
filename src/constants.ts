@@ -225,12 +225,20 @@ export const LEGACY_DEFAULT_MATCHPLAY_TEMPLATES: readonly string[] = [
     'Schedule: [Schedule]',
     '',
     '[Groups]'
+  ].join('\n'),
+  [
+    '[Title]',
+    'Location: [Location]',
+    'Warmup: [Warmup]',
+    '',
+    '[Groups]'
   ].join('\n')
 ];
 
 export const DEFAULT_MATCHPLAY_TEMPLATE = [
   '[Title]',
   'Location: [Location]',
+  'Time: [Time]',
   'Warmup: [Warmup]',
   '',
   '[Groups]'

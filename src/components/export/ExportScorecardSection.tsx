@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { MutableRefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { MutableRefObject, TouchEvent } from 'react';
 import type {
   AppTheme,
   Court,
@@ -19,14 +19,17 @@ import {
 import {
   PRACTICE_ROUND_SLOTS,
   computePracticeScorecardStats,
-  formatCompactClock,
   formatPracticeRoundStamp,
+  formatPracticeScheduleLine,
+  formatRoundDuration,
   formatWarmupWindow,
   getPracticePoolByes,
   getPracticeRoundLabel,
   getPracticeRoundTimes
 } from '../../utils/practicePools';
-import { Check, Info, RotateCcw, Share, Sparkles } from '../Icons';
+import { Check, Info, Printer, RotateCcw, Share, Sparkles } from '../Icons';
+import { InlineMeta } from '../InlineMeta';
+import { MatchplayPrintSheetsModal } from './MatchplayPrintSheetsModal';
 
 interface ExportScorecardSectionProps {
   activeTeam: Team;
@@ -108,6 +111,68 @@ export function ExportScorecardSection({
     ? formatLoggedAttribution(activeLoggedMatch, currentUserUid)
     : 'Logged';
   const [isExportingImage, setIsExportingImage] = useState(false);
+  const [isSheetsModalOpen, setIsSheetsModalOpen] = useState(false);
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('all');
+  const groupStripRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const practicePoolNames = practiceHasPools && practiceStats ? practiceStats.pools.map((p) => p.poolName) : [];
+  const activeGroupFilter =
+    selectedGroupFilter === 'all' || practicePoolNames.includes(selectedGroupFilter)
+      ? selectedGroupFilter
+      : 'all';
+
+  useEffect(() => {
+    if (!practiceHasPools || practicePoolNames.length <= 1) return;
+    const strip = groupStripRef.current;
+    if (!strip) return;
+    const activeTab = strip.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    if (activeTab && typeof activeTab.scrollIntoView === 'function') {
+      activeTab.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [practiceHasPools, activeGroupFilter, practicePoolNames.length]);
+
+  const handleScorecardTouchStart = (e: TouchEvent<HTMLElement>) => {
+    if (!practiceHasPools || practicePoolNames.length <= 1 || e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-swipe-ignore="true"], input, textarea, select, [contenteditable="true"]')) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+  };
+
+  const handleScorecardTouchEnd = (e: TouchEvent<HTMLElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || !practiceHasPools || practicePoolNames.length <= 1 || e.changedTouches.length === 0) {
+      return;
+    }
+    if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (dt > 750 || Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.35) {
+      return;
+    }
+    const allFilters = ['all', ...practicePoolNames];
+    const currentIdx = Math.max(0, allFilters.indexOf(activeGroupFilter));
+    if (dx < 0 && currentIdx < allFilters.length - 1) {
+      setSelectedGroupFilter(allFilters[currentIdx + 1]);
+    } else if (dx > 0 && currentIdx > 0) {
+      setSelectedGroupFilter(allFilters[currentIdx - 1]);
+    }
+  };
+
+  const handleScorecardTouchCancel = () => {
+    swipeStartRef.current = null;
+  };
+
   let flatQuickScoreIdx = 0;
 
   const handleShareScorecardImage = async () => {
@@ -334,133 +399,162 @@ export function ExportScorecardSection({
         }`}
       >
         <div className="flex-1 phone-landscape:flex-none phone-landscape:sticky phone-landscape:top-0 flex flex-col justify-between phone-landscape:justify-start">
-          {/* Top Action Bar */}
+          {/* Top Action Bar (hidden on mobile portrait in Matchplay where the compact header hosts Sheets & Share inline) */}
           <div
-            className={`px-4 md:px-6 phone-landscape:px-3 py-2.5 phone-landscape:py-2 lg:py-4 border-b flex items-center justify-between gap-2 shrink-0 ${borderLineClass} ${
+            className={`${
+              isPractice ? 'hidden phone-landscape:flex lg:flex' : 'flex'
+            } px-4 md:px-6 phone-landscape:px-3 py-2.5 phone-landscape:py-2 lg:py-4 border-b items-center justify-between gap-2 shrink-0 ${borderLineClass} ${
               isDarkMode
                 ? 'bg-[#132238]/60 lg:bg-transparent lg:border-white/10'
                 : 'bg-[#F8FAFC] lg:bg-transparent lg:border-slate-200'
             }`}
           >
             <span
-              className={`text-xs phone-landscape:text-[11px] font-semibold phone-landscape:font-extrabold phone-landscape:uppercase phone-landscape:tracking-[0.1em] lg:font-extrabold lg:uppercase lg:tracking-[0.12em] truncate ${subtleText}`}
+              className={`text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-[0.1em] lg:tracking-[0.12em] truncate ${subtleText}`}
             >
               <span className="lg:hidden phone-landscape:hidden">
-                {isPractice ? 'Tap any court for tiebreaks' : 'Tap any court for opponents & tiebreaks'}
+                Tap any court for opponents &amp; tiebreaks
               </span>
               <span className="hidden phone-landscape:inline lg:hidden">Scoreboard</span>
-              <span className="hidden lg:inline">{isPractice ? 'Matchplay Tracker' : 'Broadcast Desk'}</span>
+              <span className="hidden lg:inline">{isPractice ? 'Matchplay' : 'Broadcast Desk'}</span>
             </span>
-            <button
-              type="button"
-              disabled={isExportingImage}
-              onClick={handleShareScorecardImage}
-              {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap phone-landscape:min-h-[30px] phone-landscape:px-2.5')}
-            >
-              <Share className="w-3.5 h-3.5" />
-              <span className="phone-landscape:hidden">{isExportingImage ? 'Creating...' : 'Share Image'}</span>
-              <span className="hidden phone-landscape:inline">{isExportingImage ? 'Saving...' : 'Share'}</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isPractice && (
+                <button
+                  type="button"
+                  onClick={() => setIsSheetsModalOpen(true)}
+                  {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap phone-landscape:min-h-[30px] phone-landscape:px-2.5')}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Sheets</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isExportingImage}
+                onClick={handleShareScorecardImage}
+                {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap phone-landscape:min-h-[30px] phone-landscape:px-2.5')}
+              >
+                <Share className="w-3.5 h-3.5" />
+                <span className="phone-landscape:hidden">
+                  {isExportingImage ? 'Saving...' : isPractice ? 'Share' : 'Share Image'}
+                </span>
+                <span className="hidden phone-landscape:inline">{isExportingImage ? 'Saving...' : 'Share'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Big Tournament Scoreboard Readout */}
           {isPractice && practiceStats && practiceTimes ? (
-            <div
-              className={`border-b phone-landscape:border-b-0 lg:border-b-0 px-4 md:px-6 phone-landscape:px-3 py-4 md:py-5 phone-landscape:py-3.5 lg:py-8 text-center space-y-2.5 lg:space-y-4 ${mutedSurface} phone-landscape:bg-transparent lg:bg-transparent`}
-            >
-              <div className={`text-xs phone-landscape:text-[10px] font-extrabold uppercase tracking-[0.14em] ${subtleText}`}>
-                3-Round Matchplay
+            <>
+              {/* Clean Mobile Portrait Header (single unified block, no counters) */}
+              <div
+                className={`lg:hidden phone-landscape:hidden border-b px-4 py-3.5 space-y-2 ${borderLineClass} ${mutedSurface}`}
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 pt-0.5">
+                    <div className="text-base font-black leading-tight break-words">
+                      {(m.opponent || '').trim() || activeTeam.name || 'Club Matchplay'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsSheetsModalOpen(true)}
+                      {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap')}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Sheets</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExportingImage}
+                      onClick={handleShareScorecardImage}
+                      {...btnProps('secondary', 'sm', 'shrink-0 whitespace-nowrap')}
+                    >
+                      <Share className="w-3.5 h-3.5" />
+                      <span>{isExportingImage ? 'Saving...' : 'Share'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1 tabular-nums">
+                  <InlineMeta
+                    parts={[m.date || 'Matchplay', m.location.trim(), practiceTimes.timeWindow]}
+                    className={`text-xs font-medium leading-snug ${subtleText}`}
+                  />
+                  <InlineMeta
+                    parts={[formatPracticeScheduleLine(activeTeam)]}
+                    className={`text-xs font-bold leading-snug ${
+                      isDarkMode ? 'text-slate-200' : 'text-slate-700'
+                    }`}
+                  />
+                </div>
               </div>
 
-              <div className="text-sm md:text-base font-black leading-snug break-words">
-                {(m.opponent || '').trim() || activeTeam.name || 'Club Practice'}
-              </div>
+              {/* Desktop & Phone-Landscape Session Sidebar */}
+              <div
+                className="hidden phone-landscape:block lg:block px-4 md:px-6 phone-landscape:px-3 py-5 phone-landscape:py-3.5 lg:py-8 text-center space-y-3 lg:space-y-4"
+              >
+                <div className="space-y-1">
+                  <div className="text-base lg:text-lg font-black leading-snug break-words">
+                    {(m.opponent || '').trim() || activeTeam.name || 'Club Matchplay'}
+                  </div>
+                  <InlineMeta
+                    parts={[m.date || 'Matchplay', m.location.trim(), practiceTimes.timeWindow]}
+                    align="center"
+                    className={`text-xs phone-landscape:text-[11px] font-medium leading-snug tabular-nums ${subtleText}`}
+                  />
+                </div>
 
-              <div className="space-y-0.5 pt-0.5">
-                <div className="flex items-baseline justify-center gap-1.5 leading-none tabular-nums">
-                  <span
-                    className={`text-3xl md:text-4xl lg:text-5xl font-black ${
-                      practiceStats.totalMatches > 0 &&
-                      practiceStats.completedMatches === practiceStats.totalMatches
-                        ? isDarkMode
-                          ? 'text-lime-400'
-                          : 'text-emerald-700'
-                        : isDarkMode
-                          ? 'text-white'
-                          : 'text-[#0B192C]'
+                <div className="grid grid-cols-1 gap-1.5 pt-1">
+                  <div
+                    className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
+                      isDarkMode
+                        ? 'bg-[#0B1424]/70 border-slate-800'
+                        : 'bg-white border-slate-200'
                     }`}
                   >
-                    {practiceStats.completedMatches}
-                  </span>
-                  <span className="text-lg md:text-xl font-bold text-slate-400">
-                    / {practiceStats.totalMatches}
-                  </span>
-                </div>
-                <div className={`text-xs font-semibold ${subtleText}`}>Matches Completed</div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 phone-landscape:grid-cols-2 lg:grid-cols-2 gap-1.5 pt-1">
-                <div
-                  className={`rounded-xl border px-2 py-1.5 text-center ${
-                    isDarkMode
-                      ? 'bg-[#0B1424]/70 border-slate-800'
-                      : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleText}`}>
-                    Warmup
+                    <span className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleText}`}>
+                      Warmup
+                    </span>
+                    <span className="text-xs font-black tabular-nums">
+                      {formatWarmupWindow(practiceTimes.warmup) || '—'}
+                    </span>
                   </div>
-                  <div className="text-xs font-black tabular-nums mt-0.5">
-                    {formatWarmupWindow(practiceTimes.warmup) || '—'}
-                  </div>
-                </div>
-                {PRACTICE_ROUND_SLOTS.slice(0, practiceTimes.roundCount).map((slot, idx) => {
-                  const rs = practiceStats.roundStats.find((r) => r.slot === slot);
-                  const roundTime =
-                    idx === 0
-                      ? formatCompactClock(practiceTimes.r1)
-                      : idx === 1
-                        ? formatCompactClock(practiceTimes.r2)
-                        : formatCompactClock(practiceTimes.r3);
-                  const completed = rs?.completed ?? 0;
-                  const total = rs?.total ?? 0;
-                  const isDone = total > 0 && completed === total;
-                  return (
+                  <div className="grid grid-cols-2 gap-1.5">
                     <div
-                      key={slot}
-                      className={`rounded-xl border px-2 py-1.5 text-center ${
-                        isDone
-                          ? isDarkMode
-                            ? 'bg-emerald-500/10 border-emerald-500/30'
-                            : 'bg-emerald-50 border-emerald-200'
-                          : isDarkMode
-                            ? 'bg-[#0B1424]/70 border-slate-800'
-                            : 'bg-white border-slate-200'
+                      className={`rounded-xl border px-2.5 py-2 text-center ${
+                        isDarkMode
+                          ? 'bg-[#0B1424]/70 border-slate-800'
+                          : 'bg-white border-slate-200'
                       }`}
                     >
-                      <div className={`text-[10px] font-extrabold uppercase tracking-wider tabular-nums ${subtleText}`}>
-                        {roundTime} R{idx + 1}
+                      <div className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleText}`}>
+                        Rounds
                       </div>
-                      <div
-                        className={`text-xs font-black tabular-nums mt-0.5 ${
-                          isDone
-                            ? isDarkMode
-                              ? 'text-emerald-300'
-                              : 'text-emerald-700'
-                            : ''
-                        }`}
-                      >
-                        {total > 0 ? `${completed}/${total}` : '—'}
+                      <div className="text-xs font-black tabular-nums mt-0.5">
+                        {practiceTimes.roundCount}
                       </div>
                     </div>
-                  );
-                })}
+                    <div
+                      className={`rounded-xl border px-2.5 py-2 text-center ${
+                        isDarkMode
+                          ? 'bg-[#0B1424]/70 border-slate-800'
+                          : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleText}`}>
+                        Each Round
+                      </div>
+                      <div className="text-xs font-black tabular-nums mt-0.5">
+                        {formatRoundDuration(practiceTimes.roundDurationMinutes)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
-
-              <div className={`text-xs phone-landscape:text-[11px] font-medium tabular-nums ${subtleText}`}>
-                {m.date || 'Practice Day'} · {m.location.trim() || '—'}
-              </div>
-            </div>
+            </>
           ) : (
             <div
               className={`border-b phone-landscape:border-b-0 lg:border-b-0 px-4 md:px-6 phone-landscape:px-3 py-4 md:py-5 phone-landscape:py-3.5 lg:py-10 text-center space-y-2 phone-landscape:space-y-1.5 lg:space-y-4 ${mutedSurface} phone-landscape:bg-transparent lg:bg-transparent`}
@@ -507,9 +601,11 @@ export function ExportScorecardSection({
                 </span>
               </div>
 
-              <div className={`pt-1 phone-landscape:pt-0.5 text-xs phone-landscape:text-[11px] font-medium tabular-nums ${subtleText}`}>
-                {m.date || 'Match Day'} · {m.location.trim() || '—'}
-              </div>
+              <InlineMeta
+                parts={[m.date || 'Match Day', m.location.trim() || '—']}
+                align="center"
+                className={`pt-1 phone-landscape:pt-0.5 text-xs phone-landscape:text-[11px] font-medium tabular-nums ${subtleText}`}
+              />
             </div>
           )}
 
@@ -527,7 +623,7 @@ export function ExportScorecardSection({
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Practice · Not logged to JTT</span>
+                  <span className="truncate">Matchplay · Not logged to JTT</span>
                 </div>
                 <button
                   type="button"
@@ -585,13 +681,98 @@ export function ExportScorecardSection({
       </aside>
 
       {/* LEFT COLS: COURT SCORING SHEET */}
-      <section className="phone-landscape:col-span-7 phone-landscape:order-1 lg:col-span-8 lg:order-1 flex flex-col min-w-0">
+      <section
+        onTouchStart={handleScorecardTouchStart}
+        onTouchEnd={handleScorecardTouchEnd}
+        onTouchCancel={handleScorecardTouchCancel}
+        className="phone-landscape:col-span-7 phone-landscape:order-1 lg:col-span-8 lg:order-1 flex flex-col min-w-0"
+      >
         {isPractice ? (
-          <div className={`px-4 md:px-6 xl:px-8 py-3 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 ${borderLineClass}`}>
-            <h2 className="text-sm font-black tracking-tight">Group Matchplay Scores</h2>
-            <span className={`text-xs font-semibold ${subtleText}`}>
-              Tap any match for tiebreaks
-            </span>
+          <div className={`border-b shrink-0 ${borderLineClass}`}>
+            <div className="px-4 md:px-6 xl:px-8 py-2.5 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-black tracking-tight">Group Scores</h2>
+              <span className={`text-xs font-semibold shrink-0 ${subtleText}`}>
+                Tap match for tiebreaks
+              </span>
+            </div>
+            {practiceHasPools && practicePoolNames.length > 1 && (
+              <div className="relative px-4 md:px-6 xl:px-8" data-swipe-ignore="true">
+                <div
+                  ref={groupStripRef}
+                  role="tablist"
+                  aria-label="Filter scorecard by group"
+                  className="flex items-center gap-4 overflow-x-auto no-scrollbar pr-8"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeGroupFilter === 'all'}
+                    onClick={() => setSelectedGroupFilter('all')}
+                    className={`relative py-2 text-xs font-extrabold whitespace-nowrap shrink-0 transition ${
+                      activeGroupFilter === 'all'
+                        ? ''
+                        : isDarkMode
+                          ? 'text-slate-400 hover:text-slate-200'
+                          : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                    style={
+                      activeGroupFilter === 'all'
+                        ? { color: isDarkMode ? theme.accent400 : theme.dark900 }
+                        : undefined
+                    }
+                  >
+                    All Groups
+                    {activeGroupFilter === 'all' && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full"
+                        style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                      />
+                    )}
+                  </button>
+                  {practicePoolNames.map((groupName) => {
+                    const display = groupName.replace(/^Pool\s+/i, 'Group ');
+                    const active = activeGroupFilter === groupName;
+                    return (
+                      <button
+                        key={groupName}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSelectedGroupFilter(groupName)}
+                        className={`relative py-2 text-xs font-extrabold whitespace-nowrap shrink-0 transition ${
+                          active
+                            ? ''
+                            : isDarkMode
+                              ? 'text-slate-400 hover:text-slate-200'
+                              : 'text-slate-500 hover:text-slate-900'
+                        }`}
+                        style={
+                          active
+                            ? { color: isDarkMode ? theme.accent400 : theme.dark900 }
+                            : undefined
+                        }
+                      >
+                        {display}
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-x-0 bottom-0 h-[2.5px] rounded-full"
+                            style={{ backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute right-0 top-0 bottom-0 w-10 bg-gradient-to-l ${
+                    isDarkMode ? 'from-[#0F1B2E] lg:from-[#0B1424]' : 'from-white'
+                  } to-transparent`}
+                />
+              </div>
+            )}
           </div>
         ) : (
           <div className={`hidden lg:flex px-6 xl:px-8 py-4 border-b items-center justify-between gap-2 shrink-0 ${borderLineClass}`}>
@@ -606,7 +787,9 @@ export function ExportScorecardSection({
           {isPractice && practiceStats ? (
             practiceHasPools ? (
               <>
-                {practiceStats.pools.map((pool) => {
+                {practiceStats.pools
+                  .filter((pool) => activeGroupFilter === 'all' || pool.poolName === activeGroupFilter)
+                  .map((pool) => {
                   const poolCourtsOrdered = PRACTICE_ROUND_SLOTS.flatMap(
                     (slot) => pool.courtsByRound[slot] || []
                   );
@@ -620,12 +803,9 @@ export function ExportScorecardSection({
                   return (
                     <div key={pool.poolName}>
                       <div
-                        className={`px-4 md:px-6 phone-landscape:px-3 xl:px-8 py-2.5 phone-landscape:py-1.5 border-b flex items-center justify-between gap-2 text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-[0.12em] ${borderLineClass} ${subtleText} ${mutedSurface}`}
+                        className={`px-4 md:px-6 phone-landscape:px-3 xl:px-8 py-2.5 phone-landscape:py-1.5 border-b text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-[0.12em] ${borderLineClass} ${subtleText} ${mutedSurface}`}
                       >
-                        <span className="truncate">{poolHeading}</span>
-                        <span className="tabular-nums shrink-0">
-                          {pool.completedMatches}/{pool.totalMatches} Done
-                        </span>
+                        <span className="truncate block">{poolHeading}</span>
                       </div>
 
                       <div className={`divide-y ${dividerClass}`}>
@@ -716,7 +896,7 @@ export function ExportScorecardSection({
                     </div>
                   );
                 })}
-                {(() => {
+                {activeGroupFilter === 'all' && (() => {
                   const unpooledCourts = activeTeam.courts.filter((c) => !c.poolName?.trim());
                   if (unpooledCourts.length === 0) return null;
                   return (
@@ -750,19 +930,12 @@ export function ExportScorecardSection({
                   const byes = getPracticePoolByes(activeTeam, pool.poolName, slot);
                   byes.forEach((b) => roundByes.push(`${b.name} (${pool.poolName})`));
                 });
-                const completedInRound = slotCourts.filter(
-                  (c) => !c.isDefaulted && c.ourScore.trim() && c.oppScore.trim()
-                ).length;
-
                 return (
                   <div key={slot}>
                     <div
-                      className={`px-4 md:px-6 phone-landscape:px-3 xl:px-8 py-2.5 phone-landscape:py-1.5 border-b flex items-center justify-between gap-2 text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-[0.12em] ${borderLineClass} ${subtleText} ${mutedSurface}`}
+                      className={`px-4 md:px-6 phone-landscape:px-3 xl:px-8 py-2.5 phone-landscape:py-1.5 border-b text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-[0.12em] ${borderLineClass} ${subtleText} ${mutedSurface}`}
                     >
                       <span>{stamp}</span>
-                      <span className="tabular-nums shrink-0">
-                        {completedInRound}/{slotCourts.length} Done
-                      </span>
                     </div>
                     <div className={`divide-y ${dividerClass}`}>
                       {slotCourts.map((c) =>
@@ -825,7 +998,7 @@ export function ExportScorecardSection({
                 }`}
               >
                 <Sparkles className="w-4 h-4 shrink-0" />
-                <span className="truncate">Practice Mode — not logged to JTT</span>
+                <span className="truncate">Matchplay · Not logged to JTT</span>
               </div>
               <button
                 type="button"
@@ -870,6 +1043,18 @@ export function ExportScorecardSection({
           )}
         </div>
       </section>
+
+      {isPractice && isSheetsModalOpen && (
+        <MatchplayPrintSheetsModal
+          activeTeam={activeTeam}
+          subs={subs}
+          initialGroupFilter={activeGroupFilter}
+          onClose={() => setIsSheetsModalOpen(false)}
+          showToast={showToast}
+          isDarkMode={isDarkMode}
+          ui={ui}
+        />
+      )}
     </div>
   );
 }

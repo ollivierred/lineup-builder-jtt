@@ -278,7 +278,7 @@ export function SettingsTemplatesSection({
                 </h3>
                 <p className={`text-xs leading-snug ${rowMetaTone}`}>
                   {settingsTemplateTab === 'availability'
-                    ? 'Follows Matchplay Details (Session, Location, Warmup & R1–R3)'
+                    ? 'Follows Matchplay Details (Session, Location & Time)'
                     : settingsTemplateTab === 'followup'
                       ? 'Reminder message for pending Matchplay players'
                       : 'Outgoing group & court text for parents and players'}

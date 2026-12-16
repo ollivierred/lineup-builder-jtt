@@ -72,7 +72,7 @@ export function ResetWeekModal({
 
   const alreadyLoggedMessage = (() => {
     if (allSelectedPractice) {
-      return 'Practice Mode — clears courts & roll call without logging to JTT history.';
+      return 'Matchplay — clears courts & roll call without logging to JTT history.';
     }
     if (selectedLoggedEntries.length === 1) {
       return `${formatLoggedAttribution(selectedLoggedEntries[0].entry, currentUserUid)} — safe to reset.`;
@@ -104,7 +104,7 @@ export function ResetWeekModal({
         : willLoadNext
           ? 'Reset & Load Next'
           : allSelectedPractice
-            ? 'Clear Practice'
+            ? 'Clear Matchplay'
             : 'Reset';
 
   const usePrimaryConfirm = willLog || willLoadNext;
@@ -126,11 +126,11 @@ export function ResetWeekModal({
         <div className="flex items-start justify-between gap-2">
           <div>
             <h2 id="reset-modal-title" className="text-lg font-black tracking-tight">
-              {allSelectedPractice ? 'Reset Practice' : 'Reset'}
+              {allSelectedPractice ? 'Reset Matchplay' : 'Reset'}
             </h2>
             <p className={`text-xs sm:text-sm mt-0.5 leading-snug ${subtleText}`}>
               {allSelectedPractice
-                ? 'Clear courts, practice scores & roll call for your next session.'
+                ? 'Clear courts, matchplay scores & roll call for your next session.'
                 : 'Log results, reset courts & roll call, and prep next week.'}
             </p>
           </div>
@@ -289,11 +289,11 @@ export function ResetWeekModal({
         {/* STEP 3: CLEAR SUMMARY */}
         <div className={`rounded-2xl border p-3.5 text-xs space-y-1 ${borderLineClass} ${mutedSurface}`}>
           <div className="font-extrabold text-[13px]">
-            {allSelectedPractice ? 'Resets for the next practice:' : 'Resets for the new week:'}
+            {allSelectedPractice ? 'Resets for the next session:' : 'Resets for the new week:'}
           </div>
           <p className={`leading-relaxed ${subtleText}`}>
             {allSelectedPractice
-              ? 'Keeps all club players, sets Pending, closes RSVP links, resets 2D + 2S courts, and clears scores & session details.'
+              ? 'Keeps all club players, sets Pending, closes RSVP links, resets courts, and clears scores & session details.'
               : `Sets roster Pending, closes RSVP links, resets 2D + 2S courts, and clears scores${
                   willLoadNext ? ' — then loads your next match.' : ' and match details.'
                 }`}
