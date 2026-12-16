@@ -162,6 +162,11 @@ const parseRsvpPollDoc = (pollId: string, raw: Record<string, unknown>): RsvpPol
     ? raw.playerIds.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, 100)
     : players.map((p) => p.id);
 
+  const startTime = typeof raw.startTime === 'string' ? clampStr(raw.startTime, 40) : undefined;
+  const endTime = typeof raw.endTime === 'string' ? clampStr(raw.endTime, 40) : undefined;
+  const roundCount =
+    raw.roundCount === 1 || raw.roundCount === 2 || raw.roundCount === 3 ? raw.roundCount : undefined;
+
   return {
     id: pollId,
     ownerId: typeof raw.ownerId === 'string' ? raw.ownerId : '',
@@ -174,6 +179,9 @@ const parseRsvpPollDoc = (pollId: string, raw: Record<string, unknown>): RsvpPol
     checkInTime: typeof raw.checkInTime === 'string' ? raw.checkInTime : '',
     doublesTime: typeof raw.doublesTime === 'string' ? raw.doublesTime : '',
     singlesTime: typeof raw.singlesTime === 'string' ? raw.singlesTime : '',
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
+    ...(roundCount !== undefined ? { roundCount } : {}),
     players,
     playerIds,
     isOpen: raw.isOpen !== false
@@ -211,6 +219,11 @@ export async function createRsvpPoll(
   const teamName = clampStr(team.name.trim(), 120) || 'My JTT Team';
   const homeAway = m.homeAway === 'Away' ? 'Away' : 'Home';
 
+  const startTime = typeof m.startTime === 'string' ? clampStr(m.startTime, 40) : undefined;
+  const endTime = typeof m.endTime === 'string' ? clampStr(m.endTime, 40) : undefined;
+  const roundCount =
+    m.roundCount === 1 || m.roundCount === 2 || m.roundCount === 3 ? m.roundCount : undefined;
+
   const payload = {
     id: pollId,
     ownerId: workspaceOwnerId,
@@ -223,6 +236,9 @@ export async function createRsvpPoll(
     checkInTime: clampStr(m.checkInTime, 40),
     doublesTime: clampStr(m.doublesTime, 40),
     singlesTime: clampStr(m.singlesTime, 40),
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
+    ...(roundCount !== undefined ? { roundCount } : {}),
     players,
     playerIds,
     isOpen: true,
@@ -249,6 +265,9 @@ export async function createRsvpPoll(
     checkInTime: payload.checkInTime,
     doublesTime: payload.doublesTime,
     singlesTime: payload.singlesTime,
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
+    ...(roundCount !== undefined ? { roundCount } : {}),
     players,
     playerIds,
     isOpen: true
@@ -265,6 +284,10 @@ export async function syncRsvpPollMetadata(
   const path = `rsvpPolls/${pollId}`;
   const { players, playerIds } = buildRsvpPollPlayers(team);
   const m = team.matchInfo;
+  const startTime = typeof m.startTime === 'string' ? clampStr(m.startTime, 40) : undefined;
+  const endTime = typeof m.endTime === 'string' ? clampStr(m.endTime, 40) : undefined;
+  const roundCount =
+    m.roundCount === 1 || m.roundCount === 2 || m.roundCount === 3 ? m.roundCount : undefined;
 
   const patch: Record<string, unknown> = {
     teamName: clampStr(team.name.trim(), 120) || 'My JTT Team',
@@ -275,6 +298,9 @@ export async function syncRsvpPollMetadata(
     checkInTime: clampStr(m.checkInTime, 40),
     doublesTime: clampStr(m.doublesTime, 40),
     singlesTime: clampStr(m.singlesTime, 40),
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
+    ...(roundCount !== undefined ? { roundCount } : {}),
     players,
     playerIds,
     updatedByUid: actorUid,

@@ -2816,23 +2816,30 @@ export default function App() {
         {isRsvpPreviewOpen && activeTeam.rsvpPollId && (
           <ParentRsvpPage
             pollId={activeTeam.rsvpPollId}
-            previewPoll={
-              activeRsvpPoll || {
-                id: activeTeam.rsvpPollId,
-                ownerId: effectiveWorkspaceOwnerId || '',
-                teamId: activeTeam.id,
-                teamName: activeTeam.name,
-                date: activeTeam.matchInfo.date,
-                opponent: activeTeam.matchInfo.opponent,
-                location: activeTeam.matchInfo.location,
-                homeAway: activeTeam.matchInfo.homeAway,
-                checkInTime: activeTeam.matchInfo.checkInTime,
-                doublesTime: activeTeam.matchInfo.doublesTime,
-                singlesTime: activeTeam.matchInfo.singlesTime,
-                ...buildRsvpPollPlayers(activeTeam),
-                isOpen: true
-              }
-            }
+            previewPoll={{
+              id: activeTeam.rsvpPollId,
+              ownerId: effectiveWorkspaceOwnerId || activeRsvpPoll?.ownerId || '',
+              teamId: activeTeam.id,
+              teamName: activeTeam.name,
+              date: activeTeam.matchInfo.date,
+              opponent: activeTeam.matchInfo.opponent,
+              location: activeTeam.matchInfo.location,
+              homeAway: activeTeam.matchInfo.homeAway,
+              checkInTime: activeTeam.matchInfo.checkInTime,
+              doublesTime: activeTeam.matchInfo.doublesTime,
+              singlesTime: activeTeam.matchInfo.singlesTime,
+              ...(activeTeam.matchInfo.startTime !== undefined
+                ? { startTime: activeTeam.matchInfo.startTime }
+                : {}),
+              ...(activeTeam.matchInfo.endTime !== undefined
+                ? { endTime: activeTeam.matchInfo.endTime }
+                : {}),
+              ...(activeTeam.matchInfo.roundCount !== undefined
+                ? { roundCount: activeTeam.matchInfo.roundCount }
+                : {}),
+              ...buildRsvpPollPlayers(activeTeam),
+              isOpen: activeRsvpPoll ? activeRsvpPoll.isOpen : true
+            }}
             onClosePreview={() => setIsRsvpPreviewOpen(false)}
           />
         )}

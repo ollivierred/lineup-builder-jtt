@@ -46,6 +46,9 @@ export interface RsvpPoll {
   checkInTime: string;
   doublesTime: string;
   singlesTime: string;
+  startTime?: string;
+  endTime?: string;
+  roundCount?: number;
   players: RsvpPollPlayer[];
   playerIds: string[];
   isOpen: boolean;

@@ -104,6 +104,9 @@ export function useRsvpPolls({
             checkInTime: poll.checkInTime,
             doublesTime: poll.doublesTime,
             singlesTime: poll.singlesTime,
+            startTime: poll.startTime || '',
+            endTime: poll.endTime || '',
+            roundCount: poll.roundCount ?? null,
             players: poll.players
           });
         }
@@ -346,6 +349,9 @@ export function useRsvpPolls({
         checkInTime: activeTeam.matchInfo.checkInTime,
         doublesTime: activeTeam.matchInfo.doublesTime,
         singlesTime: activeTeam.matchInfo.singlesTime,
+        startTime: activeTeam.matchInfo.startTime || '',
+        endTime: activeTeam.matchInfo.endTime || '',
+        roundCount: activeTeam.matchInfo.roundCount ?? null,
         players: buildRsvpPollPlayers(activeTeam).players
       })
     : '';

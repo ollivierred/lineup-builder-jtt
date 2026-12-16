@@ -216,7 +216,7 @@ service cloud.firestore {
     function isValidRsvpPoll(data, pollId) {
       return data is map
         && data.keys().hasAll(['id', 'ownerId', 'teamId', 'teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'teamId', 'teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'teamId', 'teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'startTime', 'endTime', 'roundCount', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'createdAt', 'updatedAt'])
         && isValidPollToken(data.id)
         && data.id == pollId
         && isValidId(data.ownerId)
@@ -229,6 +229,9 @@ service cloud.firestore {
         && data.checkInTime is string && data.checkInTime.size() <= 40
         && data.doublesTime is string && data.doublesTime.size() <= 40
         && data.singlesTime is string && data.singlesTime.size() <= 40
+        && (!('startTime' in data) || (data.startTime is string && data.startTime.size() <= 40))
+        && (!('endTime' in data) || (data.endTime is string && data.endTime.size() <= 40))
+        && (!('roundCount' in data) || (data.roundCount is int && data.roundCount >= 1 && data.roundCount <= 3))
         && isBoundedMapList(data.players, 100)
         && isBoundedIdList(data.playerIds, 100)
         && data.isOpen is bool
@@ -614,7 +617,7 @@ service cloud.firestore {
         && incoming().teamId == existing().teamId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'updatedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['teamName', 'date', 'opponent', 'location', 'homeAway', 'checkInTime', 'doublesTime', 'singlesTime', 'startTime', 'endTime', 'roundCount', 'players', 'playerIds', 'isOpen', 'updatedByUid', 'updatedAt'])
         && isWorkspaceOwner(existing().ownerId);
 
       allow delete: if isVerified()

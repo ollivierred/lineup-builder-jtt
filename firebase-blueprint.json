@@ -337,6 +337,20 @@
           "maxLength": 40,
           "description": "2nd hour / singles start time."
         },
+        "startTime": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional Matchplay session start time."
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional Matchplay session end time."
+        },
+        "roundCount": {
+          "type": "number",
+          "description": "Optional Matchplay round count (integer 1..3)."
+        },
         "players": {
           "type": "array",
           "description": "Bounded list (max 100) of non-PII player objects ({ id, name }) for selection on the RSVP form."
