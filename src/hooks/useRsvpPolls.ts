@@ -66,6 +66,9 @@ export function useRsvpPolls({
 
   const rsvpActivityRef = useRef<RsvpActivityItem[]>(rsvpActivity);
   rsvpActivityRef.current = rsvpActivity;
+  const processedRsvpEventIdsRef = useRef<Set<string>>(
+    new Set(rsvpActivity.map((item) => item.id))
+  );
   const lastRsvpMetaSigRef = useRef<string>('');
   const rsvpMetaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -258,10 +261,19 @@ export function useRsvpPolls({
         });
 
         if (newEvents.length > 0) {
-          const existingIds = new Set(rsvpActivityRef.current.map((item) => item.id));
+          const existingIds = new Set([
+            ...rsvpActivityRef.current.map((item) => item.id),
+            ...Array.from(processedRsvpEventIdsRef.current)
+          ]);
           const freshEvents = newEvents.filter((item) => !existingIds.has(item.id));
           if (freshEvents.length > 0) {
-            setRsvpActivity((prev) => [...freshEvents.slice().reverse(), ...prev].slice(0, 25));
+            freshEvents.forEach((item) => processedRsvpEventIdsRef.current.add(item.id));
+            setRsvpActivity((prev) => {
+              const prevIds = new Set(prev.map((item) => item.id));
+              const uniqueFresh = freshEvents.filter((item) => !prevIds.has(item.id));
+              if (uniqueFresh.length === 0) return prev;
+              return [...uniqueFresh.slice().reverse(), ...prev].slice(0, 25);
+            });
 
             const dropEvent = freshEvents.find((e) => e.kind === 'drop');
             const primaryEvent = dropEvent || freshEvents[freshEvents.length - 1];
@@ -273,11 +285,19 @@ export function useRsvpPolls({
               {
                 label: primaryEvent.targetStep === 2 ? 'Lineup' : 'View',
                 onClick: () => {
-                  setAppState((prev) =>
-                    prev.teams.some((t) => t.id === primaryEvent.teamId)
-                      ? { ...prev, activeTeamId: primaryEvent.teamId }
-                      : prev
-                  );
+                  setAppState((prev) => {
+                    if (primaryEvent.teamId === CLUB_PRACTICE_TEAM_ID) {
+                      return prev.practiceMode ? prev : { ...prev, practiceMode: true };
+                    }
+                    if (prev.teams.some((t) => t.id === primaryEvent.teamId)) {
+                      return {
+                        ...prev,
+                        practiceMode: false,
+                        activeTeamId: primaryEvent.teamId
+                      };
+                    }
+                    return prev;
+                  });
                   if (primaryEvent.checkInSubTab) setCheckInSubTab(primaryEvent.checkInSubTab);
                   setCurrentStep(primaryEvent.targetStep);
                 }

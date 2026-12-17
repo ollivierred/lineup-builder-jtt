@@ -170,8 +170,8 @@ self.addEventListener('push', (event) => {
       body,
       tag,
       renotify: true,
-      icon: './icons/icon-192.png',
-      badge: './icons/icon-192.png',
+      icon: './pwa-192x192.png',
+      badge: './pwa-192x192.png',
       data: {
         teamId: data.teamId || '',
         step: parsedStep,

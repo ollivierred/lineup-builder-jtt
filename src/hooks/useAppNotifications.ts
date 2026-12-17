@@ -20,20 +20,25 @@ import {
   hasSentUrgentReminderToday,
   markUrgentReminderSentToday,
   readNotificationPrefs,
+  readSeenNotificationIds,
   requestBrowserNotificationPermission,
   sendLocalPushNotification,
   writeNotificationPrefs,
+  writeSeenNotificationIds,
   type NotificationPrefs,
   type NotificationSupportInfo,
   type RsvpActivityItem
 } from '../utils/notifications';
+import { hasAssignedMatchplayPlayers } from '../utils/practicePools';
+import { CLUB_PRACTICE_TEAM_ID } from '../utils/storage';
 import {
   computeScorecardTotals,
   findRecentMatchLoggedByOtherCoach,
   formatShortLoggedAge,
   getPlayerPhones,
   getShortCoachName,
-  getTeamCoverageMetrics
+  getTeamCoverageMetrics,
+  isTeamInPracticeMode
 } from '../utils/teamHelpers';
 import { useAppUpdate } from './useAppUpdate';
 import { loadPushMessaging, type ToastAction } from './useCloudSync';
@@ -117,7 +122,9 @@ export function useAppNotifications({
   } = useAppUpdate();
 
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [seenNotificationIds, setSeenNotificationIds] = useState<Set<string>>(() => new Set());
+  const [seenNotificationIds, setSeenNotificationIds] = useState<Set<string>>(() =>
+    readSeenNotificationIds()
+  );
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() =>
     readNotificationPrefs()
   );
@@ -137,6 +144,10 @@ export function useAppNotifications({
   useEffect(() => {
     writeNotificationPrefs(notificationPrefs);
   }, [notificationPrefs]);
+
+  useEffect(() => {
+    writeSeenNotificationIds(seenNotificationIds);
+  }, [seenNotificationIds]);
 
   useEffect(() => {
     const syncSupport = () => setNotificationSupport(getNotificationSupportInfo());
@@ -201,9 +212,25 @@ export function useAppNotifications({
       : []
     : appState.teams;
 
+  const navigateToNotificationTeam = (teamId: string) => {
+    if (teamId === CLUB_PRACTICE_TEAM_ID) {
+      setAppState((prev) => (prev.practiceMode ? prev : { ...prev, practiceMode: true }));
+      return;
+    }
+    if (appStateRef.current.teams.some((t) => t.id === teamId)) {
+      setAppState((prev) => ({
+        ...prev,
+        practiceMode: false,
+        activeTeamId: teamId
+      }));
+      selectTeam(teamId);
+    }
+  };
+
   const teamNotificationStats = notificationTeams.map((t) => {
     const isOffseason = t.seasonStatus === 'offseason';
-    const isPractice = t.seasonStatus === 'practice';
+    const isPractice = isTeamInPracticeMode(t);
+    const practiceHasLineup = isPractice ? hasAssignedMatchplayPlayers(t) : true;
     const cov = getTeamCoverageMetrics(t);
     const tScoreTotals = computeScorecardTotals(t);
     const matchHasPassed = hasMatchTimePassed(t.matchInfo, currentNow);
@@ -217,7 +244,13 @@ export function useAppNotifications({
       matchHasPassed &&
       !sessionLoggedTeamIds.has(t.id) &&
       (tScoreTotals.hasAnyScore || isAwayReady);
-    const isShortPlayers = !isOffseason && cov.isRosterShortPotential;
+    const isShortPlayers = isOffseason
+      ? false
+      : isPractice
+        ? t.players.length > 0 && cov.inCount + cov.pendingCount < 2
+        : cov.isRosterShortPotential;
+    const playableMinPlayers = isPractice ? 2 : cov.playableMinPlayers;
+    const openSlots = isOffseason || (isPractice && !practiceHasLineup) ? 0 : cov.openSlots;
     const missingPhoneCount = isOffseason
       ? 0
       : t.players.filter((p) => p.status !== 'out' && getPlayerPhones(p).length === 0).length;
@@ -227,9 +260,9 @@ export function useAppNotifications({
       inCount: cov.inCount,
       pendingCount: isOffseason ? 0 : cov.pendingCount,
       totalSlots: cov.totalSlots,
-      playableMinPlayers: cov.playableMinPlayers,
+      playableMinPlayers,
       filledSlots: cov.filledSlots,
-      openSlots: isOffseason ? 0 : cov.openSlots,
+      openSlots,
       isUnlogged,
       isShortPlayers,
       missingPhoneCount
@@ -258,44 +291,6 @@ export function useAppNotifications({
           .sort()
           .join('|')}`
       : '';
-
-  useEffect(() => {
-    setSeenNotificationIds((prev) => {
-      let changed = false;
-      const next = new Set(prev);
-      if (requestedOutgoingInvites.length === 0 && next.has('co-coach-approvals')) {
-        next.delete('co-coach-approvals');
-        changed = true;
-      }
-      if (pendingIncomingInvites.length === 0 && next.has('co-coach-invites')) {
-        next.delete('co-coach-invites');
-        changed = true;
-      }
-      if (unloggedTeamStats.length === 0 && next.has('unlogged-matches')) {
-        next.delete('unlogged-matches');
-        changed = true;
-      }
-      if (shortfallTeamStats.length === 0 && next.has('roster-shortfall')) {
-        next.delete('roster-shortfall');
-        changed = true;
-      }
-      if (otherCoachLoggedTeams.length === 0) {
-        for (const id of Array.from(next)) {
-          if (id.startsWith('coach-logged:')) {
-            next.delete(id);
-            changed = true;
-          }
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [
-    requestedOutgoingInvites.length,
-    pendingIncomingInvites.length,
-    unloggedTeamStats.length,
-    shortfallTeamStats.length,
-    otherCoachLoggedTeams.length
-  ]);
 
   const totalDeletedMatches = isPracticeMode
     ? 0
@@ -442,7 +437,7 @@ export function useAppNotifications({
       actionLabel: 'Review & Log',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(firstUnlogged.team.id);
+        navigateToNotificationTeam(firstUnlogged.team.id);
         setExportSubTab('scorecard');
         navigateStep(3);
       }
@@ -471,7 +466,7 @@ export function useAppNotifications({
       actionLabel: 'View History',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(firstLogged.team.id);
+        navigateToNotificationTeam(firstLogged.team.id);
         setExportSubTab('history');
         navigateStep(3);
       }
@@ -496,7 +491,7 @@ export function useAppNotifications({
       actionLabel: isWorkspaceOwner ? 'Open Check-In' : 'View Roster',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(firstShort.team.id);
+        navigateToNotificationTeam(firstShort.team.id);
         if (isWorkspaceOwner) {
           setCheckInSubTab('players');
           navigateStep(1);
@@ -530,7 +525,7 @@ export function useAppNotifications({
       actionLabel: 'Fill Lineup',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(first.team.id);
+        navigateToNotificationTeam(first.team.id);
         navigateStep(2);
       }
     });
@@ -561,7 +556,7 @@ export function useAppNotifications({
       actionLabel: 'Follow Up',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(first.team.id);
+        navigateToNotificationTeam(first.team.id);
         setCheckInSubTab('messages');
         setCheckInTextMode('followup');
         navigateStep(1);
@@ -586,7 +581,7 @@ export function useAppNotifications({
       actionLabel: 'Review & Reset',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(first.team.id);
+        navigateToNotificationTeam(first.team.id);
         navigateStep(0);
       }
     });
@@ -610,7 +605,7 @@ export function useAppNotifications({
       actionLabel: 'Open Lineup',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(firstOpen.team.id);
+        navigateToNotificationTeam(firstOpen.team.id);
         navigateStep(2);
       }
     });
@@ -631,7 +626,7 @@ export function useAppNotifications({
       actionLabel: 'Follow Up',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(firstPending.team.id);
+        navigateToNotificationTeam(firstPending.team.id);
         setCheckInSubTab('messages');
         setCheckInTextMode('followup');
         navigateStep(1);
@@ -653,7 +648,7 @@ export function useAppNotifications({
       actionLabel: 'Add Phones',
       onAction: () => {
         setIsNotificationsOpen(false);
-        selectTeam(firstMissing.team.id);
+        navigateToNotificationTeam(firstMissing.team.id);
         openSettingsModal('roster');
       }
     });
@@ -688,19 +683,118 @@ export function useAppNotifications({
     });
   }
 
+  const activePrioritySeenKeys: string[] = [];
+  if (!isOnline) activePrioritySeenKeys.push('offline-mode');
+  if (isWorkspaceOwner && requestedOutgoingInvites.length > 0) {
+    activePrioritySeenKeys.push(
+      `co-coach-approvals:${requestedOutgoingInvites
+        .map((i) => i.id || i.coachEmail)
+        .sort()
+        .join('|')}`
+    );
+  }
+  if (pendingIncomingInvites.length > 0) {
+    activePrioritySeenKeys.push(
+      `co-coach-invites:${pendingIncomingInvites
+        .map((i) => i.id || i.ownerName)
+        .sort()
+        .join('|')}`
+    );
+  }
+  if (unloggedTeamStats.length > 0) {
+    activePrioritySeenKeys.push(
+      `unlogged-matches:${unloggedTeamStats
+        .map((s) => `${s.team.id}:${s.team.matchInfo.date}`)
+        .sort()
+        .join('|')}`
+    );
+  }
+  if (otherCoachLoggedSeenId) {
+    activePrioritySeenKeys.push(otherCoachLoggedSeenId);
+  }
+  if (shortfallTeamStats.length > 0) {
+    activePrioritySeenKeys.push(
+      `roster-shortfall:${shortfallTeamStats
+        .map((s) => `${s.team.id}:${s.team.matchInfo.date}`)
+        .sort()
+        .join('|')}`
+    );
+  }
+  if (urgentOpenSpotTeams.length > 0) {
+    activePrioritySeenKeys.push(
+      `urgent-open-lineup:${urgentOpenSpotTeams
+        .map((s) => `${s.team.id}:${s.team.matchInfo.date}`)
+        .sort()
+        .join('|')}`
+    );
+  }
+  if (isWorkspaceOwner && urgentPendingTeams.length > 0) {
+    activePrioritySeenKeys.push(
+      `urgent-pending-rsvps:${urgentPendingTeams
+        .map((s) => `${s.team.id}:${s.team.matchInfo.date}`)
+        .sort()
+        .join('|')}`
+    );
+  }
+  if (isWorkspaceOwner && pastDueTeams.length > 0) {
+    activePrioritySeenKeys.push(
+      `past-due-match:${pastDueTeams
+        .map((s) => `${s.team.id}:${s.team.matchInfo.date}`)
+        .sort()
+        .join('|')}`
+    );
+  }
+
+  const activePriorityKeysSig = activePrioritySeenKeys.join('||');
+
+  // Prune resolved seen keys once their alert category is no longer active
+  useEffect(() => {
+    const activePrefixes = new Set(activePrioritySeenKeys.map((k) => k.split(':')[0]));
+    const activeExact = new Set(activePrioritySeenKeys);
+    setSeenNotificationIds((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of Array.from(next)) {
+        const prefix = id.split(':')[0];
+        if (!activePrefixes.has(prefix) || (!activeExact.has(id) && id.includes(':'))) {
+          next.delete(id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePriorityKeysSig]);
+
+  // If new RSVPs or priority alerts arrive while the Notifications modal is open, mark them read immediately
+  useEffect(() => {
+    if (!isNotificationsOpen) return;
+    setRsvpActivity((prev) =>
+      prev.some((item) => item.unread) ? prev.map((item) => ({ ...item, unread: false })) : prev
+    );
+    if (activePrioritySeenKeys.length > 0) {
+      setSeenNotificationIds((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const key of activePrioritySeenKeys) {
+          if (!next.has(key)) {
+            next.add(key);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNotificationsOpen, activePriorityKeysSig, rsvpActivity.length]);
+
   const unreadRsvpActivityCount = rsvpActivity.filter((item) => item.unread).length;
+  const totalNotificationCount = appNotifications.length + rsvpActivity.length;
 
   const hasUnreadNotificationDot =
     updateAvailable ||
     unreadRsvpActivityCount > 0 ||
-    (!isOnline && !seenNotificationIds.has('offline-mode')) ||
-    (pendingIncomingInvites.length > 0 && !seenNotificationIds.has('co-coach-invites')) ||
-    (unloggedTeamStats.length > 0 && !seenNotificationIds.has('unlogged-matches')) ||
-    (otherCoachLoggedSeenId !== '' && !seenNotificationIds.has(otherCoachLoggedSeenId)) ||
-    (shortfallTeamStats.length > 0 && !seenNotificationIds.has('roster-shortfall')) ||
-    (urgentOpenSpotTeams.length > 0 && !seenNotificationIds.has('urgent-open-lineup')) ||
-    (isWorkspaceOwner && urgentPendingTeams.length > 0 && !seenNotificationIds.has('urgent-pending-rsvps')) ||
-    (isWorkspaceOwner && pastDueTeams.length > 0 && !seenNotificationIds.has('past-due-match'));
+    activePrioritySeenKeys.some((key) => !seenNotificationIds.has(key));
 
   const openNotificationsModal = () => {
     setIsNotificationsOpen(true);
@@ -710,14 +804,9 @@ export function useAppNotifications({
     );
     setSeenNotificationIds((prev) => {
       const next = new Set(prev);
-      if (!isOnline) next.add('offline-mode');
-      if (pendingIncomingInvites.length > 0) next.add('co-coach-invites');
-      if (unloggedTeamStats.length > 0) next.add('unlogged-matches');
-      if (otherCoachLoggedSeenId) next.add(otherCoachLoggedSeenId);
-      if (shortfallTeamStats.length > 0) next.add('roster-shortfall');
-      if (urgentOpenSpotTeams.length > 0) next.add('urgent-open-lineup');
-      if (urgentPendingTeams.length > 0) next.add('urgent-pending-rsvps');
-      if (pastDueTeams.length > 0) next.add('past-due-match');
+      for (const key of activePrioritySeenKeys) {
+        next.add(key);
+      }
       return next;
     });
   };
@@ -828,9 +917,7 @@ export function useAppNotifications({
 
   const handleOpenActivityItem = (item: RsvpActivityItem) => {
     setIsNotificationsOpen(false);
-    if (appState.teams.some((t) => t.id === item.teamId)) {
-      selectTeam(item.teamId);
-    }
+    navigateToNotificationTeam(item.teamId);
     if (!isWorkspaceOwner && item.targetStep === 1) {
       onOpenMatchDayInfo?.();
       return;
@@ -867,10 +954,14 @@ export function useAppNotifications({
         | { type?: string; teamId?: string; step?: StepId; checkInSubTab?: CheckInSubTab }
         | undefined;
       if (!data || data.type !== 'JTT_NOTIFICATION_CLICK') return;
-      if (data.teamId && appStateRef.current.teams.some((t) => t.id === data.teamId)) {
-        setAppState((prev) =>
-          prev.activeTeamId === data.teamId ? prev : { ...prev, activeTeamId: data.teamId! }
-        );
+      if (data.teamId === CLUB_PRACTICE_TEAM_ID) {
+        setAppState((prev) => (prev.practiceMode ? prev : { ...prev, practiceMode: true }));
+      } else if (data.teamId && appStateRef.current.teams.some((t) => t.id === data.teamId)) {
+        setAppState((prev) => ({
+          ...prev,
+          practiceMode: false,
+          activeTeamId: data.teamId!
+        }));
       }
       if (data.checkInSubTab) {
         setCheckInSubTab(data.checkInSubTab);
@@ -973,6 +1064,7 @@ export function useAppNotifications({
     isBackgroundPushReady,
     setIsBackgroundPushReady,
     appNotifications,
+    totalNotificationCount,
     hasUnreadNotificationDot,
     openNotificationsModal,
     handleEnablePushNotifications,

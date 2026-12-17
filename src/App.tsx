@@ -760,6 +760,7 @@ export default function App() {
     isBackgroundPushReady,
     setIsBackgroundPushReady,
     appNotifications,
+    totalNotificationCount,
     hasUnreadNotificationDot,
     openNotificationsModal,
     handleEnablePushNotifications,
@@ -1764,7 +1765,7 @@ export default function App() {
         isMatchDayPreview={isMatchDayPreview}
         onExitMatchDayMode={exitMatchDayMode}
         hasUnreadNotificationDot={hasUnreadNotificationDot}
-        notificationsCount={appNotifications.length}
+        notificationsCount={totalNotificationCount}
         openNotificationsModal={openNotificationsModal}
         openSettingsModal={openSettingsModal}
         isDarkMode={isDarkMode}
@@ -1890,8 +1891,8 @@ export default function App() {
                 type="button"
                 onClick={openNotificationsModal}
                 aria-label={
-                  hasUnreadNotificationDot
-                    ? `Notifications (${appNotifications.length} active)`
+                  totalNotificationCount > 0
+                    ? `Notifications (${totalNotificationCount} active)`
                     : 'Notifications'
                 }
                 className={`relative w-11 h-11 rounded-full border flex items-center justify-center transition active:scale-95 ${
@@ -2262,8 +2263,8 @@ export default function App() {
                 type="button"
                 onClick={openNotificationsModal}
                 aria-label={
-                  hasUnreadNotificationDot
-                    ? `Notifications (${appNotifications.length} active)`
+                  totalNotificationCount > 0
+                    ? `Notifications (${totalNotificationCount} active)`
                     : 'Notifications'
                 }
                 className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 ${
@@ -2655,6 +2656,7 @@ export default function App() {
             onSendTestNotification={() => {
               void handleSendTestNotification();
             }}
+            nowMs={currentNow.getTime()}
             onClose={() => setIsNotificationsOpen(false)}
             isDarkMode={isDarkMode}
             theme={theme}

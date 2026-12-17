@@ -34,6 +34,7 @@ interface NotificationsModalProps {
   onDisablePushNotifications: () => void;
   onUpdateNotificationPrefs: (patch: Partial<NotificationPrefs>) => void;
   onSendTestNotification: () => void;
+  nowMs?: number;
   onClose: () => void;
   isDarkMode: boolean;
   theme: AppTheme;
@@ -53,6 +54,7 @@ export function NotificationsModal({
   onDisablePushNotifications,
   onUpdateNotificationPrefs,
   onSendTestNotification,
+  nowMs,
   onClose,
   isDarkMode,
   theme,
@@ -209,7 +211,7 @@ export function NotificationsModal({
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold leading-snug truncate">{item.title}</h3>
               <span className={`text-[11px] font-semibold shrink-0 tabular-nums ${subtleText}`}>
-                {formatRelativeTime(item.timestamp)}
+                {formatRelativeTime(item.timestamp, nowMs ?? Date.now())}
               </span>
             </div>
             <p className={`text-xs mt-1 leading-relaxed break-words ${subtleText}`}>{item.message}</p>

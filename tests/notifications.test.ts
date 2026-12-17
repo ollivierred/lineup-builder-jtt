@@ -145,5 +145,20 @@ describe('notifications helpers', () => {
         new Date(2026, 11, 14, 10, 0)
       )
     ).toBe(false);
+
+    // Matchplay session uses explicit endTime (e.g. 3:00 - 5:00 PM) over legacy singlesTime
+    const matchplaySession = {
+      date: 'Sun, Dec 20',
+      checkInTime: '3:00 - 3:25 PM',
+      doublesTime: '3:25 PM',
+      singlesTime: '3:55 PM',
+      startTime: '3:00 PM',
+      endTime: '5:00 PM'
+    };
+    const mpEnd = getMatchEndDateTime(matchplaySession, new Date(2026, 11, 20, 12, 0));
+    expect(mpEnd?.getHours()).toBe(17);
+    expect(mpEnd?.getMinutes()).toBe(0);
+    expect(hasMatchTimePassed(matchplaySession, new Date(2026, 11, 20, 16, 59))).toBe(false);
+    expect(hasMatchTimePassed(matchplaySession, new Date(2026, 11, 20, 17, 0))).toBe(true);
   });
 });

@@ -3,8 +3,10 @@ import type { AvailabilityWindow, CheckInSubTab, MatchInfo, PlayerStatus, StepId
 export const NOTIFICATION_PREFS_KEY = 'jtt_notification_prefs_v1';
 export const RSVP_ACTIVITY_KEY = 'jtt_rsvp_activity_v1';
 export const URGENT_REMINDER_LOG_KEY = 'jtt_urgent_reminder_log_v1';
+export const SEEN_NOTIFICATIONS_KEY = 'jtt_seen_notifications_v1';
 
 const MAX_ACTIVITY_ITEMS = 25;
+const MAX_SEEN_NOTIFICATION_IDS = 60;
 
 export interface NotificationPrefs {
   enabled: boolean;
@@ -123,6 +125,31 @@ export const writeRsvpActivity = (items: RsvpActivityItem[]): void => {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(RSVP_ACTIVITY_KEY, JSON.stringify(items.slice(0, MAX_ACTIVITY_ITEMS)));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+export const readSeenNotificationIds = (): Set<string> => {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = window.localStorage.getItem(SEEN_NOTIFICATIONS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(-MAX_SEEN_NOTIFICATION_IDS)
+    );
+  } catch {
+    return new Set();
+  }
+};
+
+export const writeSeenNotificationIds = (ids: Set<string>): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const arr = Array.from(ids).slice(-MAX_SEEN_NOTIFICATION_IDS);
+    window.localStorage.setItem(SEEN_NOTIFICATIONS_KEY, JSON.stringify(arr));
   } catch {
     // Ignore storage errors
   }
@@ -396,12 +423,20 @@ const parseTimeFieldToEndMinutes = (raw: string, fallbackDurationMins: number): 
  * singles/doubles/check-in times (falling back to the end of the match day if no times are set).
  */
 export const getMatchEndDateTime = (
-  matchInfo: Pick<MatchInfo, 'date' | 'checkInTime' | 'doublesTime' | 'singlesTime'>,
+  matchInfo: Pick<
+    MatchInfo,
+    'date' | 'checkInTime' | 'doublesTime' | 'singlesTime' | 'startTime' | 'endTime'
+  >,
   referenceNow = new Date()
 ): Date | null => {
   const baseDate = parseMatchDateLocal(matchInfo.date, referenceNow);
   if (!baseDate) return null;
 
+  const explicitEnd = matchInfo.endTime ? parseTimeFieldToEndMinutes(matchInfo.endTime, 0) : null;
+  const explicitStartEnd =
+    explicitEnd === null && matchInfo.startTime
+      ? parseTimeFieldToEndMinutes(matchInfo.startTime, 120)
+      : null;
   const singlesEnd = parseTimeFieldToEndMinutes(matchInfo.singlesTime, 60);
   const doublesEnd = parseTimeFieldToEndMinutes(
     matchInfo.doublesTime,
@@ -409,8 +444,12 @@ export const getMatchEndDateTime = (
   );
 
   let endMinutes: number | null = null;
-  if (singlesEnd !== null || doublesEnd !== null) {
+  if (explicitEnd !== null) {
+    endMinutes = explicitEnd;
+  } else if (singlesEnd !== null || doublesEnd !== null) {
     endMinutes = Math.max(singlesEnd ?? -1, doublesEnd ?? -1);
+  } else if (explicitStartEnd !== null) {
+    endMinutes = explicitStartEnd;
   } else {
     endMinutes = parseTimeFieldToEndMinutes(matchInfo.checkInTime, 135);
   }
@@ -435,7 +474,10 @@ export const getMatchEndDateTime = (
  * Returns true only after the scheduled match day AND match times have passed.
  */
 export const hasMatchTimePassed = (
-  matchInfo: Pick<MatchInfo, 'date' | 'checkInTime' | 'doublesTime' | 'singlesTime'>,
+  matchInfo: Pick<
+    MatchInfo,
+    'date' | 'checkInTime' | 'doublesTime' | 'singlesTime' | 'startTime' | 'endTime'
+  >,
   referenceNow = new Date()
 ): boolean => {
   const endDate = getMatchEndDateTime(matchInfo, referenceNow);
