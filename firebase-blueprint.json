@@ -137,7 +137,7 @@
         "rsvpPollId": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "minLength": 20,
+          "minLength": 16,
           "maxLength": 64,
           "description": "Optional active parent RSVP poll token for the current week match."
         },
@@ -278,7 +278,7 @@
         "id": {
           "type": "string",
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "minLength": 20,
+          "minLength": 16,
           "maxLength": 64,
           "description": "High-entropy RSVP poll token matching the Firestore document ID."
         },

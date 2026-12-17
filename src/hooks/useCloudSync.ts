@@ -144,9 +144,13 @@ export function useCloudSync({
     };
   }, []);
 
+  const syncUserUid = cloudUser?.uid ?? null;
+  const syncUserEmail = cloudUser?.email ?? null;
+  const syncUserVerified = Boolean(cloudUser?.emailVerified);
+
   useEffect(() => {
     if (!isAuthReady) return;
-    if (!cloudUser || !canSyncCloud) {
+    if (!syncUserUid || !canSyncCloud) {
       cloudReadyRef.current = false;
       workspaceExistsRef.current = false;
       cloudTeamIdsRef.current = new Set();
@@ -159,13 +163,13 @@ export function useCloudSync({
       }
       return;
     }
-    if (!cloudUser.emailVerified) {
+    if (!syncUserVerified) {
       showToastRef.current('Please sign in with a verified Google account');
       return;
     }
 
-    const actorUid = cloudUser.uid;
-    const actorEmailLower = normalizeEmail(cloudUser.email);
+    const actorUid = syncUserUid;
+    const actorEmailLower = normalizeEmail(syncUserEmail);
     const targetOwnerId = activeWorkspaceOwnerId || actorUid;
     const targetIsOwner = targetOwnerId === actorUid;
     if (targetIsOwner && !canBootstrapOwnWorkspace) {
@@ -305,9 +309,9 @@ export function useCloudSync({
     isAuthReady,
     canSyncCloud,
     canBootstrapOwnWorkspace,
-    cloudUser?.uid,
-    cloudUser?.email,
-    cloudUser?.emailVerified,
+    syncUserUid,
+    syncUserEmail,
+    syncUserVerified,
     activeWorkspaceOwnerId,
     appStateRef,
     setAppState
@@ -357,7 +361,7 @@ export function useCloudSync({
       clearTimeout(cloudSyncTimerRef.current);
     }
 
-    const delay = forceImmediatePushRef.current ? 0 : 700;
+    const delay = forceImmediatePushRef.current ? 0 : 1200;
     forceImmediatePushRef.current = false;
     const actorUid = cloudUser.uid;
     const targetOwnerId = effectiveWorkspaceOwnerId;
@@ -399,7 +403,7 @@ export function useCloudSync({
       cloudSyncTimerRef.current = null;
       void runPush();
     }, delay);
-  }, [appState, appStateRef, cloudUser, effectiveWorkspaceOwnerId, isWorkspaceOwner]);
+  }, [appState, appStateRef, canSyncCloud, cloudUser, effectiveWorkspaceOwnerId, isWorkspaceOwner]);
 
   const ensureWorkspaceExistsInCloud = async (forceAll = false) => {
     if (!cloudUser || !effectiveWorkspaceOwnerId || workspaceExistsRef.current) return;

@@ -74,7 +74,7 @@ export function MatchHistoryEditDetailsView({
       <div className="px-3.5 py-4 space-y-4">
         <div className={`rounded-2xl p-4 space-y-3.5 ${groupCardBg}`}>
           <div>
-            <label className={`text-xs font-semibold block ${rowMetaTone}`}>Date</label>
+            <div className={`text-xs font-semibold block ${rowMetaTone}`}>Date</div>
             <MatchDatePicker
               value={draftDate}
               onChange={(nextDate) => setDraftDate(nextDate)}

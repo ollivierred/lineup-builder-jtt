@@ -55,11 +55,22 @@ export function PracticePoolsModal({
   ui
 }: PracticePoolsModalProps) {
   const { cardSurface, mutedSurface, subtleText, borderLineClass, btnProps } = ui;
-  const dialogRef = useDialogFocus(onClose);
   const scheduleLine = formatPracticeScheduleLine(activeTeam);
   const roundCount = getPracticeRoundTimes(activeTeam).roundCount;
   const [selectedStyle, setSelectedStyle] = useState<MatchplayPoolStyle>(defaultPoolStyle);
   const [targetGroupCount, setTargetGroupCount] = useState<number | null>(initialTargetGroupCount);
+  const [isDirty, setIsDirty] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const requestClose = () => {
+    if (isDirty && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
+
+  const dialogRef = useDialogFocus(requestClose);
 
   const [draftPlayers, setDraftPlayers] = useState<Player[]>(() => {
     const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
@@ -131,12 +142,14 @@ export function PracticePoolsModal({
   }, [inPlayers, poolNames]);
 
   const movePlayerToPool = (playerId: string, targetPool: string) => {
+    setIsDirty(true);
     setDraftPlayers((prev) =>
       prev.map((p) => (p.id === playerId ? { ...p, practicePool: targetPool } : p))
     );
   };
 
   const regroupPlayers = (mode: MatchplayPoolStyle, nextGroupCount: number | null) => {
+    setIsDirty(true);
     setExtraPools([]);
     setDraftPlayers((prev) =>
       assignSuggestedPracticePools(prev, mode, {
@@ -164,6 +177,7 @@ export function PracticePoolsModal({
     for (let i = 0; i < 12; i++) {
       const candidate = getPoolLetterName(i);
       if (!poolNames.includes(candidate)) {
+        setIsDirty(true);
         setExtraPools((prev) => [...prev, candidate]);
         return;
       }
@@ -171,6 +185,7 @@ export function PracticePoolsModal({
   };
 
   const togglePoolFormat = (poolName: string) => {
+    setIsDirty(true);
     setPoolFormats((prev) => {
       const current = prev[poolName] || defaultFormat;
       return {
@@ -190,7 +205,7 @@ export function PracticePoolsModal({
       aria-modal="true"
       aria-labelledby="practice-pools-title"
     >
-      <div className="fixed inset-0 hidden sm:block" onClick={onClose} />
+      <div aria-hidden="true" className="fixed inset-0 hidden sm:block" onClick={requestClose} />
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -215,13 +230,42 @@ export function PracticePoolsModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close groups setup"
             {...btnProps('secondary', 'icon')}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {confirmDiscard && (
+          <div
+            role="alert"
+            className={`px-5 py-2.5 border-b flex items-center justify-between gap-2 text-xs font-bold shrink-0 ${
+              isDarkMode
+                ? 'bg-amber-500/15 border-amber-400/30 text-amber-100'
+                : 'bg-amber-50 border-amber-200 text-amber-950'
+            }`}
+          >
+            <span>Discard unsaved group changes?</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="min-h-[36px] px-2.5 rounded-lg border border-current/25 font-extrabold"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[36px] px-2.5 rounded-lg bg-rose-600 text-white font-extrabold"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Quick Preset & Group Count Strip */}
         <div className={`px-5 py-3 border-b space-y-2.5 shrink-0 ${borderLineClass} ${mutedSurface}`}>

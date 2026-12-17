@@ -485,7 +485,7 @@ export function ExportHistorySection({
   const renderDrilldownShell = (content: ReactNode) => (
     <div
       className={`min-w-0 ${
-        isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-[#F4F6FA]'
+        isDarkMode ? 'lg:bg-surface-dark-deep' : 'lg:bg-surface-muted-light'
       }`}
     >
       <div className="w-full max-w-3xl mx-auto lg:py-6 lg:px-6">
@@ -759,7 +759,7 @@ export function ExportHistorySection({
     <>
       <div
         className={`lg:flex-1 min-w-0 flex flex-col ${
-          isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+          isDarkMode ? 'lg:bg-surface-dark-deep' : 'lg:bg-white'
         }`}
       >
         <div
@@ -1193,7 +1193,7 @@ export function ExportHistorySection({
           {/* RIGHT COLUMN: SEASON ROSTER SUMMARY (TAPPABLE FOR PLAYER MATCH LOG) */}
           <section
             className={`phone-landscape:col-span-5 lg:col-span-5 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3 phone-landscape:gap-2.5 ${cardSurface} ${
-              isDarkMode ? 'lg:bg-[#0F1B2E]/65' : 'lg:bg-[#F4F6FA]'
+              isDarkMode ? 'lg:bg-surface-dark/65' : 'lg:bg-surface-muted-light'
             }`}
           >
             <div className="shrink-0">

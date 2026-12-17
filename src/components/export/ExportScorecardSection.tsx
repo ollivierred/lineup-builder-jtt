@@ -390,15 +390,15 @@ export function ExportScorecardSection({
   return (
     <div
       className={`lg:flex-1 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden phone-landscape:overflow-clip grid grid-cols-1 phone-landscape:grid-cols-12 lg:grid-cols-12 ${cardSurface} ${
-        isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+        isDarkMode ? 'lg:bg-surface-dark-deep' : 'lg:bg-white'
       }`}
     >
       {/* RIGHT COLS: BROADCAST DESK / STICKY SCOREBOARD TOWER */}
       <aside
         className={`phone-landscape:col-span-5 phone-landscape:order-2 phone-landscape:border-l lg:col-span-4 lg:order-2 lg:border-l flex flex-col justify-between ${
           isDarkMode
-            ? 'phone-landscape:bg-[#0F1B2E]/85 phone-landscape:border-slate-800 lg:bg-[#0F1B2E] lg:border-slate-800 lg:text-white'
-            : 'phone-landscape:bg-[#F4F6FA] phone-landscape:border-slate-200 lg:bg-[#F4F6FA] lg:border-slate-200 lg:text-slate-900'
+            ? 'phone-landscape:bg-surface-dark/85 phone-landscape:border-slate-800 lg:bg-surface-dark lg:border-slate-800 lg:text-white'
+            : 'phone-landscape:bg-surface-muted-light phone-landscape:border-slate-200 lg:bg-surface-muted-light lg:border-slate-200 lg:text-slate-900'
         }`}
       >
         <div className="flex-1 phone-landscape:flex-none phone-landscape:sticky phone-landscape:top-0 flex flex-col justify-between phone-landscape:justify-start">
@@ -408,8 +408,8 @@ export function ExportScorecardSection({
               isPractice ? 'hidden phone-landscape:flex lg:flex' : 'flex'
             } px-4 md:px-6 phone-landscape:px-3 py-2.5 phone-landscape:py-2 lg:py-4 border-b items-center justify-between gap-2 shrink-0 ${borderLineClass} ${
               isDarkMode
-                ? 'bg-[#132238]/60 lg:bg-transparent lg:border-white/10'
-                : 'bg-[#F8FAFC] lg:bg-transparent lg:border-slate-200'
+                ? 'bg-surface-dark-elevated/60 lg:bg-transparent lg:border-white/10'
+                : 'bg-surface-subtle-light lg:bg-transparent lg:border-slate-200'
             }`}
           >
             <span
@@ -514,7 +514,7 @@ export function ExportScorecardSection({
                   <div
                     className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
                       isDarkMode
-                        ? 'bg-[#0B1424]/70 border-slate-800'
+                        ? 'bg-surface-dark-deep/70 border-slate-800'
                         : 'bg-white border-slate-200'
                     }`}
                   >
@@ -529,7 +529,7 @@ export function ExportScorecardSection({
                     <div
                       className={`rounded-xl border px-2.5 py-2 text-center ${
                         isDarkMode
-                          ? 'bg-[#0B1424]/70 border-slate-800'
+                          ? 'bg-surface-dark-deep/70 border-slate-800'
                           : 'bg-white border-slate-200'
                       }`}
                     >
@@ -543,7 +543,7 @@ export function ExportScorecardSection({
                     <div
                       className={`rounded-xl border px-2.5 py-2 text-center ${
                         isDarkMode
-                          ? 'bg-[#0B1424]/70 border-slate-800'
+                          ? 'bg-surface-dark-deep/70 border-slate-800'
                           : 'bg-white border-slate-200'
                       }`}
                     >
@@ -583,7 +583,7 @@ export function ExportScorecardSection({
                         : 'text-emerald-700'
                       : isDarkMode
                         ? 'text-white'
-                        : 'text-[#0B192C]'
+                        : 'text-brand-navy'
                   }
                 >
                   {ourGames}
@@ -597,7 +597,7 @@ export function ExportScorecardSection({
                         : 'text-emerald-700'
                       : isDarkMode
                         ? 'text-white'
-                        : 'text-[#0B192C]'
+                        : 'text-brand-navy'
                   }
                 >
                   {oppGames}
@@ -771,7 +771,7 @@ export function ExportScorecardSection({
                 <div
                   aria-hidden="true"
                   className={`pointer-events-none absolute right-0 top-0 bottom-0 w-10 bg-gradient-to-l ${
-                    isDarkMode ? 'from-[#0F1B2E] lg:from-[#0B1424]' : 'from-white'
+                    isDarkMode ? 'from-surface-dark lg:from-surface-dark-deep' : 'from-white'
                   } to-transparent`}
                 />
               </div>
@@ -997,7 +997,7 @@ export function ExportScorecardSection({
         {/* Mobile & Tablet Portrait Bottom Log Action (< lg, hidden in phone-landscape since Scoreboard panel hosts it) */}
         <div
           className={`lg:hidden phone-landscape:hidden px-4 md:px-6 py-3 border-t flex items-center justify-between gap-2.5 ${borderLineClass} ${
-            isDarkMode ? 'bg-[#132238]/60' : 'bg-[#F8FAFC]'
+            isDarkMode ? 'bg-surface-dark-elevated/60' : 'bg-surface-subtle-light'
           }`}
         >
           {isPractice ? (

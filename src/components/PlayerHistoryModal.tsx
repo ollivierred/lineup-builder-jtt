@@ -72,7 +72,7 @@ export function PlayerHistoryModal({
           </button>
         </div>
 
-        <div className={`flex items-center justify-between gap-2 pb-1.5 border-b text-[11px] font-extrabold uppercase tracking-wider tabular-nums ${borderLineClass} ${subtleText}`}>
+        <div className={`flex items-center justify-between gap-2 pb-1.5 border-b text-xs font-extrabold uppercase tracking-wider tabular-nums ${borderLineClass} ${subtleText}`}>
           <span className="pl-1">Player</span>
           <div className="flex items-center gap-3 pr-7">
             <span className="w-7 text-right">Dbl</span>
@@ -135,7 +135,7 @@ export function PlayerHistoryModal({
                   </button>
 
                   {isExpanded && (
-                    <div className={`mx-2 mb-2 mt-0.5 pl-3 border-l-2 space-y-1.5 ${borderLineClass}`}>
+                    <div className={`mx-2 mb-2 mt-1 px-3 py-1.5 rounded-xl border space-y-1.5 ${isDarkMode ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50/80 border-slate-200/80'}`}>
                       {matchLog.length === 0 ? (
                         <p className={`py-1.5 text-xs font-medium ${subtleText}`}>
                           No logged matches yet — log matches on Scorecard to build history.

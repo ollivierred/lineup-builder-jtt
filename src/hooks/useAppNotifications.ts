@@ -812,13 +812,21 @@ export function useAppNotifications({
   };
 
   // Keep this device's FCM Web Push token & alert toggles synced in Firestore for locked-phone alerts
+  const fcmUserUid = cloudUser?.uid ?? null;
+  const fcmUserEmail = cloudUser?.email ?? null;
+  const fcmUserVerified = Boolean(cloudUser?.emailVerified);
+  const prefEnabled = notificationPrefs.enabled;
+  const prefRsvpUpdates = notificationPrefs.rsvpUpdates;
+  const prefLineupDrops = notificationPrefs.lineupDrops;
+  const prefUrgentReminders = notificationPrefs.urgentReminders;
+
   useEffect(() => {
     if (
-      !cloudUser ||
-      !cloudUser.emailVerified ||
-      !cloudUser.email ||
+      !fcmUserUid ||
+      !fcmUserVerified ||
+      !fcmUserEmail ||
       !effectiveWorkspaceOwnerId ||
-      !notificationPrefs.enabled ||
+      !prefEnabled ||
       notificationSupport.permission !== 'granted'
     ) {
       setIsBackgroundPushReady(false);
@@ -830,10 +838,15 @@ export function useAppNotifications({
       try {
         const { registerFcmDeviceToken } = await loadPushMessaging();
         const res = await registerFcmDeviceToken({
-          userId: cloudUser.uid,
-          userEmail: cloudUser.email!,
+          userId: fcmUserUid,
+          userEmail: fcmUserEmail,
           workspaceOwnerId: effectiveWorkspaceOwnerId,
-          prefs: notificationPrefs
+          prefs: {
+            enabled: prefEnabled,
+            rsvpUpdates: prefRsvpUpdates,
+            lineupDrops: prefLineupDrops,
+            urgentReminders: prefUrgentReminders
+          }
         });
         if (!cancelled) {
           setIsBackgroundPushReady(res.ok);
@@ -847,14 +860,14 @@ export function useAppNotifications({
       cancelled = true;
     };
   }, [
-    cloudUser?.uid,
-    cloudUser?.email,
-    cloudUser?.emailVerified,
+    fcmUserUid,
+    fcmUserEmail,
+    fcmUserVerified,
     effectiveWorkspaceOwnerId,
-    notificationPrefs.enabled,
-    notificationPrefs.rsvpUpdates,
-    notificationPrefs.lineupDrops,
-    notificationPrefs.urgentReminders,
+    prefEnabled,
+    prefRsvpUpdates,
+    prefLineupDrops,
+    prefUrgentReminders,
     notificationSupport.permission
   ]);
 

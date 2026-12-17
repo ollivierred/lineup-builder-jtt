@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { AppTheme, Team } from '../types';
 import { getTeamCoverageMetrics } from '../utils/teamHelpers';
 
@@ -28,7 +28,7 @@ function getTeamStatusDotClass(team: Team, isLogged: boolean, isDarkMode: boolea
   return isDarkMode ? 'bg-slate-500' : 'bg-slate-400';
 }
 
-export function TeamSwitcherBar({
+export const TeamSwitcherBar = memo(function TeamSwitcherBar({
   teams,
   activeTeamId,
   selectTeam,
@@ -51,7 +51,7 @@ export function TeamSwitcherBar({
     <div
       role="group"
       aria-label="Switch team"
-      className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 py-0.5"
+      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 py-0.5"
     >
       {teams.map((team) => {
         const isActive = team.id === activeTeamId;
@@ -65,14 +65,14 @@ export function TeamSwitcherBar({
             type="button"
             onClick={() => selectTeam(team.id)}
             aria-current={isActive ? 'true' : undefined}
-            className={`shrink-0 h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition active:scale-[0.98] ${
+            className={`shrink-0 min-h-[40px] sm:min-h-[36px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs whitespace-nowrap transition active:scale-[0.98] ${
               isActive
                 ? isDarkMode
-                  ? 'bg-[#132238] text-white font-black ring-1 ring-slate-700/80'
-                  : 'bg-[#0B192C] text-white font-black shadow-2xs'
+                  ? 'bg-surface-dark-elevated text-white font-black ring-1 ring-slate-700/80'
+                  : 'bg-brand-navy text-white font-black shadow-2xs'
                 : isDarkMode
-                  ? 'bg-[#0F1B2E] text-slate-400 hover:text-slate-200 border border-slate-800 font-semibold'
-                  : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200/90 font-semibold'
+                  ? 'bg-surface-dark text-slate-300 hover:text-white border border-slate-800 font-semibold'
+                  : 'bg-white text-slate-700 hover:text-slate-900 border border-slate-200/90 font-semibold'
             }`}
           >
             <span
@@ -86,4 +86,4 @@ export function TeamSwitcherBar({
       })}
     </div>
   );
-}
+});

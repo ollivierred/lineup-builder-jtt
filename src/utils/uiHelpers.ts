@@ -89,32 +89,32 @@ export const useDialogFocus = (onClose?: () => void) => {
 
 export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
   const cardSurface = isDarkMode
-    ? 'bg-[#0F1B2E] border-slate-800 text-slate-100'
+    ? 'bg-surface-dark border-slate-800 text-slate-100'
     : 'bg-white border-slate-200/90 text-slate-900';
   const mutedSurface = isDarkMode
-    ? 'bg-[#132238]/85 border-slate-700/80 text-slate-200'
-    : 'bg-[#F4F6FA] border-slate-200/80 text-slate-700';
+    ? 'bg-surface-dark-elevated/85 border-slate-700/80 text-slate-200'
+    : 'bg-surface-muted-light border-slate-200/80 text-slate-700';
   const inputSurface = isDarkMode
-    ? 'bg-[#070E1A] border-slate-700/90 text-slate-100'
+    ? 'bg-canvas-dark border-slate-700/90 text-slate-100'
     : 'bg-white border-slate-200/90 text-slate-900';
-  const subtleText = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+  const subtleText = isDarkMode ? 'text-slate-400' : 'text-slate-600';
   const dividerClass = isDarkMode ? 'divide-slate-800' : 'divide-slate-200/80';
   const borderLineClass = isDarkMode ? 'border-slate-800' : 'border-slate-200/90';
   const segmentedTrack = isDarkMode
-    ? 'bg-[#0B1424] border border-slate-700/75'
-    : 'bg-[#EEF1F6] border border-slate-200/80';
+    ? 'bg-surface-dark-deep border border-slate-700/75'
+    : 'bg-surface-muted-light border border-slate-200/80';
 
   const segmentedTabProps = (active: boolean, extraClass = '') => {
     if (active) {
       return {
-        className: `min-h-[42px] sm:min-h-[36px] rounded-lg transition shadow-sm font-extrabold ${
-          isDarkMode ? 'bg-[#132238]' : 'bg-white text-slate-900'
+        className: `min-h-[44px] sm:min-h-[38px] rounded-lg transition shadow-sm font-extrabold ${
+          isDarkMode ? 'bg-surface-dark-elevated' : 'bg-white text-slate-900'
         } ${extraClass}`.trim(),
         style: isDarkMode ? { color: theme.accent400 } : undefined
       };
     }
     return {
-      className: `min-h-[42px] sm:min-h-[36px] rounded-lg transition font-semibold ${
+      className: `min-h-[44px] sm:min-h-[38px] rounded-lg transition font-semibold ${
         isDarkMode ? 'text-slate-400 hover:text-slate-100' : 'text-slate-600 hover:text-slate-900'
       } ${extraClass}`.trim(),
       style: undefined
@@ -125,7 +125,7 @@ export const getUiStyles = (isDarkMode: boolean, theme: AppTheme): UiStyles => {
     const base =
       'rounded-full border inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] disabled:opacity-50';
     const sizes: Record<BtnSize, string> = {
-      sm: 'min-h-[40px] sm:min-h-[34px] px-3 py-1.5 text-xs font-extrabold',
+      sm: 'min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs font-extrabold',
       md: 'min-h-[44px] sm:min-h-[40px] px-4 py-2 text-sm font-extrabold',
       lg: 'min-h-[46px] px-5 py-3 text-sm font-extrabold',
       icon: 'w-11 h-11 sm:w-9 sm:h-9 p-0 text-sm font-extrabold shrink-0'

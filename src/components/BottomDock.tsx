@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { AppTheme, StepId, UiStyles } from '../types';
 import { Home, LayoutGrid, Send, Users } from './Icons';
 
@@ -10,7 +11,7 @@ interface BottomDockProps {
   ui: UiStyles;
 }
 
-export function BottomDock({
+export const BottomDock = memo(function BottomDock({
   currentStep,
   navigateStep,
   isWorkspaceOwner = true,
@@ -30,16 +31,16 @@ export function BottomDock({
 
   return (
     <nav
-      aria-label="Main navigation"
-      className="lg:hidden phone-landscape:hidden [@media(max-width:559px)_and_(max-height:480px)]:hidden fixed bottom-0 inset-x-0 z-40 pointer-events-none px-3.5 md:px-6 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2"
+      aria-label="Bottom navigation"
+      className="lg:hidden phone-landscape:hidden [@media(max-width:559px)_and_(max-height:480px)]:hidden fixed bottom-0 inset-x-0 z-40 pointer-events-none px-3.5 md:px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1"
     >
       <div className="relative z-10 max-w-md md:max-w-xl mx-auto">
         <div
-          className={`pointer-events-auto w-full p-1.5 rounded-full border shadow-[0_12px_32px_-8px_rgba(11,25,44,0.22)] backdrop-blur-xl grid ${
+          className={`pointer-events-auto w-full p-1 rounded-full border shadow-[0_12px_32px_-8px_rgba(11,25,44,0.22)] backdrop-blur-xl grid ${
             navItems.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
           } gap-1 ${
             isDarkMode
-              ? 'bg-[#0F1B2E]/92 border-slate-700/70'
+              ? 'bg-surface-dark/92 border-slate-700/70'
               : 'bg-white/94 border-slate-200/90'
           }`}
         >
@@ -51,7 +52,7 @@ export function BottomDock({
                 type="button"
                 onClick={() => navigateStep(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`min-h-[48px] px-1.5 sm:px-2 py-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition active:scale-[0.97] ${
+                className={`min-h-[44px] px-1.5 sm:px-2 py-1 rounded-full flex flex-col items-center justify-center gap-0.5 transition active:scale-[0.97] ${
                   active
                     ? 'shadow-sm'
                     : isDarkMode
@@ -73,11 +74,11 @@ export function BottomDock({
                       ? isDarkMode
                         ? { color: theme.accentText }
                         : { color: theme.accent400 }
-                      : { color: isDarkMode ? '#94A3B8' : '#64748B' }
+                      : { color: isDarkMode ? '#94A3B8' : '#475569' }
                   }
                 />
                 <span
-                  className={`text-[11px] leading-none whitespace-nowrap ${
+                  className={`text-xs leading-none whitespace-nowrap ${
                     active ? 'font-extrabold' : `font-semibold ${subtleText}`
                   }`}
                 >
@@ -90,4 +91,4 @@ export function BottomDock({
       </div>
     </nav>
   );
-}
+});

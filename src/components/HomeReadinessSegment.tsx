@@ -23,7 +23,6 @@ export function HomeReadinessSegment({
   pendingCount,
   outCount,
   playableMinPlayers,
-  subsCount,
   isShortPlayers,
   isCovered,
   isSplitHourPlayable,
@@ -67,7 +66,6 @@ export function HomeReadinessSegment({
   const hasLineupAssigned = playingCount > 0;
   const primaryInCount = hasLineupAssigned ? playingCount : inCount;
   const benchInCount = hasLineupAssigned ? Math.max(0, inCount - playingCount) : 0;
-  const effectiveSubsCount = hasLineupAssigned ? benchInCount : subsCount;
   const totalRoster = Math.max(1, players.length);
 
   const primaryLegendText = isLight ? 'text-slate-900' : 'text-white';
@@ -107,9 +105,9 @@ export function HomeReadinessSegment({
       <button
         type="button"
         onClick={onOpenCheckIn}
-        aria-label={`Player attendance: ${primaryInCount} ${hasLineupAssigned ? 'playing' : 'in'}, ${effectiveSubsCount} subs, ${pendingCount} pending, ${outCount} out`}
         className="block w-full text-left space-y-2.5 phone-landscape:space-y-2 group"
       >
+        <span className="sr-only">Open Check-In — </span>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           {(statusHeadline || statusNote) && (
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">

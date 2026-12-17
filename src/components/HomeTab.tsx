@@ -18,18 +18,10 @@ import type {
 import {
   formatLoggedAttribution,
   getMergedArchivedSeasons,
-  getPlayerName,
-  getShortCoachName,
-  getTeamCoverageMetrics,
-  groupArchivedSeasonsByLabel,
-  isLoggedByOtherCoach,
-  isTeamInOffseason,
-  isTeamInPracticeMode,
-  splitCourtSides
+  groupArchivedSeasonsByLabel
 } from '../utils/teamHelpers';
 import {
   PRACTICE_ROUND_SLOTS,
-  formatPracticeRoundStamp,
   formatPracticeScheduleLine,
   getPracticePoolNames,
   hasAssignedMatchplayPlayers,
@@ -37,7 +29,13 @@ import {
 } from '../utils/practicePools';
 import { HomeReadinessSegment } from './HomeReadinessSegment';
 import { MobileDashboardLineup } from './MobileDashboardLineup';
-import { InlineMeta } from './InlineMeta';
+import { HomeOrderOfPlayCard } from './home/HomeOrderOfPlayCard';
+import {
+  TEAM_CARD_PALETTES,
+  getPlayerInitials,
+  getTeamDashboardStatus,
+  type TeamDashboardStatus
+} from './home/homeStatus';
 import {
   Archive,
   ArrowRight,
@@ -52,7 +50,6 @@ import {
   RotateCcw,
   Sparkles
 } from './Icons';
-import { TennisCourtSvg } from './TennisCourtSvg';
 
 interface HomeTabProps {
   teams: Team[];
@@ -93,131 +90,6 @@ interface HomeTabProps {
   ui: UiStyles;
 }
 
-interface TeamDashboardStatus {
-  team: Team;
-  inCount: number;
-  pendingCount: number;
-  outCount: number;
-  totalMatches: number;
-  filledMatches: number;
-  totalSlots: number;
-  filledSlots: number;
-  standardMinPlayers: number;
-  playableMinPlayers: number;
-  hasDetails: boolean;
-  isShortPlayers: boolean;
-  isCovered: boolean;
-  isSplitHourPlayable: boolean;
-  isLogged: boolean;
-  isOffseason: boolean;
-  isPractice: boolean;
-  isReady: boolean;
-  isPendingBadge: boolean;
-  statusLabel: string;
-}
-
-const TEAM_CARD_PALETTES = [
-  { bg: 'linear-gradient(135deg, #0B192C 0%, #152D4F 100%)' },
-  { bg: 'linear-gradient(135deg, #10223A 0%, #1B365A 100%)' },
-  { bg: 'linear-gradient(135deg, #0D2034 0%, #183450 100%)' },
-  { bg: 'linear-gradient(135deg, #13253E 0%, #203A5C 100%)' },
-  { bg: 'linear-gradient(135deg, #0E1D31 0%, #193152 100%)' }
-] as const;
-
-function getPlayerInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function getTeamDashboardStatus(
-  team: Team,
-  sessionLoggedTeamIds: Set<string>,
-  loggedMatchByTeamId?: Record<string, MatchHistoryEntry>,
-  currentUserUid?: string | null
-): TeamDashboardStatus {
-  const m = getTeamCoverageMetrics(team);
-  const isOffseason = isTeamInOffseason(team);
-  const isPractice = isTeamInPracticeMode(team);
-  const hasDetails = isPractice
-    ? true
-    : Boolean(
-        team.matchInfo.date.trim() && team.matchInfo.opponent.trim() && team.matchInfo.location.trim()
-      );
-  const checkInDone = team.players.length > 0 && m.pendingCount === 0;
-  const lineupDone = m.totalMatches > 0 && m.filledMatches === m.totalMatches;
-  const loggedMatch = loggedMatchByTeamId?.[team.id] || null;
-  const isLogged =
-    !isOffseason && !isPractice && (sessionLoggedTeamIds.has(team.id) || Boolean(loggedMatch));
-  const isReady = !isOffseason && m.isPlayable && checkInDone && lineupDone;
-
-  let statusLabel = 'Needs Details';
-  let isPendingBadge = false;
-
-  if (isOffseason) {
-    statusLabel = 'Off-Season';
-  } else if (isPractice) {
-    const practiceHasLineup = hasAssignedMatchplayPlayers(team);
-    if (m.isShortPlayers) {
-      const shortBy = Math.max(0, m.playableMinPlayers - m.inCount);
-      statusLabel = `Short ${shortBy} Player${shortBy === 1 ? '' : 's'}`;
-    } else if (isReady) {
-      statusLabel = m.isSplitHourPlayable ? 'Split Hr Ready' : 'Ready';
-    } else if (m.pendingCount > 0) {
-      statusLabel = `${m.pendingCount} Pending`;
-      isPendingBadge = true;
-    } else if (!practiceHasLineup) {
-      statusLabel = 'Groups Not Set';
-    } else if (m.openSlots > 0) {
-      const openMatches = Math.max(1, m.totalMatches - m.filledMatches);
-      statusLabel = `${openMatches} Open Court${openMatches === 1 ? '' : 's'}`;
-    } else {
-      statusLabel = 'Open';
-    }
-  } else if (isLogged) {
-    if (isLoggedByOtherCoach(loggedMatch, currentUserUid)) {
-      const byName = loggedMatch?.loggedByName ? getShortCoachName(loggedMatch.loggedByName) : 'Coach';
-      statusLabel = `Logged · ${byName}`;
-    } else {
-      statusLabel = 'Match Logged';
-    }
-  } else if (m.isShortPlayers) {
-    const shortBy = Math.max(0, m.playableMinPlayers - m.inCount);
-    statusLabel = `Short ${shortBy} Player${shortBy === 1 ? '' : 's'}`;
-  } else if (isReady && hasDetails) {
-    statusLabel = m.isSplitHourPlayable ? 'Split Hour Ready' : 'Lineup Ready';
-  } else if (m.pendingCount > 0) {
-    statusLabel = `${m.pendingCount} Pending`;
-    isPendingBadge = true;
-  } else if (m.openSlots > 0) {
-    const openMatches = Math.max(1, m.totalMatches - m.filledMatches);
-    statusLabel = `${openMatches} Open Court${openMatches === 1 ? '' : 's'}`;
-  }
-
-  return {
-    team,
-    inCount: m.inCount,
-    pendingCount: m.pendingCount,
-    outCount: m.outCount,
-    totalMatches: m.totalMatches,
-    filledMatches: m.filledMatches,
-    totalSlots: m.totalSlots,
-    filledSlots: m.filledSlots,
-    standardMinPlayers: m.standardMinPlayers,
-    playableMinPlayers: m.playableMinPlayers,
-    hasDetails,
-    isShortPlayers: !isOffseason && m.isShortPlayers,
-    isCovered: m.isStandardCovered,
-    isSplitHourPlayable: m.isSplitHourPlayable,
-    isLogged,
-    isOffseason,
-    isPractice,
-    isReady,
-    isPendingBadge,
-    statusLabel
-  };
-}
 
 function TripleChevron({ color }: { color: string }) {
   return (
@@ -310,7 +182,7 @@ export function HomeTab({
   const scrollTriggeredTeamIdRef = useRef<string | null>(null);
 
   const m = activeTeam.matchInfo;
-  const { cardSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
+  const { cardSurface, subtleText, borderLineClass, btnProps } = ui;
 
   const displayTeams = useMemo(
     () => (isPracticeMode ? [activeTeam] : teams),
@@ -719,222 +591,6 @@ export function HomeTab({
     </div>
   );
 
-  const renderOrderOfPlayCard = (extraClassName: string) => (
-    <section className={`border overflow-hidden ${cardSurface} ${extraClassName}`}>
-      <div className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${borderLineClass}`}>
-        <h3 className="text-sm font-extrabold tracking-tight">Order of Play</h3>
-        <button
-          type="button"
-          onClick={() => goLineup()}
-          className={`text-xs font-bold hover:underline inline-flex items-center gap-0.5 shrink-0 ${subtleText}`}
-        >
-          <span>Edit Lineup</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {activeStatus.isPractice && (
-        <div
-          className={`px-5 py-2.5 border-b ${borderLineClass} ${
-            isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/75'
-          }`}
-        >
-          <InlineMeta
-            parts={[formatPracticeScheduleLine(activeTeam)]}
-            className="text-xs font-extrabold tabular-nums leading-snug"
-          />
-        </div>
-      )}
-
-      {orderedCourts.length === 0 ? (
-        <div className="p-8 text-center space-y-3">
-          <p className={`text-sm font-semibold ${subtleText}`}>
-            {activeStatus.isPractice
-              ? 'No groups or matches built yet.'
-              : 'No courts scheduled for this match yet.'}
-          </p>
-          <button type="button" onClick={() => goLineup()} {...btnProps('primary', 'sm')}>
-            {activeStatus.isPractice ? 'Set Up Lineup' : 'Build Lineup'}
-          </button>
-        </div>
-      ) : (
-        <div className={`divide-y ${dividerClass}`}>
-          {orderedCourts.map((court) => {
-            const courtTime = activeStatus.isPractice
-              ? ''
-              : court.timeSlot === '1st Hr'
-                ? m.doublesTime
-                : court.timeSlot === '2nd Hr'
-                  ? m.singlesTime
-                  : court.roundTime?.trim() || '';
-            const courtTitle =
-              activeStatus.isPractice && court.poolName?.trim()
-                ? `${court.poolName.trim()} · ${court.label}`
-                : court.label;
-            const roundTag = activeStatus.isPractice
-              ? formatPracticeRoundStamp(activeTeam, court.timeSlot, court)
-              : courtTime;
-            const slotNames = court.slots.map((pid) => getPlayerName(activeTeam, pid));
-            const firstOpenIdx = court.slots.findIndex((pid) => !pid);
-            const isFilled = court.slots.length > 0 && firstOpenIdx === -1;
-            const hasScore = Boolean(court.ourScore.trim() || court.oppScore.trim());
-            const isDefaulted = Boolean(court.isDefaulted);
-            const scoreLabel = hasScore
-              ? `${court.ourScore || '0'}-${court.oppScore || '0'}${
-                  court.showTb && (court.ourTb.trim() || court.oppTb.trim())
-                    ? ` (${court.ourTb || '0'}-${court.oppTb || '0'})`
-                    : ''
-                }`
-              : '';
-
-            return (
-              <button
-                key={court.id}
-                type="button"
-                onClick={() => {
-                  if (isDefaulted || isFilled) {
-                    onOpenCourtScorecard(court.id);
-                  } else {
-                    onOpenCourtSlotPicker(court.id, Math.max(0, firstOpenIdx));
-                  }
-                }}
-                aria-label={
-                  isDefaulted
-                    ? `View defaulted court ${court.label}`
-                    : isFilled
-                      ? `Enter or edit score for ${court.label}`
-                      : `Assign player to open spot on ${court.label}`
-                }
-                className={`w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left transition ${
-                  isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-50/90'
-                }`}
-              >
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  <div
-                    aria-hidden="true"
-                    className={`w-14 h-11 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center p-1 ${
-                      isDefaulted ? 'opacity-45' : ''
-                    } ${
-                      isDarkMode
-                        ? 'bg-slate-900 border-slate-700/80'
-                        : 'bg-slate-100/90 border-slate-200/80'
-                    }`}
-                  >
-                    <TennisCourtSvg
-                      courtType={court.type}
-                      isDarkMode={isDarkMode}
-                      className="w-full h-full rounded-[3px]"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-sm font-extrabold tracking-tight">
-                        {courtTitle}
-                      </span>
-                      {roundTag && (
-                        <span className={`text-xs font-semibold tabular-nums ${subtleText}`}>
-                          - {roundTag}
-                        </span>
-                      )}
-                    </div>
-                    {isDefaulted ? (
-                      <div
-                        className={`text-sm font-bold leading-snug mt-0.5 ${
-                          isDarkMode ? 'text-rose-400' : 'text-rose-600'
-                        }`}
-                      >
-                        Defaulted
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-baseline gap-x-1.5 text-sm font-bold leading-snug mt-0.5">
-                        {(() => {
-                          const { isHeadToHead, sideSize } = splitCourtSides(court, activeTeam);
-                          return slotNames.map((name, sIdx) => (
-                            <span key={sIdx} className="inline-flex items-baseline gap-x-1.5 max-w-full">
-                              <span
-                                className={`whitespace-nowrap truncate ${
-                                  name ? '' : isDarkMode ? 'text-amber-300' : 'text-amber-700'
-                                }`}
-                              >
-                                {name || '+ Open Spot'}
-                              </span>
-                              {sIdx < slotNames.length - 1 && (
-                                <span
-                                  className={`shrink-0 ${
-                                    isHeadToHead && sIdx === sideSize - 1
-                                      ? `text-xs font-black uppercase tracking-wide ${subtleText}`
-                                      : `font-normal ${subtleText}`
-                                  }`}
-                                >
-                                  {isHeadToHead && sIdx === sideSize - 1 ? 'vs' : '/'}
-                                </span>
-                              )}
-                            </span>
-                          ));
-                        })()}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <span
-                    className={`text-xs font-extrabold tabular-nums ${
-                      isDefaulted
-                        ? hasScore
-                          ? isDarkMode
-                            ? 'text-rose-300'
-                            : 'text-rose-700'
-                          : isDarkMode
-                            ? 'text-rose-400'
-                            : 'text-rose-600'
-                        : !isFilled
-                          ? isDarkMode
-                            ? 'text-amber-300'
-                            : 'text-amber-700'
-                          : hasScore
-                            ? isDarkMode
-                              ? 'text-[#C4E62D]'
-                              : 'text-[#0B192C]'
-                            : isDarkMode
-                              ? 'text-emerald-400'
-                              : 'text-emerald-700'
-                    }`}
-                  >
-                    {isDefaulted
-                      ? hasScore
-                        ? scoreLabel
-                        : 'Default'
-                      : !isFilled
-                        ? 'Fill Spot'
-                        : hasScore
-                          ? scoreLabel
-                          : 'Score'}
-                  </span>
-                  <ChevronRight className={`w-4 h-4 ${subtleText}`} />
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      <div
-        className={`px-5 py-3.5 border-t flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 ${borderLineClass} ${
-          isDarkMode ? 'bg-white/[0.02]' : 'bg-slate-50/70'
-        }`}
-      >
-        <span className={`text-xs font-extrabold tabular-nums ${subtleText}`}>
-          Bench · Subs ({subs.length})
-        </span>
-        <span className="text-sm font-semibold leading-snug">
-          {subs.length > 0
-            ? subs.map((s) => s.name).join(' · ')
-            : 'All available players assigned to courts'}
-        </span>
-      </div>
-    </section>
-  );
 
   const renderRosterInitialsStack = (team: Team, onOpen: () => void, interactive = true) => {
     const inPlayers = team.players.filter((p) => p.status === 'in');
@@ -952,18 +608,19 @@ export function HomeTab({
           e.stopPropagation();
           onOpen();
         }}
-        aria-label={
-          isWorkspaceOwner
-            ? `Open roster check-in for ${team.name} (${inPlayers.length} IN of ${team.players.length})`
-            : `View match info and roster availability for ${team.name} (${inPlayers.length} IN of ${team.players.length})`
-        }
         className={`flex items-center -space-x-2 shrink-0 transition ${
           interactive ? 'hover:opacity-95 active:scale-95' : 'pointer-events-none'
         }`}
       >
+        <span className="sr-only">
+          {isWorkspaceOwner
+            ? `Open roster check-in for ${team.name} (${inPlayers.length} IN of ${team.players.length})`
+            : `View match info and roster availability for ${team.name} (${inPlayers.length} IN of ${team.players.length})`}
+        </span>
         {shown.map((p) => (
           <span
             key={p.id}
+            aria-hidden="true"
             title={`${p.name} (${p.status.toUpperCase()})`}
             className="w-8 h-8 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold shadow-xs"
             style={{
@@ -982,7 +639,8 @@ export function HomeTab({
         ))}
         {extraCount > 0 && (
           <span
-            className="w-8 h-8 rounded-full border-2 bg-[#162C4A] flex items-center justify-center text-[11px] font-extrabold tabular-nums"
+            aria-hidden="true"
+            className="w-8 h-8 rounded-full border-2 bg-surface-dark-active flex items-center justify-center text-[11px] font-extrabold tabular-nums"
             style={{ borderColor: theme.dark900, color: theme.accent400 }}
           >
             +{extraCount}
@@ -1005,7 +663,7 @@ export function HomeTab({
     if (isComplete) {
       return {
         tone: 'ready' as const,
-        pillClass: 'border-[#C4E62D]/50 bg-[#C4E62D]/16 text-white',
+        pillClass: 'border-brand-lime/50 bg-brand-lime/16 text-white',
         iconBg: theme.accent400,
         iconColor: theme.dark900
       };
@@ -1185,22 +843,7 @@ export function HomeTab({
                   ref={(el) => {
                     cardRefs.current[s.team.id] = el;
                   }}
-                  role="button"
-                  tabIndex={0}
                   onClick={(e) => handleTileActivate(e)}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handleTileActivate();
-                    }
-                  }}
-                  aria-current={isSelected ? 'true' : undefined}
-                  aria-label={
-                    isSelected
-                      ? `Open ${smartNextStep.label} for ${s.team.name}`
-                      : `Select ${s.team.name}`
-                  }
                   className={`relative overflow-hidden rounded-[24px] p-4 text-white select-none cursor-pointer transition-all active:scale-[0.99] flex flex-col justify-between ${
                     displayTeams.length === 1
                       ? 'w-full'
@@ -1278,8 +921,18 @@ export function HomeTab({
                   {/* TEAM NAME & MATCH SUBTITLE */}
                   <div className="relative z-10 mt-3 space-y-0.5">
                     <div className="flex items-center gap-2 min-w-0">
-                      <h4 className="text-[21px] font-extrabold tracking-tight leading-tight truncate">
-                        {s.team.name}
+                      <h4 className="min-w-0 max-w-full">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleTileActivate();
+                          }}
+                          aria-current={isSelected ? 'true' : undefined}
+                          className="text-left text-[21px] font-extrabold tracking-tight leading-tight truncate max-w-full block hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-lime rounded-md"
+                        >
+                          {s.team.name}
+                        </button>
                       </h4>
                     </div>
                     <p className="text-xs font-medium text-white/75 truncate tabular-nums">
@@ -1324,8 +977,8 @@ export function HomeTab({
                           }}
                           aria-label={
                             isLineupFull
-                              ? `View Order of Play for ${s.team.name} (${s.filledMatches} of ${s.totalMatches} matches filled)`
-                              : `Edit lineup for ${s.team.name} (${s.filledMatches} of ${s.totalMatches} matches filled)`
+                              ? `${s.filledMatches}/${s.totalMatches} ${s.totalMatches === 1 ? 'Match' : 'Matches'} — View Order of Play for ${s.team.name}`
+                              : `${s.filledMatches}/${s.totalMatches} ${s.totalMatches === 1 ? 'Match' : 'Matches'} — Edit lineup for ${s.team.name}`
                           }
                           className={`min-h-[44px] rounded-full border border-white/18 bg-white/8 pl-1.5 pr-4 py-1 flex items-center gap-2.5 min-w-0 transition ${
                             isSelected ? 'hover:bg-white/15 active:scale-[0.98]' : 'pointer-events-none opacity-80'
@@ -1468,7 +1121,18 @@ export function HomeTab({
           />
 
           {/* ORDER OF PLAY — ALWAYS VISIBLE IN TABLET PORTRAIT */}
-          {renderOrderOfPlayCard('hidden md:block phone-landscape:hidden rounded-[24px] shadow-xs')}
+          <HomeOrderOfPlayCard
+            activeTeam={activeTeam}
+            orderedCourts={orderedCourts}
+            subs={subs}
+            isPractice={activeStatus.isPractice}
+            isDarkMode={isDarkMode}
+            ui={ui}
+            className="hidden md:block phone-landscape:hidden rounded-[24px] shadow-xs"
+            onEditLineup={() => goLineup()}
+            onOpenCourtSlotPicker={onOpenCourtSlotPicker}
+            onOpenCourtScorecard={onOpenCourtScorecard}
+          />
         </div>
       </div>
 
@@ -1477,7 +1141,7 @@ export function HomeTab({
       {/* ================================================================ */}
       <div
         className={`hidden lg:flex lg:flex-1 lg:flex-col min-h-0 ${
-          isDarkMode ? 'bg-[#070D17]' : 'bg-[#F3F5F8]'
+          isDarkMode ? 'bg-canvas-dark' : 'bg-canvas-light'
         }`}
       >
         <div className="flex-1 w-full max-w-6xl mx-auto px-6 xl:px-10 py-7 space-y-6 flex flex-col">
@@ -1490,17 +1154,7 @@ export function HomeTab({
             };
             return (
           <section
-            role="button"
-            tabIndex={0}
-            aria-label={`Open ${desktopHeroNextStep.label} for ${activeTeam.name}`}
             onClick={(e) => handleDesktopHeroActivate(e)}
-            onKeyDown={(e) => {
-              if (e.target !== e.currentTarget) return;
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleDesktopHeroActivate();
-              }
-            }}
             className="relative overflow-hidden rounded-[26px] border-2 p-6 xl:p-7 text-white shadow-[0_14px_30px_-10px_rgba(11,25,44,0.34)] cursor-pointer transition-transform active:scale-[0.995]"
             style={{ background: activePalette.bg, borderColor: `${theme.accent400}B3` }}
           >
@@ -1550,8 +1204,17 @@ export function HomeTab({
                   {isDetailsLocked && <Lock className="w-3.5 h-3.5 text-white/75" />}
                 </div>
                 <div className="space-y-1">
-                  <h3 className="text-2xl xl:text-3xl font-extrabold tracking-tight leading-tight truncate">
-                    {activeTeam.name}
+                  <h3 className="min-w-0 max-w-full">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        desktopHeroNextStep.run();
+                      }}
+                      className="text-left text-2xl xl:text-3xl font-extrabold tracking-tight leading-tight truncate max-w-full block hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-lime rounded-md"
+                    >
+                      {activeTeam.name}
+                    </button>
                   </h3>
                   <p className="text-sm font-medium text-white/80 truncate tabular-nums">
                     {formatCardSubtitle(activeTeam, activeStatus.isOffseason, activeStatus.isPractice, true)}
@@ -1607,7 +1270,18 @@ export function HomeTab({
           {/* 2-COLUMN DESKTOP WORKSPACE: ORDER OF PLAY + READINESS / SEASON */}
           <div className="grid grid-cols-12 gap-6 items-start flex-1">
             {/* LEFT 7 COLS: ORDER OF PLAY (SINGLE UNIFIED SECTION CARD) */}
-            {renderOrderOfPlayCard('col-span-7 rounded-2xl shadow-2xs')}
+            <HomeOrderOfPlayCard
+              activeTeam={activeTeam}
+              orderedCourts={orderedCourts}
+              subs={subs}
+              isPractice={activeStatus.isPractice}
+              isDarkMode={isDarkMode}
+              ui={ui}
+              className="col-span-7 rounded-2xl shadow-2xs"
+              onEditLineup={() => goLineup()}
+              onOpenCourtSlotPicker={onOpenCourtSlotPicker}
+              onOpenCourtScorecard={onOpenCourtScorecard}
+            />
 
             {/* RIGHT 5 COLS: SQUAD READINESS & SEASON */}
             <aside className="col-span-5 space-y-4">
@@ -1655,7 +1329,7 @@ export function HomeTab({
                         <button
                           type="button"
                           onClick={openResetConfirmModal}
-                          aria-label="Reset matchplay courts and roll call"
+                          aria-label="Reset Matchplay — clear courts and roll call"
                           {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
@@ -1714,7 +1388,7 @@ export function HomeTab({
                             <button
                               type="button"
                               onClick={openArchiveSeasonModal}
-                              aria-label="End and archive season"
+                              aria-label="End Season — archive completed season"
                               {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
                             >
                               <Archive className="w-3.5 h-3.5" />
@@ -1725,7 +1399,7 @@ export function HomeTab({
                           <button
                             type="button"
                             onClick={openResetConfirmModal}
-                            aria-label="Reset and prepare next match"
+                            aria-label="Reset — prepare next match"
                             {...btnProps('secondary', 'sm', 'whitespace-nowrap shrink-0')}
                           >
                             <RotateCcw className="w-3.5 h-3.5" />

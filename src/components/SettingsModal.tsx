@@ -373,7 +373,7 @@ export function SettingsModal({
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
-      <div className="fixed inset-0 hidden sm:block" onClick={onClose} />
+      <div aria-hidden="true" className="fixed inset-0 hidden sm:block" onClick={onClose} />
       <div
         ref={dialogRef}
         tabIndex={-1}

@@ -340,7 +340,7 @@ export function OfflineIndicator({ isDarkMode, edgeToEdgeDesktop = false }: Offl
           : 'bg-amber-50 border-amber-300 text-amber-950'
       }`}
     >
-      <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0" aria-hidden="true" />
+      <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
       <span className="leading-snug">
         Offline — changes save locally and sync when you reconnect.
       </span>

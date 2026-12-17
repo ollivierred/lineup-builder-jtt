@@ -29,6 +29,7 @@ import { MatchplayStagingView } from './MatchplayStagingView';
 import { PlayerHistoryModal } from './PlayerHistoryModal';
 import { PracticePoolsModal } from './PracticePoolsModal';
 import { TennisCourtSvg } from './TennisCourtSvg';
+import { LineupBenchPanel } from './lineup/LineupBenchPanel';
 
 export type LineupDragSource =
   | { kind: 'slot'; courtId: string; slotIdx: number }
@@ -622,7 +623,7 @@ export function LineupTab({
       <div
         className={`relative z-[25] shrink-0 flex items-center justify-between gap-3 lg:px-6 xl:px-8 lg:py-3.5 lg:border-b ${
           isDarkMode
-            ? 'lg:bg-[#0F1B2E] lg:border-slate-800 lg:text-white'
+            ? 'lg:bg-surface-dark lg:border-slate-800 lg:text-white'
             : 'lg:bg-white lg:border-slate-200 lg:text-slate-900'
         }`}
       >
@@ -893,7 +894,7 @@ export function LineupTab({
         {/* LEFT COLS: WAVE-BANDED EQUAL-HEIGHT COURT GRID (OR MATCHPLAY STAGING SETUP VIEW) */}
         <div
           className={`${showMatchplayStaging ? 'lg:col-span-12' : 'lg:col-span-9'} flex flex-col gap-4 lg:gap-0 lg:divide-y ${dividerClass} ${
-            isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+            isDarkMode ? 'lg:bg-surface-dark-deep' : 'lg:bg-white'
           }`}
         >
           {/* Practice Mode 3-Column Summary Strip: Warmup, Rounds, Each Round */}
@@ -919,7 +920,7 @@ export function LineupTab({
                   }
                 ].map((slot) => (
                   <div key={slot.label} className="px-2.5 py-2.5 text-center min-w-0">
-                    <div className={`text-[10px] font-bold uppercase tracking-wider ${subtleText}`}>
+                    <div className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>
                       {slot.label}
                     </div>
                     <div className="mt-0.5 text-xs font-extrabold tabular-nums truncate">
@@ -1031,8 +1032,8 @@ export function LineupTab({
                             ? 'border-rose-500/35 bg-rose-950/20 lg:bg-rose-950/20 lg:border-rose-500/35'
                             : 'border-rose-300/80 bg-rose-50/40 lg:bg-rose-50/40 lg:border-rose-300/80'
                           : isDarkMode
-                            ? 'lg:bg-[#0F1B2E] lg:border-slate-800'
-                            : 'lg:bg-[#F8FAFC] lg:border-slate-200/90'
+                            ? 'lg:bg-surface-dark lg:border-slate-800'
+                            : 'lg:bg-surface-subtle-light lg:border-slate-200/90'
                       }`}
                     >
                       {/* Court Header Strip with Regulation Mini Court */}
@@ -1363,159 +1364,21 @@ export function LineupTab({
 
         {/* RIGHT COLS: BENCH / SUBS DUGOUT TOWER ON DESKTOP (lg+) */}
         {!showMatchplayStaging && (
-        <section
-          data-drop-subs="true"
-          className={`lg:col-span-3 min-w-0 scroll-mt-[calc(4.25rem+env(safe-area-inset-top))] lg:scroll-mt-4 phone-landscape:scroll-mt-4 flex flex-col rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none overflow-hidden transition-all ${cardSurface} ${
-            isDarkMode ? 'lg:bg-[#0F1B2E] lg:text-white' : 'lg:bg-[#F4F6FA] lg:text-slate-900'
-          }`}
-          style={
-            isDraggingOverSubs
-              ? {
-                  boxShadow: `inset 0 0 0 2px ${isDarkMode ? theme.accent400 : theme.dark900}`
-                }
-              : isDraggingFromSlot
-                ? {
-                    boxShadow: `inset 0 0 0 2px ${isDarkMode ? `${theme.accent400}88` : `${theme.dark900}66`}`
-                  }
-                : undefined
-          }
-        >
-          <div
-            className={`px-4 lg:px-6 py-3 lg:py-4 border-b flex items-center justify-between gap-2 shrink-0 ${borderLineClass} ${
-              isDarkMode ? 'lg:border-white/10' : 'lg:border-slate-200'
-            }`}
-          >
-            <div>
-              <h3
-                className={`text-xs font-extrabold uppercase tracking-[0.14em] ${subtleText} ${
-                  isDarkMode ? 'lg:text-slate-400' : 'lg:text-slate-500'
-                }`}
-              >
-                Bench · Subs ({sortedSubs.length})
-              </h3>
-              <p
-                className={`hidden lg:block text-xs mt-0.5 ${
-                  isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                }`}
-              >
-                {isDraggingFromSlot
-                  ? 'Drop anywhere here to bench'
-                  : isLineupLocked
-                    ? 'Available · Unassigned'
-                    : 'Hold & drag onto any court'}
-              </p>
-            </div>
-            {isDraggingFromSlot && (
-              <span
-                className="text-xs font-extrabold shrink-0"
-                style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-              >
-                Drop here
-              </span>
-            )}
-          </div>
-
-          <div
-            className={`flex-1 divide-y ${dividerClass} ${
-              sortedSubs.length > 1
-                ? 'md:divide-y-0 md:grid md:grid-cols-2 phone-landscape:divide-y-0 phone-landscape:grid phone-landscape:grid-cols-2 lg:block lg:divide-y'
-                : ''
-            } ${isDarkMode ? 'lg:divide-white/10' : 'lg:divide-slate-200/90'}`}
-          >
-            {sortedSubs.length === 0 ? (
-              <div className={`px-4 lg:px-6 py-6 text-sm font-semibold ${subtleText}`}>
-                {isDraggingFromSlot ? 'Drop player here to move to Subs' : 'All available players assigned'}
-              </div>
-            ) : (
-              sortedSubs.map((sub, sIdx) => {
-                const sStat = playerStats[sub.id];
-                const isSubBeingDragged =
-                  dragState?.source.kind === 'sub' && dragState.source.playerId === sub.id;
-
-                return (
-                  <div
-                    key={sub.id}
-                    className={`px-2 lg:px-3 py-1.5 ${
-                      sortedSubs.length > 1
-                        ? `md:border-b phone-landscape:border-b lg:border-b-0 ${sIdx % 2 === 0 ? 'md:border-r phone-landscape:border-r lg:border-r-0' : ''} ${borderLineClass}`
-                        : ''
-                    }`}
-                  >
-                    <div
-                      onPointerDown={(e) => {
-                        handleStartHoldDrag(
-                          e,
-                          { kind: 'sub', playerId: sub.id },
-                          sub.name,
-                          sub.gender || ''
-                        );
-                      }}
-                      onContextMenu={(e) => {
-                        if (!isLineupLocked) e.preventDefault();
-                      }}
-                      className={`px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 select-none transition-all ${
-                        isLineupLocked
-                          ? ''
-                          : isDarkMode
-                            ? 'cursor-grab active:cursor-grabbing hover:bg-white/10'
-                            : 'cursor-grab active:cursor-grabbing hover:bg-slate-100 lg:hover:bg-white'
-                      }`}
-                      style={
-                        isSubBeingDragged
-                          ? {
-                              backgroundColor: 'rgba(251, 191, 36, 0.16)',
-                              boxShadow: 'inset 0 0 0 2px #FBBF24'
-                            }
-                          : undefined
-                      }
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-x-1.5 min-w-0">
-                          <span className="text-[15px] lg:text-sm font-extrabold leading-snug break-words">
-                            {sub.name}
-                          </span>
-                          {sub.gender && (
-                            <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
-                              {sub.gender}
-                            </span>
-                          )}
-                        </div>
-                        {sub.availabilityWindow && sub.availabilityWindow !== 'full' && (
-                          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
-                              {sub.availabilityWindow} only
-                            </span>
-                          </div>
-                        )}
-                        {!isPractice && (
-                          <span className={`block text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
-                            {formatPlayerHistorySummary(sStat)}
-                          </span>
-                        )}
-                        {sub.rsvpNote && (
-                          <span
-                            className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
-                              isDarkMode
-                                ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
-                                : 'bg-amber-50 border-amber-200 text-amber-950'
-                            }`}
-                          >
-                            <MessageSquare
-                              className={`w-3 h-3 shrink-0 mt-0.5 ${
-                                isDarkMode ? 'text-amber-300' : 'text-amber-600'
-                              }`}
-                            />
-                            <span className="break-words">&ldquo;{sub.rsvpNote}&rdquo;</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
+          <LineupBenchPanel
+            sortedSubs={sortedSubs}
+            playerStats={playerStats}
+            isPractice={isPractice}
+            isLineupLocked={isLineupLocked}
+            isDraggingFromSlot={isDraggingFromSlot}
+            isDraggingOverSubs={isDraggingOverSubs}
+            draggedSubPlayerId={
+              dragState?.source.kind === 'sub' ? dragState.source.playerId : null
+            }
+            onStartHoldDrag={handleStartHoldDrag}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            ui={ui}
+          />
         )}
       </div>
 

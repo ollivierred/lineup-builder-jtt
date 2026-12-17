@@ -228,13 +228,6 @@ export function MobileDashboardLineup({
                         key={court.id}
                         type="button"
                         onClick={() => handleCourtTap(court)}
-                        aria-label={
-                          isDefaulted
-                            ? `View defaulted court ${court.label}`
-                            : isFilled
-                              ? `Enter or edit score for ${court.label}`
-                              : `Assign player to open spot on ${court.label}`
-                        }
                         className={`w-full min-h-[56px] py-2.5 first:pt-1 last:pb-0.5 flex items-center justify-between gap-3 text-left transition ${
                           isDarkMode ? 'active:bg-white/5' : 'active:bg-slate-100'
                         }`}
@@ -359,8 +352,8 @@ export function MobileDashboardLineup({
                                     : 'text-amber-700'
                                   : scoreLabel
                                     ? isDarkMode
-                                      ? 'text-[#C4E62D]'
-                                      : 'text-[#0B192C]'
+                                      ? 'text-brand-lime'
+                                      : 'text-brand-navy'
                                     : isDarkMode
                                       ? 'text-emerald-400'
                                       : 'text-emerald-700'

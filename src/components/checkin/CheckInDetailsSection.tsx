@@ -271,7 +271,7 @@ export function CheckInDetailsSection({
   return (
     <div
       className={`lg:flex-1 min-w-0 grid grid-cols-1 lg:grid-cols-12 lg:divide-x ${dividerClass} ${
-        isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+        isDarkMode ? 'lg:bg-surface-dark-deep' : 'lg:bg-white'
       }`}
     >
       {/* LEFT COLS: UNIFIED MATCH DETAILS & SEASON SCHEDULE WORKSPACE */}
@@ -1120,7 +1120,7 @@ export function CheckInDetailsSection({
       {/* RIGHT COLS: DESKTOP MATCHDAY BRIEF TOWER */}
       <aside
         className={`hidden lg:flex lg:col-span-5 xl:col-span-4 flex-col min-w-0 ${
-          isDarkMode ? 'bg-[#0F1B2E] text-white' : 'bg-[#F4F6FA] text-slate-900'
+          isDarkMode ? 'bg-surface-dark text-white' : 'bg-surface-muted-light text-slate-900'
         }`}
       >
         <div

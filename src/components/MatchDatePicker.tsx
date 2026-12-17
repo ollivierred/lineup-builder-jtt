@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DATE_MONTHS_FULL } from '../constants';
 import type { AppTheme, BtnPropsFn } from '../types';
 import { formatMatchDateValue, parseMatchDateValue } from '../utils/dateUtils';
+import { useDialogFocus } from '../utils/uiHelpers';
 import { Calendar, ChevronLeft, ChevronRight } from './Icons';
 
 interface MatchDatePickerProps {
@@ -13,6 +14,30 @@ interface MatchDatePickerProps {
   isDarkMode: boolean;
   theme: AppTheme;
   btnProps: BtnPropsFn;
+}
+
+function DatePickerDialogFrame({
+  onClose,
+  cardSurface,
+  children
+}: {
+  onClose: () => void;
+  cardSurface: string;
+  children: React.ReactNode;
+}) {
+  const dialogRef = useDialogFocus(onClose);
+  return (
+    <div
+      ref={dialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Choose match date"
+      className={`absolute left-0 top-full mt-2 z-30 w-[min(296px,calc(100vw-3rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border shadow-xl p-3 space-y-2.5 outline-none ${cardSurface}`}
+    >
+      {children}
+    </div>
+  );
 }
 
 export function MatchDatePicker({
@@ -37,20 +62,11 @@ export function MatchDatePicker({
         setIsOpen(false);
       }
     };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        setIsOpen(false);
-      }
-    };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('touchstart', handleOutside);
-    document.addEventListener('keydown', handleKey, true);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('touchstart', handleOutside);
-      document.removeEventListener('keydown', handleKey, true);
     };
   }, [isOpen]);
 
@@ -83,7 +99,7 @@ export function MatchDatePicker({
     setIsOpen(false);
   };
 
-  const subtle = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+  const subtle = isDarkMode ? 'text-slate-400' : 'text-slate-600';
 
   return (
     <div ref={containerRef} className="relative">
@@ -93,7 +109,7 @@ export function MatchDatePicker({
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-label="Select match date"
-        className={`mt-1.5 h-[42px] w-full rounded-xl border px-3 text-sm font-semibold flex items-center justify-between gap-2 text-left transition ${inputSurface}`}
+        className={`mt-1.5 h-[44px] w-full rounded-xl border px-3 text-sm font-semibold flex items-center justify-between gap-2 text-left transition ${inputSurface}`}
       >
         <span className={`truncate ${value ? '' : `${subtle} font-medium`}`}>
           {value || 'Sun, Nov 22'}
@@ -102,11 +118,7 @@ export function MatchDatePicker({
       </button>
 
       {isOpen && (
-        <div
-          role="dialog"
-          aria-label="Choose match date"
-          className={`absolute left-0 top-full mt-2 z-30 w-[min(296px,calc(100vw-3rem))] max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border shadow-xl p-3 space-y-2.5 ${cardSurface}`}
-        >
+        <DatePickerDialogFrame onClose={() => setIsOpen(false)} cardSurface={cardSurface}>
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -241,7 +253,7 @@ export function MatchDatePicker({
               Today
             </button>
           </div>
-        </div>
+        </DatePickerDialogFrame>
       )}
     </div>
   );

@@ -2,6 +2,31 @@
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant phone-landscape (@media (orientation: landscape) and (min-width: 560px) and (max-height: 520px) and (max-width: 1023px));
 
+@theme {
+  /* Brand Palette */
+  --color-brand-navy: #0B192C;
+  --color-brand-navy-hover: #132542;
+  --color-brand-lime: #C4E62D;
+
+  /* Light Surfaces */
+  --color-canvas-light: #F3F5F8;
+  --color-surface-muted-light: #F4F6FA;
+  --color-surface-subtle-light: #F8FAFC;
+
+  /* Dark Surfaces */
+  --color-canvas-dark: #070D17;
+  --color-surface-dark-abyss: #091220;
+  --color-surface-dark-deep: #0B1424;
+  --color-surface-dark: #0F1B2E;
+  --color-surface-dark-elevated: #132238;
+  --color-surface-dark-active: #172740;
+
+  /* Elevation Scale */
+  --shadow-card: 0 1px 2px rgba(11, 25, 44, 0.05), 0 1px 3px rgba(11, 25, 44, 0.04);
+  --shadow-elevated: 0 10px 25px -5px rgba(11, 25, 44, 0.14), 0 4px 10px -4px rgba(11, 25, 44, 0.08);
+  --shadow-modal: 0 24px 48px -12px rgba(7, 13, 23, 0.45);
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -35,6 +60,30 @@
   background-color: rgba(100, 116, 139, 0.52);
 }
 
+:root {
+  --cc-canvas: #F3F5F8;
+  --cc-surface: #FFFFFF;
+  --cc-surface-muted: #F4F6FA;
+  --cc-surface-elevated: #FFFFFF;
+  --cc-border: rgba(226, 232, 240, 0.9);
+  --cc-text: #0F172A;
+  --cc-text-subtle: #475569;
+  --cc-navy: #0B192C;
+  --cc-accent: #C4E62D;
+  --cc-accent-text: #0B192C;
+  --cc-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark {
+  --cc-canvas: #070D17;
+  --cc-surface: #0F1B2E;
+  --cc-surface-muted: rgba(19, 34, 56, 0.85);
+  --cc-surface-elevated: #132238;
+  --cc-border: #1E293B;
+  --cc-text: #F1F5F9;
+  --cc-text-subtle: #94A3B8;
+}
+
 html,
 body {
   margin: 0;
@@ -42,6 +91,12 @@ body {
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   overflow-x: clip;
   width: 100%;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
 }
 
 .no-scrollbar {
@@ -63,7 +118,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #0B192C;
+  outline: 2px solid var(--cc-navy);
   outline-offset: 2px;
 }
 
@@ -73,12 +128,7 @@ textarea:focus-visible {
 .dark input:focus-visible,
 .dark select:focus-visible,
 .dark textarea:focus-visible {
-  outline-color: #C4E62D;
-}
-
-input:focus::placeholder,
-textarea:focus::placeholder {
-  color: transparent;
+  outline-color: var(--cc-accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -135,4 +185,3 @@ textarea:focus::placeholder {
     page-break-after: auto;
   }
 }
-

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type {
   AppTheme,
   HomeAway,
@@ -37,7 +37,6 @@ export function EditMatchModal({
   ui
 }: EditMatchModalProps) {
   const { cardSurface, mutedSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
-  const dialogRef = useDialogFocus(onClose);
   const isAddMode = mode === 'add';
 
   const [opponent, setOpponent] = useState(match.opponent || '');
@@ -46,6 +45,7 @@ export function EditMatchModal({
   const [scoreSummary, setScoreSummary] = useState(match.scoreSummary || '');
   const [result, setResult] = useState<'' | 'W' | 'L' | 'T'>(match.result || '');
   const [insertPosition, setInsertPosition] = useState<'top' | 'bottom'>('bottom');
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const rosterIds = new Set(players.map((p) => p.id));
   const preservedExternalEntries = (match.entries || []).filter((e) => !rosterIds.has(e.playerId));
@@ -63,14 +63,25 @@ export function EditMatchModal({
     });
     return initial;
   });
+  const [hasFormatEdits, setHasFormatEdits] = useState(false);
 
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose]);
+  const isDirty =
+    opponent !== (match.opponent || '') ||
+    date !== (match.date || '') ||
+    homeAway !== (match.homeAway === 'Away' ? 'Away' : 'Home') ||
+    scoreSummary !== (match.scoreSummary || '') ||
+    result !== (match.result || '') ||
+    hasFormatEdits;
+
+  const requestClose = () => {
+    if (isDirty && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
+
+  const dialogRef = useDialogFocus(requestClose);
 
   const handleScoreChange = (val: string) => {
     setScoreSummary(val);
@@ -86,6 +97,7 @@ export function EditMatchModal({
   };
 
   const toggleFormat = (playerId: string, fmt: 'Doubles' | 'Singles' | 'Mixed') => {
+    setHasFormatEdits(true);
     setPlayerFormats((prev) => {
       const nextSet = new Set(prev[playerId] || []);
       if (nextSet.has(fmt)) nextSet.delete(fmt);
@@ -153,7 +165,7 @@ export function EditMatchModal({
       aria-modal="true"
       aria-labelledby="edit-match-modal-title"
     >
-      <div className="fixed inset-0 hidden sm:block" onClick={onClose} />
+      <div aria-hidden="true" className="fixed inset-0 hidden sm:block" onClick={requestClose} />
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -170,13 +182,42 @@ export function EditMatchModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={isAddMode ? 'Close add past match' : 'Close edit match'}
             {...btnProps('secondary', 'icon')}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {confirmDiscard && (
+          <div
+            role="alert"
+            className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 text-xs font-bold shrink-0 ${
+              isDarkMode
+                ? 'bg-amber-500/15 border-amber-400/30 text-amber-100'
+                : 'bg-amber-50 border-amber-200 text-amber-950'
+            }`}
+          >
+            <span>Discard unsaved match edits?</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="min-h-[36px] px-2.5 rounded-lg border border-current/25 font-extrabold"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[36px] px-2.5 rounded-lg bg-rose-600 text-white font-extrabold"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="p-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3.5">
           <div className="grid grid-cols-2 gap-2.5">

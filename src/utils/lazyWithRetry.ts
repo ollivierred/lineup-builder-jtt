@@ -65,7 +65,6 @@ export async function retryDynamicImport<T>(
   throw lastError;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function lazyWithRetry<T extends ComponentType<any>>(
   importer: () => Promise<{ default: T }>
 ): LazyExoticComponent<T> {

@@ -56,14 +56,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
 
     return (
-      <div className="min-h-screen bg-[#F3F5F8] text-slate-900 flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 shadow-lg p-6 space-y-4 text-center">
+      <div className="min-h-screen bg-canvas-light dark:bg-canvas-dark text-slate-900 dark:text-slate-100 flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-3xl bg-white dark:bg-surface-dark border border-slate-200 dark:border-slate-800 shadow-lg p-6 space-y-4 text-center">
           <h1 className="text-lg font-black">Unable to Complete Action</h1>
-          <p className="text-sm text-slate-600 leading-relaxed">{this.state.message}</p>
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{this.state.message}</p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="min-h-[42px] px-5 py-2.5 rounded-full bg-[#0B192C] text-[#C4E62D] text-sm font-extrabold shadow-sm"
+            className="min-h-[44px] px-5 py-2.5 rounded-full bg-brand-navy dark:bg-brand-lime text-brand-lime dark:text-brand-navy text-sm font-extrabold shadow-sm"
           >
             Reload App
           </button>

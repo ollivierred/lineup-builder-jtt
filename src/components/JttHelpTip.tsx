@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AppTheme } from '../types';
+import { useDialogFocus } from '../utils/uiHelpers';
 import { ChevronRight, HelpCircle, X } from './Icons';
 
 interface JttHelpTipProps {
@@ -10,6 +11,89 @@ interface JttHelpTipProps {
   isDarkMode: boolean;
   theme: AppTheme;
   onOpenFullGuide?: () => void;
+}
+
+function HelpTipPopover({
+  title,
+  body,
+  coords,
+  popoverRef,
+  isDarkMode,
+  theme,
+  onClose,
+  onOpenFullGuide
+}: {
+  title: string;
+  body: string;
+  coords: { top: number; left: number; width: number } | null;
+  popoverRef: React.MutableRefObject<HTMLDivElement | null>;
+  isDarkMode: boolean;
+  theme: AppTheme;
+  onClose: () => void;
+  onOpenFullGuide?: () => void;
+}) {
+  const focusRef = useDialogFocus(onClose);
+
+  return (
+    <div
+      ref={(node) => {
+        focusRef.current = node;
+        popoverRef.current = node;
+      }}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={(e) => e.stopPropagation()}
+      style={
+        coords
+          ? { top: coords.top, left: coords.left, width: coords.width }
+          : { top: -9999, left: -9999, width: 288 }
+      }
+      className={`fixed z-50 rounded-2xl border p-3.5 shadow-2xl text-left normal-case tracking-normal outline-none ${
+        isDarkMode
+          ? 'bg-slate-900 border-slate-700 text-slate-100'
+          : 'bg-white border-slate-200 text-slate-900'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-xs font-extrabold leading-snug">{title}</div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close tip"
+          className={`w-9 h-9 -mt-1.5 -mr-1.5 rounded-full inline-flex items-center justify-center shrink-0 transition ${
+            isDarkMode
+              ? 'text-slate-300 hover:text-white hover:bg-slate-800'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+      <p
+        className={`mt-1.5 text-xs font-medium leading-relaxed ${
+          isDarkMode ? 'text-slate-300' : 'text-slate-600'
+        }`}
+      >
+        {body}
+      </p>
+      {onOpenFullGuide && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenFullGuide();
+          }}
+          className="mt-2.5 min-h-[40px] text-xs font-extrabold inline-flex items-center gap-1 hover:underline"
+          style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+        >
+          <span>Open JTT Quick Guide</span>
+          <ChevronRight className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function JttHelpTip({
@@ -72,18 +156,11 @@ export function JttHelpTip({
       }
       setOpen(false);
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-      }
-    };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('touchstart', handlePointerDown, { passive: true });
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('touchstart', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [open]);
 
@@ -98,14 +175,14 @@ export function JttHelpTip({
         }}
         aria-label={`Explain ${title}`}
         aria-expanded={open}
-        className={`w-8 h-8 -my-2 rounded-full inline-flex items-center justify-center transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
+        className={`w-10 h-10 sm:w-8 sm:h-8 -my-2 rounded-full inline-flex items-center justify-center transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
           open
             ? isDarkMode
               ? 'bg-slate-700 text-white'
               : 'bg-slate-200 text-slate-900'
             : isDarkMode
               ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
         }`}
       >
         <HelpCircle className="w-4 h-4" />
@@ -114,59 +191,16 @@ export function JttHelpTip({
       {open &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div
-            ref={popoverRef}
-            role="dialog"
-            aria-label={title}
-            onClick={(e) => e.stopPropagation()}
-            style={
-              coords
-                ? { top: coords.top, left: coords.left, width: coords.width }
-                : { top: -9999, left: -9999, width: 288 }
-            }
-            className={`fixed z-50 rounded-2xl border p-3.5 shadow-2xl text-left normal-case tracking-normal ${
-              isDarkMode
-                ? 'bg-slate-900 border-slate-700 text-slate-100'
-                : 'bg-white border-slate-200 text-slate-900'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="text-xs font-extrabold leading-snug">{title}</div>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Close tip"
-                className={`w-8 h-8 -mt-1.5 -mr-1.5 rounded-full inline-flex items-center justify-center shrink-0 transition ${
-                  isDarkMode
-                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                    : 'text-slate-400 hover:text-slate-800 hover:bg-slate-100'
-                }`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p
-              className={`mt-1.5 text-xs font-medium leading-relaxed ${
-                isDarkMode ? 'text-slate-300' : 'text-slate-600'
-              }`}
-            >
-              {body}
-            </p>
-            {onOpenFullGuide && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenFullGuide();
-                }}
-                className="mt-2.5 min-h-[36px] text-xs font-extrabold inline-flex items-center gap-1 hover:underline"
-                style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-              >
-                <span>Open JTT Quick Guide</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>,
+          <HelpTipPopover
+            title={title}
+            body={body}
+            coords={coords}
+            popoverRef={popoverRef}
+            isDarkMode={isDarkMode}
+            theme={theme}
+            onClose={() => setOpen(false)}
+            onOpenFullGuide={onOpenFullGuide}
+          />,
           document.body
         )}
     </div>

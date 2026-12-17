@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -720,8 +721,8 @@ export async function bootstrapCloudWorkspace(
 
   const teamsPath = `users/${workspaceOwnerId}/teams`;
   const teamsQuery = isOwner
-    ? query(collection(db, 'users', workspaceOwnerId, 'teams'), where('ownerId', '==', workspaceOwnerId))
-    : query(collection(db, 'users', workspaceOwnerId, 'teams'), where('editorEmails', 'array-contains', actorEmailLower));
+    ? query(collection(db, 'users', workspaceOwnerId, 'teams'), where('ownerId', '==', workspaceOwnerId), limit(100))
+    : query(collection(db, 'users', workspaceOwnerId, 'teams'), where('editorEmails', 'array-contains', actorEmailLower), limit(100));
 
   let teamsSnap;
   try {
@@ -878,8 +879,8 @@ export function subscribeToCloudWorkspace(
   );
 
   const teamsQuery = isOwner
-    ? query(collection(db, 'users', workspaceOwnerId, 'teams'), where('ownerId', '==', workspaceOwnerId))
-    : query(collection(db, 'users', workspaceOwnerId, 'teams'), where('editorEmails', 'array-contains', actorEmailLower));
+    ? query(collection(db, 'users', workspaceOwnerId, 'teams'), where('ownerId', '==', workspaceOwnerId), limit(100))
+    : query(collection(db, 'users', workspaceOwnerId, 'teams'), where('editorEmails', 'array-contains', actorEmailLower), limit(100));
 
   const unsubTeams = onSnapshot(
     teamsQuery,
@@ -1008,8 +1009,8 @@ export function subscribeToCoachInvites(
     onError: (error: unknown) => void;
   }
 ): () => void {
-  const outgoingQuery = query(collection(db, 'coachInvites'), where('workspaceOwnerId', '==', userUid));
-  const incomingQuery = query(collection(db, 'coachInvites'), where('coachEmail', '==', userEmailLower));
+  const outgoingQuery = query(collection(db, 'coachInvites'), where('workspaceOwnerId', '==', userUid), limit(50));
+  const incomingQuery = query(collection(db, 'coachInvites'), where('coachEmail', '==', userEmailLower), limit(50));
 
   const mapSnap = (snapshot: { forEach: (cb: (docSnap: { id: string; data: () => Record<string, unknown> }) => void) => void }) => {
     const list: CoachInviteRecord[] = [];
@@ -1155,7 +1156,8 @@ export async function approveCoCoachRequest(params: {
 
   const teamsQuery = query(
     collection(db, 'users', params.ownerUid, 'teams'),
-    where('ownerId', '==', params.ownerUid)
+    where('ownerId', '==', params.ownerUid),
+    limit(100)
   );
   let teamsSnap;
   try {
@@ -1227,7 +1229,8 @@ export async function resendCoCoachInvite(params: {
 
   const teamsQuery = query(
     collection(db, 'users', params.ownerUid, 'teams'),
-    where('ownerId', '==', params.ownerUid)
+    where('ownerId', '==', params.ownerUid),
+    limit(100)
   );
   let teamsSnap;
   try {
@@ -1307,7 +1310,7 @@ export async function removeCoCoach(params: {
 
   const nextEditors = currentClean.filter((e) => e !== targetEmail);
 
-  const teamsQuery = query(collection(db, 'users', params.ownerUid, 'teams'), where('ownerId', '==', params.ownerUid));
+  const teamsQuery = query(collection(db, 'users', params.ownerUid, 'teams'), where('ownerId', '==', params.ownerUid), limit(100));
   let teamsSnap;
   try {
     teamsSnap = await getDocs(teamsQuery);

@@ -497,29 +497,37 @@ export function MatchHistoryArchivedSeasonView({
           {canEdit && isEditingMeta && (
             <div className={`rounded-xl p-3 border space-y-2.5 ${mutedSurface} ${dividerClass}`}>
               <div className="space-y-1">
-                <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                <label
+                  htmlFor="archived-meta-team-name"
+                  className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+                >
                   Team Name
                 </label>
                 <input
+                  id="archived-meta-team-name"
                   type="text"
                   maxLength={60}
                   value={draftTeamName}
                   onChange={(e) => setDraftTeamName(e.target.value)}
                   placeholder="e.g., 14U Aces"
-                  className={`w-full h-10 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
+                  className={`w-full h-11 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
                 />
               </div>
               <div className="space-y-1">
-                <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                <label
+                  htmlFor="archived-meta-season-label"
+                  className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+                >
                   Season Label
                 </label>
                 <input
+                  id="archived-meta-season-label"
                   type="text"
                   maxLength={60}
                   value={draftSeasonLabel}
                   onChange={(e) => setDraftSeasonLabel(e.target.value)}
                   placeholder="e.g., Winter 2026"
-                  className={`w-full h-10 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
+                  className={`w-full h-11 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
                 />
               </div>
               <div className="flex items-center gap-2 pt-0.5">
@@ -560,38 +568,46 @@ export function MatchHistoryArchivedSeasonView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                <label
+                  htmlFor="archived-match-date"
+                  className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+                >
                   Date
                 </label>
                 <input
+                  id="archived-match-date"
                   type="text"
                   value={matchDraft.date}
                   onChange={(e) => setMatchDraft((prev) => (prev ? { ...prev, date: e.target.value } : null))}
                   placeholder="e.g., Sun, Dec 13"
-                  className={`w-full h-10 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
+                  className={`w-full h-11 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
                 />
               </div>
               <div className="space-y-1">
-                <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                <label
+                  htmlFor="archived-match-opponent"
+                  className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+                >
                   Opponent
                 </label>
                 <input
+                  id="archived-match-opponent"
                   type="text"
                   value={matchDraft.opponent}
                   onChange={(e) =>
                     setMatchDraft((prev) => (prev ? { ...prev, opponent: e.target.value } : null))
                   }
                   placeholder="Opponent team name"
-                  className={`w-full h-10 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
+                  className={`w-full h-11 px-3 rounded-xl border text-sm font-semibold ${inputSurface}`}
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1">
-                <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                <div className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}>
                   Home / Away
-                </label>
+                </div>
                 <div className={`p-1 rounded-xl grid grid-cols-2 gap-1 ${segmentedTrack}`}>
                   {(['Home', 'Away'] as const).map((side) => (
                     <button
@@ -608,10 +624,14 @@ export function MatchHistoryArchivedSeasonView({
                 </div>
               </div>
               <div className="space-y-1">
-                <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                <label
+                  htmlFor="archived-match-score"
+                  className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+                >
                   Score (Ours-Theirs)
                 </label>
                 <input
+                  id="archived-match-score"
                   type="text"
                   value={matchDraft.scoreSummary}
                   onChange={(e) => {
@@ -628,16 +648,23 @@ export function MatchHistoryArchivedSeasonView({
                     );
                   }}
                   placeholder="e.g., 32-12"
-                  className={`w-full h-10 px-3 rounded-xl border text-sm font-semibold tabular-nums ${inputSurface}`}
+                  className={`w-full h-11 px-3 rounded-xl border text-sm font-semibold tabular-nums ${inputSurface}`}
                 />
               </div>
             </div>
 
             <div className="space-y-1">
-              <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+              <div
+                id="archived-match-result-label"
+                className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+              >
                 Result
-              </label>
-              <div className={`p-1 rounded-xl grid grid-cols-4 gap-1 ${segmentedTrack}`}>
+              </div>
+              <div
+                role="group"
+                aria-labelledby="archived-match-result-label"
+                className={`p-1 rounded-xl grid grid-cols-4 gap-1 ${segmentedTrack}`}
+              >
                 {([
                   { value: 'W', label: 'Win' },
                   { value: 'L', label: 'Loss' },
@@ -733,7 +760,7 @@ export function MatchHistoryArchivedSeasonView({
                 type="button"
                 onClick={openAddMatch}
                 className={`text-xs font-extrabold inline-flex items-center gap-1 ${
-                  isDarkMode ? 'text-[#C4E62D]' : 'text-[#0B192C]'
+                  isDarkMode ? 'text-brand-lime' : 'text-brand-navy'
                 }`}
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -837,6 +864,7 @@ export function MatchHistoryArchivedSeasonView({
                     <div key={p.playerId} className="px-4 py-3 flex items-center gap-2">
                       <input
                         type="text"
+                        aria-label={`Edit player name for ${p.name}`}
                         value={draftPlayerName}
                         onChange={(e) => setDraftPlayerName(e.target.value)}
                         onKeyDown={(e) => {
@@ -844,7 +872,7 @@ export function MatchHistoryArchivedSeasonView({
                           if (e.key === 'Escape') setEditingPlayerId(null);
                         }}
                         autoFocus
-                        className={`flex-1 min-w-0 h-9 px-3 rounded-lg border text-sm font-semibold ${inputSurface}`}
+                        className={`flex-1 min-w-0 h-10 px-3 rounded-lg border text-sm font-semibold ${inputSurface}`}
                       />
                       <button
                         type="button"

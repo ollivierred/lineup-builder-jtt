@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { THEME } from '../constants';
 import type { AvailabilityWindow, PlayerStatus, RsvpPoll, RsvpResponse } from '../types';
 import {
@@ -122,7 +122,7 @@ export function ParentRsvpPage({
     };
   }, [pollId, previewPoll]);
 
-  const initFamilyMode = (ids: string[], activePollId: string) => {
+  const initFamilyMode = useCallback((ids: string[], activePollId: string) => {
     const nextDrafts: Record<string, FamilyPlayerDraft> = {};
     ids.forEach((pid) => {
       const existing = isPreview ? null : readParentRsvpReceipt(activePollId, pid);
@@ -148,26 +148,29 @@ export function ParentRsvpPage({
     setFamilyDrafts(nextDrafts);
     setFamilyReceipts(null);
     setSubmitError('');
-  };
+  }, [isPreview]);
 
-  const selectPlayer = (playerId: string, activePollId = poll?.id || pollId) => {
-    setFamilyPlayerIds([]);
-    setFamilyReceipts(null);
-    setSelectedPlayerId(playerId);
-    setPlayerSearch('');
-    setSubmitError('');
-    setSubmittedReceipt(null);
-    const existingReceipt = isPreview ? null : readParentRsvpReceipt(activePollId, playerId);
-    if (existingReceipt) {
-      setStatus(existingReceipt.status);
-      setAvailabilityWindow(existingReceipt.availabilityWindow);
-      setNote(existingReceipt.note);
-    } else {
-      setStatus(null);
-      setAvailabilityWindow('full');
-      setNote('');
-    }
-  };
+  const selectPlayer = useCallback(
+    (playerId: string, activePollId = poll?.id || pollId) => {
+      setFamilyPlayerIds([]);
+      setFamilyReceipts(null);
+      setSelectedPlayerId(playerId);
+      setPlayerSearch('');
+      setSubmitError('');
+      setSubmittedReceipt(null);
+      const existingReceipt = isPreview ? null : readParentRsvpReceipt(activePollId, playerId);
+      if (existingReceipt) {
+        setStatus(existingReceipt.status);
+        setAvailabilityWindow(existingReceipt.availabilityWindow);
+        setNote(existingReceipt.note);
+      } else {
+        setStatus(null);
+        setAvailabilityWindow('full');
+        setNote('');
+      }
+    },
+    [isPreview, poll?.id, pollId]
+  );
 
   useEffect(() => {
     if (!poll || !preselectedPlayerId) return;
@@ -178,7 +181,7 @@ export function ParentRsvpPage({
     } else if (validIds.length === 1) {
       selectPlayer(validIds[0], poll.id);
     }
-  }, [poll, preselectedPlayerId]);
+  }, [poll, preselectedPlayerId, initFamilyMode, selectPlayer]);
 
   const selectedPlayer = poll?.players.find((p) => p.id === selectedPlayerId) || null;
   const familyPlayers = poll
@@ -352,7 +355,7 @@ export function ParentRsvpPage({
       className={
         isPreview
           ? 'fixed inset-0 z-[70] bg-slate-950/70 backdrop-blur-xs overflow-y-auto px-3 py-4 sm:py-8 flex items-start justify-center'
-          : 'min-h-dvh bg-[#F3F5F8] text-slate-900 px-3.5 py-5 sm:py-10 flex items-start justify-center'
+          : 'min-h-dvh bg-canvas-light text-slate-900 px-3.5 py-5 sm:py-10 flex items-start justify-center'
       }
       role={isPreview ? 'dialog' : undefined}
       aria-modal={isPreview ? true : undefined}
@@ -360,7 +363,7 @@ export function ParentRsvpPage({
     >
       <div className="w-full max-w-md space-y-3 my-auto">
         {isPreview && (
-          <div className="rounded-2xl bg-[#0B192C] text-white border border-white/15 px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-lg">
+          <div className="rounded-2xl bg-brand-navy text-white border border-white/15 px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-lg">
             <div className="min-w-0">
               <div className="text-xs font-black uppercase tracking-wider" style={{ color: THEME.accent400 }}>
                 Coach Preview

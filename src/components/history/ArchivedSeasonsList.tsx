@@ -204,11 +204,15 @@ export function ArchivedSeasonsList({
               <div className={`${padX} py-3 space-y-3 ${mutedSurface}`}>
                 {onUpdateArchivedSeason && (
                   <div className="space-y-1">
-                    <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                    <label
+                      htmlFor={`rename-season-${group.label}`}
+                      className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+                    >
                       Season Name
                     </label>
                     <div className="flex items-center gap-2">
                       <input
+                        id={`rename-season-${group.label}`}
                         type="text"
                         maxLength={60}
                         value={renameLabelDraft}
@@ -218,7 +222,7 @@ export function ArchivedSeasonsList({
                             handleRenameSeasonGroup(group.teams, group.label);
                           }
                         }}
-                        className={`flex-1 min-w-0 h-9 px-3 rounded-lg border text-xs font-semibold ${inputSurface}`}
+                        className={`flex-1 min-w-0 h-10 px-3 rounded-lg border text-sm font-semibold ${inputSurface}`}
                       />
                       <button
                         type="button"
@@ -226,7 +230,7 @@ export function ArchivedSeasonsList({
                           !renameLabelDraft.trim() || renameLabelDraft.trim() === group.label
                         }
                         onClick={() => handleRenameSeasonGroup(group.teams, group.label)}
-                        {...btnProps('secondary', 'sm', 'h-9 px-3 shrink-0 disabled:opacity-40')}
+                        {...btnProps('secondary', 'sm', 'h-10 px-3 shrink-0 disabled:opacity-40')}
                       >
                         Save
                       </button>
@@ -236,16 +240,20 @@ export function ArchivedSeasonsList({
 
                 {onCreateArchivedSeason && (
                   <div className={`pt-2.5 border-t space-y-2 ${dividerClass}`}>
-                    <label className={`text-[11px] font-bold uppercase tracking-wide ${rowMetaTone}`}>
+                    <label
+                      htmlFor={`add-team-${group.label}`}
+                      className={`text-xs font-bold uppercase tracking-wide ${rowMetaTone}`}
+                    >
                       Add Missing Team to {group.label}
                     </label>
                     <input
+                      id={`add-team-${group.label}`}
                       type="text"
                       maxLength={60}
                       value={newTeamName}
                       onChange={(e) => setNewTeamName(e.target.value)}
                       placeholder="Team name (e.g., (14's) Aces)"
-                      className={`w-full h-9 px-3 rounded-lg border text-xs font-semibold ${inputSurface}`}
+                      className={`w-full h-10 px-3 rounded-lg border text-sm font-semibold ${inputSurface}`}
                     />
                     <div className="flex flex-col sm:flex-row gap-2">
                       <button

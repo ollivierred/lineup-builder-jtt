@@ -404,7 +404,7 @@ export function ExportMessagesSection({
       onTouchEnd={handleScreenTouchEnd}
       onTouchCancel={handleScreenTouchCancel}
       className={`lg:flex-1 min-w-0 grid grid-cols-1 phone-landscape:grid-cols-2 lg:grid-cols-12 gap-3.5 md:gap-4 phone-landscape:gap-3 lg:gap-0 lg:divide-x ${dividerClass} ${
-        isDarkMode ? 'lg:bg-[#0B1424]' : 'lg:bg-white'
+        isDarkMode ? 'lg:bg-surface-dark-deep' : 'lg:bg-white'
       }`}
     >
       <section
@@ -519,7 +519,7 @@ export function ExportMessagesSection({
                 aria-hidden="true"
                 className={`pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l ${
                   isDarkMode
-                    ? 'from-[#0F1B2E] lg:from-[#0B1424] to-transparent'
+                    ? 'from-surface-dark lg:from-surface-dark-deep to-transparent'
                     : 'from-white to-transparent'
                 }`}
               />
@@ -627,7 +627,7 @@ export function ExportMessagesSection({
       {effectiveMode === 'lineup' ? (
         <section
           className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} ${
-            isDarkMode ? 'lg:bg-[#0F1B2E]/65' : 'lg:bg-[#F4F6FA]'
+            isDarkMode ? 'lg:bg-surface-dark/65' : 'lg:bg-surface-muted-light'
           }`}
         >
           <div className="flex items-start justify-between gap-2 shrink-0">
@@ -743,7 +743,7 @@ export function ExportMessagesSection({
       ) : (
         <section
           className={`lg:col-span-6 min-w-0 rounded-2xl lg:rounded-none border lg:border-0 shadow-sm lg:shadow-none p-4 md:p-6 phone-landscape:p-3.5 lg:p-8 flex flex-col gap-3.5 phone-landscape:gap-2.5 ${cardSurface} ${
-            isDarkMode ? 'lg:bg-[#0F1B2E]/65' : 'lg:bg-[#F4F6FA]'
+            isDarkMode ? 'lg:bg-surface-dark/65' : 'lg:bg-surface-muted-light'
           }`}
         >
           <div className="flex items-start justify-between gap-2 shrink-0">

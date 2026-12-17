@@ -149,7 +149,7 @@ export function CheckInTab({
       <div
         className={`hidden lg:flex shrink-0 items-center justify-between gap-4 px-6 xl:px-8 border-b ${
           isDarkMode
-            ? 'bg-[#0F1B2E] border-slate-800 text-white'
+            ? 'bg-surface-dark border-slate-800 text-white'
             : 'bg-white border-slate-200 text-slate-900'
         }`}
       >
@@ -167,7 +167,7 @@ export function CheckInTab({
                   active
                     ? isDarkMode
                       ? 'font-black text-white'
-                      : 'font-black text-[#0B192C]'
+                      : 'font-black text-brand-navy'
                     : isDarkMode
                       ? 'font-semibold text-slate-400 hover:text-white'
                       : 'font-semibold text-slate-500 hover:text-slate-900'

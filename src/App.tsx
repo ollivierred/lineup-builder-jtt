@@ -1,20 +1,27 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessGateScreen } from './components/AccessGateScreen';
-import type { ArchiveSeasonOptions } from './components/ArchiveSeasonModal';
 import { BottomDock } from './components/BottomDock';
-import { CheckInTab } from './components/CheckInTab';
 import { DesktopSidebar } from './components/DesktopSidebar';
-import { ExportTab } from './components/ExportTab';
 import { HomeTab } from './components/HomeTab';
-import { Bell, Check, ChevronDown, Settings, TennisBall, X } from './components/Icons';
-import { LineupTab } from './components/LineupTab';
+import { MobileHeader } from './components/MobileHeader';
+import { MobileLandscapeBar } from './components/MobileLandscapeBar';
 import { MobileLandscapeRail } from './components/MobileLandscapeRail';
-import type { WrapUpWeekOptions } from './components/Modals';
 import { NoActiveTeamsHub } from './components/NoActiveTeamsHub';
 import { OfflineIndicator } from './components/PWAControls';
-import { TeamSwitcherBar } from './components/TeamSwitcherBar';
+import { ThemeProvider, useTheme } from './contexts/ThemeContext';
+import { ToastProvider, ToastViewport, useToast } from './contexts/ToastContext';
+import { WorkspaceProvider } from './contexts/WorkspaceContext';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 
+const CheckInTab = lazyWithRetry(() =>
+  import('./components/CheckInTab').then((m) => ({ default: m.CheckInTab }))
+);
+const LineupTab = lazyWithRetry(() =>
+  import('./components/LineupTab').then((m) => ({ default: m.LineupTab }))
+);
+const ExportTab = lazyWithRetry(() =>
+  import('./components/ExportTab').then((m) => ({ default: m.ExportTab }))
+);
 const SettingsModal = lazyWithRetry(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
@@ -47,25 +54,23 @@ const MatchDayInfoSheet = lazyWithRetry(() =>
 );
 import {
   APPROVED_COACH_UIDS_KEY,
-  DARK_MODE_KEY,
   DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATE,
   DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATE,
   DEFAULT_MATCHPLAY_PRESET,
   DETAILS_LOCK_KEY,
   MATCH_DAY_MODE_KEY,
-  STORAGE_KEY,
-  THEME
+  STORAGE_KEY
 } from './constants';
 import { useAppAccessMode } from './hooks/useAppAccessMode';
 import { useAppNotifications } from './hooks/useAppNotifications';
-import { useCloudSync, type ToastAction } from './hooks/useCloudSync';
+import { useCloudSync } from './hooks/useCloudSync';
 import { useCoachInvites } from './hooks/useCoachInvites';
 import { useLineupMatchActions } from './hooks/useLineupMatchActions';
 import { useRsvpPolls } from './hooks/useRsvpPolls';
+import { useTeamLifecycleActions } from './hooks/useTeamLifecycleActions';
 import { useWorkspaceAdminActions } from './hooks/useWorkspaceAdminActions';
 import type {
   AppState,
-  ArchivedSeason,
   CheckInSubTab,
   CheckInTextMode,
   Court,
@@ -87,18 +92,10 @@ import {
   readNotificationPrefs,
   type NotificationPrefs
 } from './utils/notifications';
-import {
-  buildRsvpPollPlayers,
-  buildRsvpUrl,
-  setRsvpPollOpenState
-} from './utils/rsvpSync';
-import { applyScheduledMatchToInfo } from './utils/scheduleHelpers';
+import { buildRsvpPollPlayers, buildRsvpUrl } from './utils/rsvpSync';
 import {
   CLUB_PRACTICE_TEAM_ID,
-  MAX_WORKSPACE_ARCHIVED_SEASONS,
   applyCourtScoreDrafts,
-  clearTeamScoreDrafts,
-  createDefaultCourts,
   normalizeState,
   readStorage,
   saveCourtScoreDraft,
@@ -107,28 +104,20 @@ import {
 import {
   applyTemplateTags,
   attachRsvpLinkToMessage,
-  buildArchivedSeason,
   buildClubPracticeSession,
   buildCoachTextMessage,
-  buildMatchHistoryEntry,
   computePlayerStats,
   computeScorecardTotals,
   computeSeasonRecord,
-  createEmptyArchivedSeason,
   findLoggedMatchForCurrentWeek,
   getAvailabilityCounts,
-  getDefaultSeasonLabel,
   getMergedArchivedSeasons,
-  recomputeArchivedSeason,
-  getTeamCoverageMetrics,
   getUnassignedAvailablePlayers,
   isTeamInOffseason,
   isTeamInPracticeMode,
-  teamHasLoggableActivity,
   upsertPlayersIntoClubRoster,
   type MatchLoggerInfo
 } from './utils/teamHelpers';
-import { getUiStyles } from './utils/uiHelpers';
 
 function readApprovedCoachUids(): string[] {
   const raw = readStorage<unknown>(APPROVED_COACH_UIDS_KEY, null, true);
@@ -144,7 +133,10 @@ function setApprovedCoachUid(uid: string, approved: boolean): void {
   writeStorage(APPROVED_COACH_UIDS_KEY, JSON.stringify([...next]));
 }
 
-export default function App() {
+function AppShell() {
+  const { isDarkMode, setIsDarkMode, theme, ui } = useTheme();
+  const { showToast } = useToast();
+
   const [appState, setAppState] = useState<AppState>(() => {
     let base = applyCourtScoreDrafts(normalizeState(readStorage(STORAGE_KEY, null, true)));
     const legacyLocked = readStorage<unknown>(DETAILS_LOCK_KEY, null, true);
@@ -173,7 +165,6 @@ export default function App() {
   const [exportSubTab, setExportSubTab] = useState<ExportSubTab>('messages');
   const [exportMessageMode, setExportMessageMode] = useState<ExportMessageMode>('lineup');
   const [checkInTextMode, setCheckInTextMode] = useState<CheckInTextMode>('initial');
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => readStorage<string>(DARK_MODE_KEY, '0') === '1');
   const [openCourtMenuId, setOpenCourtMenuId] = useState<string | null>(null);
   const [swapSource, setSwapSource] = useState<SlotRef | null>(null);
   const [activeSlotPicker, setActiveSlotPicker] = useState<SlotRef | null>(null);
@@ -194,8 +185,6 @@ export default function App() {
   const [newTeamName, setNewTeamName] = useState('');
   const [newPlayerName, setNewPlayerName] = useState('');
   const [newPlayerGender, setNewPlayerGender] = useState('M');
-  const [toastMessage, setToastMessage] = useState('');
-  const [toastAction, setToastAction] = useState<ToastAction | null>(null);
   const [isJttGuideOpen, setIsJttGuideOpen] = useState(false);
   const [isMobileTeamMenuOpen, setIsMobileTeamMenuOpen] = useState(false);
   const [lastDeletedMatch, setLastDeletedMatch] = useState<{
@@ -204,14 +193,11 @@ export default function App() {
     match: MatchHistoryEntry;
   } | null>(null);
 
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const storageWriteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quickScoreRefs = useRef<Array<HTMLInputElement | null>>([]);
   const sharedNotificationPrefsRef = useRef<NotificationPrefs>(readNotificationPrefs());
   const resetBackgroundPushRef = useRef<() => void>(() => {});
   const canManageAdminRef = useRef(true);
-
-  const theme = THEME;
-  const ui = getUiStyles(isDarkMode, theme);
 
   const emptyFallbackTeamRef = useRef<Team>({
     id: '__empty__',
@@ -234,16 +220,17 @@ export default function App() {
 
   const isPracticeMode = Boolean(appState.practiceMode);
   const hasNoActiveTeams = !isPracticeMode && appState.teams.length === 0;
-  const practiceSession =
-    appState.practiceSession ||
-    buildClubPracticeSession(appState.teams, null, appState.clubRoster, appState.matchplayPreset);
-  const activeTeamIdx = Math.max(
-    0,
-    appState.teams.findIndex((t) => t.id === appState.activeTeamId)
+  const practiceSession = useMemo(
+    () =>
+      appState.practiceSession ||
+      buildClubPracticeSession(appState.teams, null, appState.clubRoster, appState.matchplayPreset),
+    [appState.practiceSession, appState.teams, appState.clubRoster, appState.matchplayPreset]
   );
-  const activeTeam = isPracticeMode
-    ? practiceSession
-    : appState.teams[activeTeamIdx] || appState.teams[0] || emptyFallbackTeamRef.current;
+  const activeTeam = useMemo(() => {
+    if (isPracticeMode) return practiceSession;
+    const idx = Math.max(0, appState.teams.findIndex((t) => t.id === appState.activeTeamId));
+    return appState.teams[idx] || appState.teams[0] || emptyFallbackTeamRef.current;
+  }, [isPracticeMode, practiceSession, appState.teams, appState.activeTeamId]);
 
   const [syncAuth, setSyncAuth] = useState<{
     canSyncCloud: boolean;
@@ -258,12 +245,27 @@ export default function App() {
   appStateRef.current = appState;
 
   useEffect(() => {
-    if (isAppUnlockedRef.current) {
-      writeStorage(STORAGE_KEY, JSON.stringify(appState));
-    }
+    if (!isAppUnlockedRef.current) return;
+    if (storageWriteTimerRef.current) clearTimeout(storageWriteTimerRef.current);
+    storageWriteTimerRef.current = setTimeout(() => {
+      storageWriteTimerRef.current = null;
+      if (isAppUnlockedRef.current) {
+        writeStorage(STORAGE_KEY, JSON.stringify(appStateRef.current));
+      }
+    }, 350);
+    return () => {
+      if (storageWriteTimerRef.current) {
+        clearTimeout(storageWriteTimerRef.current);
+        storageWriteTimerRef.current = null;
+      }
+    };
   }, [appState]);
   useEffect(() => {
     const flushState = () => {
+      if (storageWriteTimerRef.current) {
+        clearTimeout(storageWriteTimerRef.current);
+        storageWriteTimerRef.current = null;
+      }
       if (isAppUnlockedRef.current) {
         writeStorage(STORAGE_KEY, JSON.stringify(appStateRef.current));
       }
@@ -281,28 +283,8 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
-    writeStorage(DARK_MODE_KEY, isDarkMode ? '1' : '0');
-    document.documentElement.classList.toggle('dark', isDarkMode);
-  }, [isDarkMode]);
-  useEffect(() => {
     writeStorage(MATCH_DAY_MODE_KEY, isMatchDayMode ? '1' : '0');
   }, [isMatchDayMode]);
-
-  const showToast = (msg: string, action?: ToastAction) => {
-    setToastMessage(msg);
-    setToastAction(action || null);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      setToastMessage('');
-      setToastAction(null);
-    }, action ? 8000 : 2600);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
 
   const updateActiveTeam = (updater: (t: Team) => Team) => {
     setAppState((prev) => {
@@ -433,65 +415,77 @@ export default function App() {
     });
   };
 
-  const scrollPageToTop = () => {
+  const scrollPageToTop = useCallback(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
-  };
+  }, []);
 
   useEffect(() => {
     scrollPageToTop();
-  }, [currentStep, checkInSubTab, exportSubTab]);
+  }, [currentStep, checkInSubTab, exportSubTab, scrollPageToTop]);
 
-  const navigateStep = (step: StepId) => {
-    if (!canManageAdminRef.current && step === 1) {
-      setIsMatchDayInfoOpen(true);
-      return;
-    }
-    setCurrentStep(step);
-    setOpenCourtMenuId(null);
-    setSwapSource(null);
-    scrollPageToTop();
-  };
-
-  const selectTeam = (teamId: string) => {
-    if (!appState.teams.some((t) => t.id === teamId)) return;
-    setAppState((prev) => ({ ...prev, activeTeamId: teamId }));
-    if (!sessionLoggedTeamIds.has(teamId)) {
-      setSelectedLogTeamIds(new Set([teamId]));
-    }
-    setOpenCourtMenuId(null);
-    setSwapSource(null);
-    setIsLogTeamPickerOpen(false);
-    setActiveSlotPicker(null);
-    setActiveScorecardCourtId(null);
-    setPendingDeletePlayerId(null);
-  };
-
-  const copyPlainText = async (text: string, label = 'Text') => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        showToast(`${label} copied to clipboard`);
+  const navigateStep = useCallback(
+    (step: StepId) => {
+      if (!canManageAdminRef.current && step === 1) {
+        setIsMatchDayInfoOpen(true);
         return;
       }
-    } catch {
-      // Fall back to execCommand below
-    }
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand('copy');
-      showToast(`${label} copied to clipboard`);
-    } catch {
-      showToast('Could not copy text');
-    }
-    document.body.removeChild(ta);
-  };
+      setCurrentStep(step);
+      setOpenCourtMenuId(null);
+      setSwapSource(null);
+      scrollPageToTop();
+    },
+    [scrollPageToTop]
+  );
+
+  const selectTeam = useCallback(
+    (teamId: string) => {
+      if (!appStateRef.current.teams.some((t) => t.id === teamId)) return;
+      setAppState((prev) => ({ ...prev, activeTeamId: teamId }));
+      setSessionLoggedTeamIds((prev) => {
+        if (!prev.has(teamId)) {
+          setSelectedLogTeamIds(new Set([teamId]));
+        }
+        return prev;
+      });
+      setOpenCourtMenuId(null);
+      setSwapSource(null);
+      setIsLogTeamPickerOpen(false);
+      setActiveSlotPicker(null);
+      setActiveScorecardCourtId(null);
+      setPendingDeletePlayerId(null);
+    },
+    []
+  );
+
+  const copyPlainText = useCallback(
+    async (text: string, label = 'Text') => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          showToast(`${label} copied to clipboard`);
+          return;
+        }
+      } catch {
+        // Fall back to execCommand below
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(`${label} copied to clipboard`);
+      } catch {
+        showToast('Could not copy text');
+      }
+      document.body.removeChild(ta);
+    },
+    [showToast]
+  );
 
   const {
     cloudUser,
@@ -548,10 +542,10 @@ export default function App() {
   const canManageAdmin = isWorkspaceOwner && !isMatchDayMode;
   canManageAdminRef.current = canManageAdmin;
 
-  const exitMatchDayMode = () => {
+  const exitMatchDayMode = useCallback(() => {
     setIsMatchDayMode(false);
     showToast('Switched back to Head Coach view');
-  };
+  }, [showToast]);
 
   useEffect(() => {
     if (!canManageAdmin) {
@@ -563,17 +557,20 @@ export default function App() {
     }
   }, [canManageAdmin, currentStep, exportSubTab, isSettingsOpen, settingsTab]);
 
-  const openSettingsModal = (tab: SettingsTab = 'hub') => {
-    if (!canAccessSettingsTab(tab, canManageAdmin)) {
-      showToast('Head Coach only');
-      return;
-    }
-    setSettingsTab(tab);
-    setPendingDeletePlayerId(null);
-    setPendingDeleteTeamId(null);
-    setSettingsFileError('');
-    setIsSettingsOpen(true);
-  };
+  const openSettingsModal = useCallback(
+    (tab: SettingsTab = 'hub') => {
+      if (!canAccessSettingsTab(tab, canManageAdmin)) {
+        showToast('Head Coach only');
+        return;
+      }
+      setSettingsTab(tab);
+      setPendingDeletePlayerId(null);
+      setPendingDeleteTeamId(null);
+      setSettingsFileError('');
+      setIsSettingsOpen(true);
+    },
+    [canManageAdmin, showToast]
+  );
 
   const {
     outgoingInvites,
@@ -734,16 +731,19 @@ export default function App() {
       }
     : undefined;
 
-  const loggedMatchByTeamId: Record<string, MatchHistoryEntry> = {};
-  appState.teams.forEach((team) => {
-    const matched = findLoggedMatchForCurrentWeek(team);
-    if (matched) loggedMatchByTeamId[team.id] = matched;
-  });
+  const loggedMatchByTeamId = useMemo(() => {
+    const map: Record<string, MatchHistoryEntry> = {};
+    appState.teams.forEach((team) => {
+      const matched = findLoggedMatchForCurrentWeek(team);
+      if (matched) map[team.id] = matched;
+    });
+    return map;
+  }, [appState.teams]);
 
-  const effectiveLoggedTeamIds = new Set<string>([
-    ...sessionLoggedTeamIds,
-    ...Object.keys(loggedMatchByTeamId)
-  ]);
+  const effectiveLoggedTeamIds = useMemo(
+    () => new Set<string>([...sessionLoggedTeamIds, ...Object.keys(loggedMatchByTeamId)]),
+    [sessionLoggedTeamIds, loggedMatchByTeamId]
+  );
 
   const {
     currentNow,
@@ -836,682 +836,53 @@ export default function App() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [openCourtMenuId]);
 
-  const deleteTeam = (teamId: string) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    const target = appState.teams.find((tm) => tm.id === teamId);
-    if (!target) return;
-
-    const previousTeams = appState.teams.map((t) => ({ ...t }));
-    const previousActiveTeamId = appState.activeTeamId;
-    const previousWorkspaceArchives = (appState.archivedSeasons || []).map((a) => ({ ...a }));
-    const previousLoggedIds = new Set(sessionLoggedTeamIds);
-
-    const willAutoArchive =
-      target.history.length > 0 ||
-      (!effectiveLoggedTeamIds.has(target.id) && teamHasLoggableActivity(target));
-    const archivedAt = new Date().toISOString();
-
-    setAppState((prev) => {
-      const removedTeam = prev.teams.find((tm) => tm.id === teamId);
-      const remaining = prev.teams.filter((tm) => tm.id !== teamId);
-
-      // Auto-archive active season matches/activity if the team had played matches
-      const autoArchived =
-        removedTeam &&
-        (removedTeam.history.length > 0 ||
-          (!effectiveLoggedTeamIds.has(removedTeam.id) && teamHasLoggableActivity(removedTeam)))
-          ? [
-              buildArchivedSeason(
-                removedTeam,
-                getDefaultSeasonLabel(new Date(archivedAt)),
-                !effectiveLoggedTeamIds.has(removedTeam.id) && teamHasLoggableActivity(removedTeam)
-                  ? buildMatchHistoryEntry(removedTeam, currentLogger)
-                  : null,
-                archivedAt
-              )
-            ]
-          : [];
-
-      // Carry forward any legacy team-level archived seasons before removing the team
-      const legacyArchives = (removedTeam?.archivedSeasons || []).map((legacy) => ({
-        ...legacy,
-        teamId: legacy.teamId || removedTeam?.id,
-        teamName: legacy.teamName || removedTeam?.name
-      }));
-      const seenIds = new Set<string>();
-      const mergedArchives = [...autoArchived, ...(prev.archivedSeasons || []), ...legacyArchives]
-        .filter((s) => {
-          if (!s?.id || seenIds.has(s.id)) return false;
-          seenIds.add(s.id);
-          return true;
-        })
-        .slice(0, MAX_WORKSPACE_ARCHIVED_SEASONS);
-
-      return {
-        ...prev,
-        teams: remaining,
-        activeTeamId: prev.activeTeamId === teamId ? remaining[0]?.id || '' : prev.activeTeamId,
-        ...(mergedArchives.length > 0 ? { archivedSeasons: mergedArchives } : {})
-      };
-    });
-
-    if (cloudUser && cloudUser.emailVerified && target.rsvpPollId) {
-      void setRsvpPollOpenState(target.rsvpPollId, false, cloudUser.uid).catch(() => {});
-    }
-    clearTeamScoreDrafts([teamId]);
-    setSessionLoggedTeamIds((prev) => {
-      const next = new Set(prev);
-      next.delete(teamId);
-      return next;
-    });
-    setSelectedResetTeamIds((prev) => {
-      const next = new Set(prev);
-      next.delete(teamId);
-      return next;
-    });
-    setSelectedArchiveTeamIds((prev) => {
-      const next = new Set(prev);
-      next.delete(teamId);
-      return next;
-    });
-    setSelectedLogTeamIds((prev) => {
-      const next = new Set(prev);
-      next.delete(teamId);
-      return next;
-    });
-    setActiveSlotPicker(null);
-    setActiveScorecardCourtId(null);
-    setOpenCourtMenuId(null);
-    setSwapSource(null);
-
-    showToast(
-      willAutoArchive ? `Archived & removed "${target.name}"` : `Deleted "${target.name}"`,
-      {
-        label: 'Undo',
-        onClick: () => {
-          setAppState((prev) => ({
-            ...prev,
-            teams: previousTeams,
-            activeTeamId: previousActiveTeamId,
-            ...(previousWorkspaceArchives.length > 0
-              ? { archivedSeasons: previousWorkspaceArchives }
-              : { archivedSeasons: [] })
-          }));
-          setSessionLoggedTeamIds(previousLoggedIds);
-          showToast(`Restored "${target.name}"`);
-        }
-      }
-    );
-  };
-
   useEffect(() => {
     setIsMobileTeamMenuOpen(false);
   }, [currentStep, activeTeam.id, isPracticeMode]);
 
-  useEffect(() => {
-    if (!isMobileTeamMenuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsMobileTeamMenuOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isMobileTeamMenuOpen]);
-
-  const openResetConfirmModal = () => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    setSelectedResetTeamIds(new Set([activeTeam.id]));
-    setIsResetModalOpen(true);
-  };
-
-  const toggleResetTeamSelection = (teamId: string) => {
-    setSelectedResetTeamIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(teamId)) {
-        if (next.size > 1) next.delete(teamId);
-      } else {
-        next.add(teamId);
-      }
-      return next;
-    });
-  };
-
-  const confirmFullReset = (options: WrapUpWeekOptions) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    if (appState.practiceMode) {
-      const currentPractice =
-        appState.practiceSession ||
-        buildClubPracticeSession(appState.teams, null, appState.clubRoster, appState.matchplayPreset);
-      const previousPracticeSnapshot = {
-        courts: currentPractice.courts.map((c) => ({
-          ...c,
-          slots: [...c.slots],
-          oppNames: [...(c.oppNames || [])]
-        })),
-        players: currentPractice.players.map((p) => ({ ...p })),
-        matchInfo: { ...currentPractice.matchInfo },
-        rsvpPollId: currentPractice.rsvpPollId
-      };
-      const pollToClose = currentPractice.rsvpPollId || null;
-
-      setAppState((prev) => {
-        const basePractice =
-          prev.practiceSession ||
-          buildClubPracticeSession(prev.teams, null, prev.clubRoster, prev.matchplayPreset);
-        const preset = prev.matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
-        const { rsvpPollId: _clearedPoll, ...restPractice } = basePractice;
-        void _clearedPoll;
-        return {
-          ...prev,
-          practiceSession: {
-            ...restPractice,
-            courts: createDefaultCourts(true),
-            players: basePractice.players.map((p) => {
-              const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, practicePool: _pp, ...basePlayer } = p;
-              void _w;
-              void _n;
-              void _ts;
-              void _pp;
-              return { ...basePlayer, status: 'pending', available: false };
-            }),
-            matchInfo: {
-              ...basePractice.matchInfo,
-              opponent: preset.sessionLabel || '',
-              location: preset.location || '',
-              homeAway: 'Home' as const,
-              date: '',
-              checkInTime: preset.warmupTime ?? '3:00 PM',
-              doublesTime: preset.r1Time || '3:30 PM',
-              singlesTime: preset.r2Time || '4:00 PM',
-              locked: false,
-              lineupLocked: false
-            }
-          }
-        };
-      });
-
-      if (cloudUser && cloudUser.emailVerified && pollToClose) {
-        void setRsvpPollOpenState(pollToClose, false, cloudUser.uid).catch(() => {});
-      }
-      clearTeamScoreDrafts(new Set([CLUB_PRACTICE_TEAM_ID]));
-      setIsResetModalOpen(false);
-
-      showToast('Reset Matchplay for next session (saved defaults applied)', {
-        label: 'Undo',
-        onClick: () => {
-          setAppState((prev) => {
-            const basePractice =
-              prev.practiceSession ||
-              buildClubPracticeSession(prev.teams, null, prev.clubRoster, prev.matchplayPreset);
-            return {
-              ...prev,
-              practiceSession: {
-                ...basePractice,
-                courts: previousPracticeSnapshot.courts,
-                players: previousPracticeSnapshot.players,
-                matchInfo: previousPracticeSnapshot.matchInfo,
-                ...(previousPracticeSnapshot.rsvpPollId
-                  ? { rsvpPollId: previousPracticeSnapshot.rsvpPollId }
-                  : {})
-              }
-            };
-          });
-          showToast('Matchplay reset undone');
-        }
-      });
-      return;
-    }
-
-    const ids = new Set(selectedResetTeamIds.size > 0 ? selectedResetTeamIds : [activeTeam.id]);
-    const targetTeams = appState.teams.filter((t) => ids.has(t.id));
-    const pollsToClose = targetTeams
-      .filter((t) => Boolean(t.rsvpPollId))
-      .map((t) => t.rsvpPollId as string);
-
-    const teamCanLog = (team: Team): boolean => {
-      if (effectiveLoggedTeamIds.has(team.id)) return false;
-      return teamHasLoggableActivity(team);
-    };
-
-    const loggedCount = options.logBeforeReset
-      ? targetTeams.filter((t) => teamCanLog(t)).length
-      : 0;
-    const loadedNextCount = options.loadNextScheduled
-      ? targetTeams.filter((t) => (t.schedule?.length || 0) > 0).length
-      : 0;
-
-    const previousTeams = new Map(
-      targetTeams.map((t) => [
-        t.id,
-        {
-          courts: t.courts.map((c) => ({ ...c, slots: [...c.slots], oppNames: [...(c.oppNames || [])] })),
-          players: t.players.map((p) => ({ ...p })),
-          matchInfo: { ...t.matchInfo },
-          history: t.history.map((h) => ({ ...h })),
-          schedule: (t.schedule || []).map((s) => ({ ...s })),
-          rsvpPollId: t.rsvpPollId
-        }
-      ])
-    );
-    const previousLoggedIds = new Set(sessionLoggedTeamIds);
-
-    setAppState((prev) => ({
-      ...prev,
-      teams: prev.teams.map((t) => {
-        if (!ids.has(t.id)) return t;
-        const { rsvpPollId: _clearedPoll, ...restTeam } = t;
-        const nextHistory =
-          options.logBeforeReset && teamCanLog(t)
-            ? [buildMatchHistoryEntry(t, currentLogger), ...t.history]
-            : t.history;
-        const currentSchedule = t.schedule || [];
-        const shouldLoadNext = options.loadNextScheduled && currentSchedule.length > 0;
-        const nextMatchInfo = shouldLoadNext
-          ? applyScheduledMatchToInfo(t.matchInfo, currentSchedule[0])
-          : {
-              ...t.matchInfo,
-              opponent: '',
-              location: '',
-              homeAway: 'Home' as const,
-              date: '',
-              checkInTime: '',
-              doublesTime: '',
-              singlesTime: '',
-              locked: false,
-              lineupLocked: false
-            };
-        const nextSchedule = shouldLoadNext ? currentSchedule.slice(1) : currentSchedule;
-        return {
-          ...restTeam,
-          history: nextHistory,
-          schedule: nextSchedule,
-          courts: createDefaultCourts(),
-          players: t.players.map((p) => {
-            const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, ...basePlayer } = p;
-            return { ...basePlayer, status: 'pending', available: false };
-          }),
-          matchInfo: nextMatchInfo
-        };
-      })
-    }));
-    if (cloudUser && cloudUser.emailVerified && pollsToClose.length > 0) {
-      pollsToClose.forEach((pollId) => {
-        void setRsvpPollOpenState(pollId, false, cloudUser.uid).catch(() => {});
-      });
-    }
-    clearTeamScoreDrafts(ids);
-    setSessionLoggedTeamIds((prev) => {
-      const next = new Set(prev);
-      ids.forEach((id) => next.delete(id));
-      return next;
-    });
-    setIsResetModalOpen(false);
-
-    const teamLabel = `${ids.size} team${ids.size > 1 ? 's' : ''}`;
-    const summaryParts: string[] = [];
-    if (loggedCount > 0) summaryParts.push(`Logged ${loggedCount}`);
-    summaryParts.push(`reset ${teamLabel}`);
-    if (loadedNextCount > 0) {
-      summaryParts.push(
-        loadedNextCount === 1 ? 'loaded next match' : `loaded ${loadedNextCount} next matches`
-      );
-    }
-    const allPractice = targetTeams.length > 0 && targetTeams.every((t) => isTeamInPracticeMode(t));
-    const toastMessage =
-      summaryParts.length > 1
-        ? `${summaryParts[0].charAt(0).toUpperCase()}${summaryParts[0].slice(1)} & ${summaryParts.slice(1).join(', ')}`
-        : allPractice
-          ? `Reset ${teamLabel} for next practice`
-          : `Reset ${teamLabel} for next week`;
-
-    showToast(toastMessage, {
-      label: 'Undo',
-      onClick: () => {
-        setAppState((prev) => ({
-          ...prev,
-          teams: prev.teams.map((t) => {
-            const snap = previousTeams.get(t.id);
-            if (!snap) return t;
-            return {
-              ...t,
-              courts: snap.courts,
-              players: snap.players,
-              matchInfo: snap.matchInfo,
-              history: snap.history,
-              schedule: snap.schedule,
-              ...(snap.rsvpPollId ? { rsvpPollId: snap.rsvpPollId } : {})
-            };
-          })
-        }));
-        setSessionLoggedTeamIds(previousLoggedIds);
-        showToast('Reset undone');
-      }
-    });
-  };
-
-  const openArchiveSeasonModal = () => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    if (appState.teams.length === 0) return;
-    setSelectedArchiveTeamIds(new Set(appState.teams.map((t) => t.id)));
-    setIsArchiveSeasonModalOpen(true);
-  };
-
-  const toggleArchiveTeamSelection = (teamId: string) => {
-    setSelectedArchiveTeamIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(teamId)) {
-        if (next.size > 1) next.delete(teamId);
-      } else {
-        next.add(teamId);
-      }
-      return next;
-    });
-  };
-
-  const confirmArchiveSeason = (options: ArchiveSeasonOptions) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    const ids = new Set(selectedArchiveTeamIds.size > 0 ? selectedArchiveTeamIds : [activeTeam.id]);
-    const targetTeams = appState.teams.filter((t) => ids.has(t.id));
-    if (targetTeams.length === 0) return;
-
-    const pollsToClose = targetTeams
-      .filter((t) => Boolean(t.rsvpPollId))
-      .map((t) => t.rsvpPollId as string);
-
-    const previousTeams = appState.teams.map((t) => ({
-      ...t,
-      courts: t.courts.map((c) => ({ ...c, slots: [...c.slots], oppNames: [...(c.oppNames || [])] })),
-      players: t.players.map((p) => ({ ...p })),
-      matchInfo: { ...t.matchInfo },
-      history: t.history.map((h) => ({ ...h })),
-      deletedHistory: (t.deletedHistory || []).map((d) => ({ ...d })),
-      schedule: (t.schedule || []).map((s) => ({ ...s })),
-      ...(t.archivedSeasons ? { archivedSeasons: t.archivedSeasons.map((a) => ({ ...a })) } : {})
-    }));
-    const previousActiveTeamId = appState.activeTeamId;
-    const previousWorkspaceArchives = (appState.archivedSeasons || []).map((a) => ({ ...a }));
-    const previousLoggedIds = new Set(sessionLoggedTeamIds);
-    const archivedAt = new Date().toISOString();
-
-    setAppState((prev) => {
-      const newlyArchived: typeof previousWorkspaceArchives = [];
-      const carriedLegacyArchives: typeof previousWorkspaceArchives = [];
-
-      prev.teams.forEach((t) => {
-        if (!ids.has(t.id)) return;
-        const shouldLogExtra =
-          options.logUnloggedBeforeArchive &&
-          !effectiveLoggedTeamIds.has(t.id) &&
-          teamHasLoggableActivity(t);
-        const extraEntry = shouldLogExtra ? buildMatchHistoryEntry(t, currentLogger) : null;
-        const archived = buildArchivedSeason(t, options.seasonLabel, extraEntry, archivedAt);
-        newlyArchived.push(archived);
-
-        // Preserve any pre-existing team-level archives before removing the team
-        (t.archivedSeasons || []).forEach((legacy) => {
-          carriedLegacyArchives.push({
-            ...legacy,
-            teamId: legacy.teamId || t.id,
-            teamName: legacy.teamName || t.name
-          });
-        });
-      });
-
-      const seenIds = new Set<string>();
-      const mergedWorkspaceArchives = [
-        ...newlyArchived,
-        ...(prev.archivedSeasons || []),
-        ...carriedLegacyArchives
-      ]
-        .filter((s) => {
-          if (!s?.id || seenIds.has(s.id)) return false;
-          seenIds.add(s.id);
-          return true;
-        })
-        .slice(0, MAX_WORKSPACE_ARCHIVED_SEASONS);
-
-      // Preserve all archived teams' players & parent contacts in the shared Club Roster
-      let preservedClubRoster = prev.clubRoster;
-      prev.teams.forEach((t) => {
-        if (ids.has(t.id)) {
-          preservedClubRoster = upsertPlayersIntoClubRoster(preservedClubRoster, t.players, t.name);
-        }
-      });
-
-      const remainingTeams = prev.teams.filter((t) => !ids.has(t.id));
-      const nextActiveTeamId = remainingTeams.some((t) => t.id === prev.activeTeamId)
-        ? prev.activeTeamId
-        : remainingTeams[0]?.id || '';
-
-      return {
-        ...prev,
-        teams: remainingTeams,
-        activeTeamId: nextActiveTeamId,
-        archivedSeasons: mergedWorkspaceArchives,
-        ...(preservedClubRoster ? { clubRoster: preservedClubRoster } : {})
-      };
-    });
-
-    if (cloudUser && cloudUser.emailVerified && pollsToClose.length > 0) {
-      pollsToClose.forEach((pollId) => {
-        void setRsvpPollOpenState(pollId, false, cloudUser.uid).catch(() => {});
-      });
-    }
-    clearTeamScoreDrafts(ids);
-    setSessionLoggedTeamIds((prev) => {
-      const next = new Set(prev);
-      ids.forEach((id) => next.delete(id));
-      return next;
-    });
-    setIsArchiveSeasonModalOpen(false);
-    setActiveSlotPicker(null);
-    setActiveScorecardCourtId(null);
-    setOpenCourtMenuId(null);
-    setSwapSource(null);
-
-    const msg =
-      ids.size === 1
-        ? `Archived "${options.seasonLabel}" & removed team`
-        : `Archived "${options.seasonLabel}" & removed ${ids.size} teams`;
-
-    showToast(msg, {
-      label: 'Undo',
-      onClick: () => {
-        setAppState((prev) => ({
-          ...prev,
-          teams: previousTeams,
-          activeTeamId: previousActiveTeamId,
-          ...(previousWorkspaceArchives.length > 0
-            ? { archivedSeasons: previousWorkspaceArchives }
-            : { archivedSeasons: [] })
-        }));
-        setSessionLoggedTeamIds(previousLoggedIds);
-        showToast('Season archive undone — teams restored');
-      }
-    });
-  };
-
-  const startNewSeason = (teamId: string) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    setAppState((prev) => ({
-      ...prev,
-      activeTeamId: teamId,
-      teams: prev.teams.map((t) => {
-        if (t.id !== teamId) return t;
-        const { seasonStatus: _cleared, ...rest } = t;
-        void _cleared;
-        return rest;
-      })
-    }));
-    setCheckInSubTab('details');
-    navigateStep(1);
-    showToast('New season started — add your first match');
-  };
-
-  const togglePracticeMode = (enable: boolean) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    setOpenCourtMenuId(null);
-    setSwapSource(null);
-    setIsLogTeamPickerOpen(false);
-    setActiveSlotPicker(null);
-    setActiveScorecardCourtId(null);
-    setPendingDeletePlayerId(null);
-
-    setAppState((prev) => {
-      if (enable) {
-        return {
-          ...prev,
-          practiceMode: true,
-          practiceSession: buildClubPracticeSession(
-            prev.teams,
-            prev.practiceSession,
-            prev.clubRoster,
-            prev.matchplayPreset
-          )
-        };
-      }
-      return {
-        ...prev,
-        practiceMode: false
-      };
-    });
-
-    if (enable) {
-      showToast('Switched to Matchplay — shared club roster active');
-    } else {
-      showToast('Switched to JTT');
-    }
-  };
-
-  const syncPracticePoolFromRosters = () => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    setAppState((prev) => ({
-      ...prev,
-      practiceSession: buildClubPracticeSession(
-        prev.teams,
-        prev.practiceSession,
-        prev.clubRoster,
-        prev.matchplayPreset
-      )
-    }));
-    showToast('Synced Matchplay roster from Club Roster & JTT teams');
-  };
-
-  const updateMatchplayPreset = (patch: Partial<MatchplayPreset>) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    setAppState((prev) => ({
-      ...prev,
-      matchplayPreset: {
-        ...(prev.matchplayPreset || DEFAULT_MATCHPLAY_PRESET),
-        ...patch
-      }
-    }));
-  };
-
-  const applyMatchplayPresetToSession = (presetOverride?: MatchplayPreset) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    setAppState((prev) => {
-      const preset = presetOverride || prev.matchplayPreset || DEFAULT_MATCHPLAY_PRESET;
-      const basePractice =
-        prev.practiceSession ||
-        buildClubPracticeSession(prev.teams, null, prev.clubRoster, preset);
-      return {
-        ...prev,
-        matchplayPreset: preset,
-        practiceSession: {
-          ...basePractice,
-          matchInfo: {
-            ...basePractice.matchInfo,
-            opponent: preset.sessionLabel,
-            location: preset.location,
-            startTime: preset.startTime || '3:00 PM',
-            endTime: preset.endTime || '5:00 PM',
-            roundCount:
-              preset.roundCount === 1 || preset.roundCount === 2 || preset.roundCount === 3
-                ? preset.roundCount
-                : 3,
-            checkInTime: preset.warmupTime,
-            doublesTime: preset.r1Time,
-            singlesTime: preset.r2Time
-          },
-          courts: basePractice.courts.map((c) => {
-            if (c.timeSlot === '1st Hr') return { ...c, roundTime: preset.r1Time };
-            if (c.timeSlot === '2nd Hr') return { ...c, roundTime: preset.r2Time };
-            if (c.timeSlot === '3rd Hr') return { ...c, roundTime: preset.r3Time };
-            return c;
-          })
-        }
-      };
-    });
-    showToast('Applied Matchplay preset to current session');
-  };
-
-  const createArchivedSeason = (teamName: string, label: string): ArchivedSeason | null => {
-    if (!canManageAdmin) {
-      showToast('Head Coach only');
-      return null;
-    }
-    const created = createEmptyArchivedSeason(teamName, label);
-    setAppState((prev) => ({
-      ...prev,
-      archivedSeasons: [created, ...(prev.archivedSeasons || [])].slice(
-        0,
-        MAX_WORKSPACE_ARCHIVED_SEASONS
-      )
-    }));
-    showToast(`Added "${created.teamName}" to Past Seasons`);
-    return created;
-  };
-
-  const updateArchivedSeason = (updated: ArchivedSeason) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    const normalized = recomputeArchivedSeason(updated);
-    setAppState((prev) => {
-      const existingWs = prev.archivedSeasons || [];
-      const foundInWs = existingWs.some((s) => s.id === normalized.id);
-      const nextWorkspaceArchives = foundInWs
-        ? existingWs.map((s) => (s.id === normalized.id ? normalized : s))
-        : [normalized, ...existingWs].slice(0, MAX_WORKSPACE_ARCHIVED_SEASONS);
-      const nextTeams = prev.teams.map((t) => {
-        if (!t.archivedSeasons?.some((s) => s.id === normalized.id)) return t;
-        return {
-          ...t,
-          archivedSeasons: t.archivedSeasons.map((s) => (s.id === normalized.id ? normalized : s))
-        };
-      });
-      return {
-        ...prev,
-        teams: nextTeams,
-        archivedSeasons: nextWorkspaceArchives
-      };
-    });
-  };
-
-  const deleteArchivedSeason = (seasonId: string) => {
-    if (!canManageAdmin) return showToast('Head Coach only');
-    const removed =
-      (appState.archivedSeasons || []).find((s) => s.id === seasonId) ||
-      (activeTeam.archivedSeasons || []).find((s) => s.id === seasonId);
-    setAppState((prev) => {
-      const nextWorkspaceArchives = (prev.archivedSeasons || []).filter((s) => s.id !== seasonId);
-      const nextTeams = prev.teams.map((t) => {
-        if (!t.archivedSeasons?.some((s) => s.id === seasonId)) return t;
-        const nextTeamArchives = t.archivedSeasons.filter((s) => s.id !== seasonId);
-        const { archivedSeasons: _old, ...rest } = t;
-        void _old;
-        return nextTeamArchives.length > 0 ? { ...rest, archivedSeasons: nextTeamArchives } : rest;
-      });
-      const { archivedSeasons: _oldWs, ...restState } = prev;
-      void _oldWs;
-      return {
-        ...restState,
-        teams: nextTeams,
-        ...(nextWorkspaceArchives.length > 0 ? { archivedSeasons: nextWorkspaceArchives } : {})
-      };
-    });
-    showToast(removed ? `Deleted "${removed.label}" archive` : 'Archived season deleted');
-  };
+  const {
+    deleteTeam,
+    openResetConfirmModal,
+    toggleResetTeamSelection,
+    confirmFullReset,
+    openArchiveSeasonModal,
+    toggleArchiveTeamSelection,
+    confirmArchiveSeason,
+    startNewSeason,
+    togglePracticeMode,
+    syncPracticePoolFromRosters,
+    updateMatchplayPreset,
+    applyMatchplayPresetToSession,
+    createArchivedSeason,
+    updateArchivedSeason,
+    deleteArchivedSeason
+  } = useTeamLifecycleActions({
+    appState,
+    setAppState,
+    activeTeam,
+    canManageAdmin,
+    cloudUser,
+    currentLogger,
+    sessionLoggedTeamIds,
+    effectiveLoggedTeamIds,
+    setSessionLoggedTeamIds,
+    selectedResetTeamIds,
+    setSelectedResetTeamIds,
+    setIsResetModalOpen,
+    selectedArchiveTeamIds,
+    setSelectedArchiveTeamIds,
+    setIsArchiveSeasonModalOpen,
+    setSelectedLogTeamIds,
+    setIsLogTeamPickerOpen,
+    setActiveSlotPicker,
+    setActiveScorecardCourtId,
+    setOpenCourtMenuId,
+    setSwapSource,
+    setPendingDeletePlayerId,
+    setCheckInSubTab,
+    navigateStep,
+    showToast
+  });
 
   const {
     addScheduledMatches,
@@ -1602,19 +973,30 @@ export default function App() {
   });
 
   const m = activeTeam.matchInfo;
-  const { inCount, pendingCount, outCount } = getAvailabilityCounts(activeTeam);
-  const seasonRecord = computeSeasonRecord(activeTeam);
-  const activeNonDefaultedCourts = activeTeam.courts.filter((c) => !c.isDefaulted);
-  const totalSlots = activeNonDefaultedCourts.reduce((sum, c) => sum + c.slots.length, 0);
-  const filledSlots = activeNonDefaultedCourts.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
-  const openSlots = Math.max(0, totalSlots - filledSlots);
-  const doublesCourts = activeTeam.courts.filter((c) => c.type !== 'Singles');
-  const singlesCourts = activeTeam.courts.filter((c) => c.type === 'Singles');
-  const { ourGames, oppGames, hasAnyScore } = computeScorecardTotals(activeTeam);
+  const { inCount, pendingCount, outCount } = useMemo(
+    () => getAvailabilityCounts(activeTeam),
+    [activeTeam]
+  );
+  const seasonRecord = useMemo(() => computeSeasonRecord(activeTeam), [activeTeam]);
+  const { filledSlots, openSlots, doublesCourts, singlesCourts } = useMemo(() => {
+    const activeNonDefaulted = activeTeam.courts.filter((c) => !c.isDefaulted);
+    const total = activeNonDefaulted.reduce((sum, c) => sum + c.slots.length, 0);
+    const filled = activeNonDefaulted.reduce((sum, c) => sum + c.slots.filter(Boolean).length, 0);
+    return {
+      filledSlots: filled,
+      openSlots: Math.max(0, total - filled),
+      doublesCourts: activeTeam.courts.filter((c) => c.type !== 'Singles'),
+      singlesCourts: activeTeam.courts.filter((c) => c.type === 'Singles')
+    };
+  }, [activeTeam.courts]);
+  const { ourGames, oppGames, hasAnyScore } = useMemo(
+    () => computeScorecardTotals(activeTeam),
+    [activeTeam]
+  );
   const activeLoggedMatch = loggedMatchByTeamId[activeTeam.id] || null;
   const isTeamLogged = effectiveLoggedTeamIds.has(activeTeam.id);
-  const playerStats = computePlayerStats(activeTeam);
-  const subs = getUnassignedAvailablePlayers(activeTeam);
+  const playerStats = useMemo(() => computePlayerStats(activeTeam), [activeTeam]);
+  const subs = useMemo(() => getUnassignedAvailablePlayers(activeTeam), [activeTeam]);
 
   const activeCourtDrawer = activeScorecardCourtId
     ? activeTeam.courts.find((c) => c.id === activeScorecardCourtId) || null
@@ -1684,6 +1066,31 @@ export default function App() {
   const lineupTextMessage = applyTemplateTags(appState.templates.lineup, activeTeam);
   const coachTextMessage = buildCoachTextMessage(activeTeam);
 
+  const workspaceContextValue = useMemo(
+    () => ({
+      teams: appState.teams,
+      activeTeam,
+      isPracticeMode,
+      isWorkspaceOwner,
+      canManageAdmin,
+      selectTeam,
+      togglePracticeMode,
+      navigateStep,
+      openSettingsModal
+    }),
+    [
+      appState.teams,
+      activeTeam,
+      isPracticeMode,
+      isWorkspaceOwner,
+      canManageAdmin,
+      selectTeam,
+      togglePracticeMode,
+      navigateStep,
+      openSettingsModal
+    ]
+  );
+
   if (fatalCloudError) {
     throw fatalCloudError;
   }
@@ -1724,31 +1131,25 @@ export default function App() {
           theme={theme}
           ui={ui}
         />
-        {toastMessage && (
-          <div className="fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-[60] px-4 flex justify-center pointer-events-none">
-            <div
-              role="status"
-              aria-live="polite"
-              aria-atomic="true"
-              className="pointer-events-auto px-4 py-2.5 border border-white/20 rounded-full text-sm font-extrabold shadow-2xl max-w-full flex items-center gap-3"
-              style={{
-                backgroundColor: theme.dark900,
-                color: theme.accent400
-              }}
-            >
-              <span className="truncate">{toastMessage}</span>
-            </div>
-          </div>
-        )}
+        <ToastViewport compact />
       </>
     );
   }
 
   return (
+    <WorkspaceProvider value={workspaceContextValue}>
     <div
       className="min-h-screen flex flex-col font-sans transition-colors"
       style={{ backgroundColor: isDarkMode ? '#070D17' : theme.bg, color: isDarkMode ? '#F1F5F9' : '#0F172A' }}
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2.5 focus:rounded-xl focus:font-extrabold focus:text-sm focus:shadow-2xl focus:outline-none focus:ring-2 focus:ring-offset-2 focus:bg-brand-navy focus:text-brand-lime focus:ring-brand-lime"
+      >
+        Skip to main content
+      </a>
+      <h1 className="sr-only">Court Captain</h1>
+
       {/* DESKTOP LEFT SIDEBAR & MOBILE LANDSCAPE RAIL NAVIGATION */}
       <DesktopSidebar
         teams={appState.teams}
@@ -1780,524 +1181,58 @@ export default function App() {
       />
 
       {/* STICKY TOP HEADER & WORKSPACE / TEAM SWITCHER BAR (PORTRAIT MOBILE / TABLET) */}
-      <header className="lg:hidden phone-landscape:hidden sticky top-0 z-40">
-        {isMobileTeamMenuOpen && (canManageAdmin || (!isPracticeMode && appState.teams.length > 1)) && (
-          <div
-            aria-hidden="true"
-            onClick={() => setIsMobileTeamMenuOpen(false)}
-            className="fixed inset-0 bg-slate-950/30 backdrop-blur-[1.5px] z-30"
-          />
-        )}
-        <div
-          className={`relative z-40 border-b backdrop-blur-md pt-[env(safe-area-inset-top)] transition-colors ${
-            isDarkMode
-              ? 'bg-[#0B192C]/95 border-slate-800/90 text-white'
-              : 'bg-white/95 border-slate-200/80 text-slate-900'
-          }`}
-        >
-          <div className="max-w-lg md:max-w-3xl lg:max-w-6xl mx-auto px-3.5 md:px-6 h-14 flex items-center justify-between gap-2.5">
-            <h1 className="sr-only">Court Captain</h1>
-            <div className="flex-1 min-w-0 flex items-center gap-2">
-              {canManageAdmin || (!isPracticeMode && appState.teams.length > 1) ? (
-                <button
-                  type="button"
-                  onClick={() => setIsMobileTeamMenuOpen((open) => !open)}
-                  aria-haspopup="menu"
-                  aria-expanded={isMobileTeamMenuOpen}
-                  aria-label={
-                    isPracticeMode
-                      ? 'Switch workspace or team (currently Matchplay)'
-                      : `Switch workspace or team (currently ${appState.teams.length > 0 ? activeTeam.name : 'JTT'})`
-                  }
-                  className={`min-h-[44px] -ml-1 pl-1 pr-2.5 py-1 rounded-full flex items-center gap-2 min-w-0 max-w-full transition active:scale-[0.98] ${
-                    isMobileTeamMenuOpen
-                      ? isDarkMode
-                        ? 'bg-white/12'
-                        : 'bg-slate-100'
-                      : isDarkMode
-                        ? 'hover:bg-white/8'
-                        : 'hover:bg-slate-100/80'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-2xs"
-                    style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
-                  >
-                    <TennisBall className="w-[18px] h-[18px]" />
-                  </span>
-                  {isPracticeMode && (
-                    <span
-                      aria-hidden="true"
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
-                      }`}
-                    />
-                  )}
-                  <span className="text-[15px] font-extrabold tracking-tight truncate">
-                    {isPracticeMode
-                      ? 'Matchplay'
-                      : appState.teams.length > 0
-                        ? activeTeam.name
-                        : 'JTT'}
-                  </span>
-                  <ChevronDown
-                    className={`w-4 h-4 shrink-0 transition-transform ${
-                      isDarkMode ? 'text-slate-300' : 'text-slate-500'
-                    } ${isMobileTeamMenuOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              ) : (
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-2xs"
-                    style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
-                  >
-                    <TennisBall className="w-[18px] h-[18px]" />
-                  </span>
-                  {isPracticeMode && (
-                    <span
-                      aria-hidden="true"
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
-                      }`}
-                    />
-                  )}
-                  <span className="text-[15px] font-extrabold tracking-tight truncate">
-                    {isPracticeMode ? 'Matchplay' : activeTeam.name}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {isMatchDayPreview && (
-                <button
-                  type="button"
-                  onClick={exitMatchDayMode}
-                  aria-label="Match-Day Mode preview is active. Tap to return to Head Coach view."
-                  className={`min-h-[44px] px-3 py-1 rounded-full border text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap transition active:scale-95 ${
-                    isDarkMode
-                      ? 'bg-[#C4E62D]/15 hover:bg-[#C4E62D]/25 border-[#C4E62D]/35 text-[#C4E62D]'
-                      : 'bg-lime-100 hover:bg-lime-200/80 border-lime-300 text-[#0B192C]'
-                  }`}
-                >
-                  <span>Match-Day</span>
-                  <X className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={openNotificationsModal}
-                aria-label={
-                  totalNotificationCount > 0
-                    ? `Notifications (${totalNotificationCount} active)`
-                    : 'Notifications'
-                }
-                className={`relative w-11 h-11 rounded-full border flex items-center justify-center transition active:scale-95 ${
-                  isDarkMode
-                    ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
-                    : 'bg-white hover:bg-slate-50 border-slate-200/90 text-slate-700 shadow-2xs'
-                }`}
-              >
-                <Bell className="w-[19px] h-[19px]" />
-                {hasUnreadNotificationDot && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0B192C]"
-                  />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => openSettingsModal('hub')}
-                aria-label="Settings"
-                className={`w-11 h-11 rounded-full border flex items-center justify-center transition active:scale-95 ${
-                  isDarkMode
-                    ? 'bg-white/10 hover:bg-white/15 border-white/15'
-                    : 'bg-[#0B192C] hover:bg-[#132542] border-[#0B192C] shadow-2xs'
-                }`}
-                style={{ color: theme.accent400 }}
-              >
-                <Settings className="w-[19px] h-[19px]" />
-              </button>
-            </div>
-          </div>
-
-          {isMobileTeamMenuOpen && (canManageAdmin || (!isPracticeMode && appState.teams.length > 1)) && (
-            <div className="max-w-lg md:max-w-3xl mx-auto px-3.5 md:px-6 pb-3 pt-1">
-              <div
-                role="menu"
-                aria-label="Switch workspace or team"
-                className={`rounded-2xl border shadow-xl p-1.5 space-y-1 max-h-[60vh] overflow-y-auto ${
-                  isDarkMode
-                    ? 'bg-[#0F1B2E] border-slate-700/80 text-white'
-                    : 'bg-white border-slate-200/90 text-slate-900'
-                }`}
-              >
-                {canManageAdmin && (
-                  <div
-                    className={`px-3 pt-1 pb-0.5 text-[10px] font-extrabold uppercase tracking-[0.14em] ${
-                      isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                    }`}
-                  >
-                    JTT Teams
-                  </div>
-                )}
-
-                {appState.teams.length > 0 ? (
-                  appState.teams.map((team) => {
-                    const isActive = !isPracticeMode && team.id === activeTeam.id;
-                    const tm = getTeamCoverageMetrics(team);
-                    const isOff = isTeamInOffseason(team);
-                    const isLogged = !isOff && effectiveLoggedTeamIds.has(team.id);
-                    const statusLabel = isOff
-                      ? 'Off-Season'
-                      : isLogged
-                        ? 'Logged'
-                        : tm.isShortPlayers
-                          ? `Short ${Math.max(1, tm.playableMinPlayers - tm.inCount)}`
-                          : tm.pendingCount > 0
-                            ? `${tm.pendingCount} ?`
-                            : tm.isPlayable && tm.totalMatches > 0 && tm.filledMatches === tm.totalMatches
-                              ? 'Ready'
-                              : `${tm.filledMatches}/${tm.totalMatches}`;
-                    const statusClass = isOff
-                      ? isDarkMode
-                        ? 'text-sky-300'
-                        : 'text-sky-700'
-                      : isLogged
-                        ? isDarkMode
-                          ? 'text-emerald-400'
-                          : 'text-emerald-700'
-                        : tm.isShortPlayers
-                          ? isDarkMode
-                            ? 'text-rose-400'
-                            : 'text-rose-600'
-                          : tm.pendingCount > 0
-                            ? isDarkMode
-                              ? 'text-amber-300'
-                              : 'text-amber-700'
-                            : tm.isPlayable && tm.totalMatches > 0 && tm.filledMatches === tm.totalMatches
-                              ? isDarkMode
-                                ? 'text-emerald-400'
-                                : 'text-emerald-700'
-                              : isDarkMode
-                                ? 'text-slate-400'
-                                : 'text-slate-500';
-                    const dateMeta = team.matchInfo.date?.trim();
-                    const subtitle = isOff
-                      ? `Off-Season · ${team.players.length} players`
-                      : dateMeta
-                        ? `${dateMeta} · ${tm.inCount} IN`
-                        : `${tm.inCount} IN`;
-
-                    return (
-                      <button
-                        key={team.id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isActive}
-                        onClick={() => {
-                          if (isPracticeMode) togglePracticeMode(false);
-                          selectTeam(team.id);
-                          setIsMobileTeamMenuOpen(false);
-                        }}
-                        className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition active:scale-[0.99] ${
-                          isActive
-                            ? isDarkMode
-                              ? 'bg-[#172740] ring-1 ring-slate-700/80'
-                              : 'bg-slate-100/90 ring-1 ring-slate-200/90'
-                            : isDarkMode
-                              ? 'hover:bg-white/5'
-                              : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="text-sm font-extrabold tracking-tight truncate">
-                            {team.name}
-                          </div>
-                          <div
-                            className={`text-[11px] font-semibold truncate tabular-nums mt-0.5 ${
-                              isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                            }`}
-                          >
-                            {subtitle}
-                          </div>
-                        </div>
-                        <div className="shrink-0 flex items-center gap-2">
-                          <span className={`text-[11px] font-extrabold tabular-nums ${statusClass}`}>
-                            {statusLabel}
-                          </span>
-                          {isActive && (
-                            <Check
-                              className="w-4 h-4 shrink-0"
-                              style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-                            />
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })
-                ) : (
-                  canManageAdmin && (
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={!isPracticeMode}
-                      onClick={() => {
-                        if (isPracticeMode) togglePracticeMode(false);
-                        setIsMobileTeamMenuOpen(false);
-                      }}
-                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-left transition active:scale-[0.99] ${
-                        !isPracticeMode
-                          ? isDarkMode
-                            ? 'bg-[#172740] ring-1 ring-slate-700/80'
-                            : 'bg-slate-100/90 ring-1 ring-slate-200/90'
-                          : isDarkMode
-                            ? 'hover:bg-white/5'
-                            : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-extrabold tracking-tight">JTT Home</div>
-                        <div
-                          className={`text-[11px] font-semibold truncate mt-0.5 ${
-                            isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          No active season teams
-                        </div>
-                      </div>
-                      {!isPracticeMode && (
-                        <Check
-                          className="w-4 h-4 shrink-0"
-                          style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
-                        />
-                      )}
-                    </button>
-                  )
-                )}
-
-                {canManageAdmin && (
-                  <>
-                    <div
-                      className={`my-1 border-t ${
-                        isDarkMode ? 'border-slate-800' : 'border-slate-200/80'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={isPracticeMode}
-                      onClick={() => {
-                        if (!isPracticeMode) togglePracticeMode(true);
-                        setIsMobileTeamMenuOpen(false);
-                      }}
-                      className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition active:scale-[0.99] ${
-                        isPracticeMode
-                          ? isDarkMode
-                            ? 'bg-teal-500/12 ring-1 ring-teal-400/35'
-                            : 'bg-teal-50 ring-1 ring-teal-200'
-                          : isDarkMode
-                            ? 'hover:bg-white/5'
-                            : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
-                        }`}
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-extrabold tracking-tight truncate">
-                          Matchplay
-                        </div>
-                        <div
-                          className={`text-[11px] font-semibold truncate tabular-nums mt-0.5 ${
-                            isDarkMode ? 'text-slate-400' : 'text-slate-500'
-                          }`}
-                        >
-                          {[
-                            appState.practiceSession?.matchInfo?.opponent?.trim() ||
-                              appState.matchplayPreset?.sessionLabel?.trim() ||
-                              'Club Matchplay',
-                            appState.practiceSession?.matchInfo?.date?.trim()
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </div>
-                      </div>
-                      {isPracticeMode && (
-                        <Check
-                          className={`w-4 h-4 shrink-0 ${
-                            isDarkMode ? 'text-teal-300' : 'text-teal-700'
-                          }`}
-                        />
-                      )}
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </header>
+      <MobileHeader
+        teams={appState.teams}
+        activeTeam={activeTeam}
+        practiceSession={appState.practiceSession}
+        matchplayPreset={appState.matchplayPreset}
+        isPracticeMode={isPracticeMode}
+        canManageAdmin={canManageAdmin}
+        isMatchDayPreview={isMatchDayPreview}
+        isMobileTeamMenuOpen={isMobileTeamMenuOpen}
+        setIsMobileTeamMenuOpen={setIsMobileTeamMenuOpen}
+        effectiveLoggedTeamIds={effectiveLoggedTeamIds}
+        hasUnreadNotificationDot={hasUnreadNotificationDot}
+        totalNotificationCount={totalNotificationCount}
+        selectTeam={selectTeam}
+        togglePracticeMode={togglePracticeMode}
+        exitMatchDayMode={exitMatchDayMode}
+        openNotificationsModal={openNotificationsModal}
+        openSettingsModal={openSettingsModal}
+        isDarkMode={isDarkMode}
+        theme={theme}
+      />
 
       {/* MAIN CONTENT VIEWPORT */}
       <div className="flex-1 flex flex-col min-w-0 phone-landscape:pl-[calc(4rem+env(safe-area-inset-left))] lg:pl-56 xl:pl-64">
         <main
-          className={`flex-1 flex flex-col w-full mx-auto pt-3.5 md:pt-5 lg:pt-0 phone-landscape:pt-1.5 ${
+          id="main-content"
+          tabIndex={-1}
+          className={`flex-1 flex flex-col w-full mx-auto outline-none pt-3.5 md:pt-5 lg:pt-0 phone-landscape:pt-1.5 ${
             hasNoActiveTeams
               ? 'pb-[calc(1.75rem+max(1rem,env(safe-area-inset-bottom)))]'
               : 'pb-[calc(6.75rem+max(1.25rem,env(safe-area-inset-bottom)))]'
           } lg:pb-0 phone-landscape:pb-3 px-3.5 md:px-6 lg:px-0 phone-landscape:pl-3 phone-landscape:pr-[max(0.75rem,env(safe-area-inset-right))] max-w-lg md:max-w-3xl lg:max-w-none phone-landscape:max-w-none`}
         >
           {/* SLIM IN-FLOW TOP CONTEXT BAR FOR MOBILE LANDSCAPE (scrolls naturally, full-size controls) */}
-          <div className="hidden phone-landscape:flex items-center justify-between gap-2 mb-2 min-h-[34px] shrink-0">
-            <div className="flex-1 min-w-0 flex items-center gap-2">
-              {!isPracticeMode && currentStep !== 0 && appState.teams.length > 1 ? (
-                <TeamSwitcherBar
-                  teams={appState.teams}
-                  activeTeamId={activeTeam.id}
-                  selectTeam={selectTeam}
-                  sessionLoggedTeamIds={effectiveLoggedTeamIds}
-                  isDarkMode={isDarkMode}
-                  theme={theme}
-                />
-              ) : (
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: theme.dark900, color: theme.accent400 }}
-                  >
-                    <TennisBall className="w-3.5 h-3.5" />
-                  </span>
-                  {isPracticeMode && (
-                    <span
-                      aria-hidden="true"
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        isDarkMode ? 'bg-teal-400' : 'bg-teal-600'
-                      }`}
-                    />
-                  )}
-                  <span
-                    className={`text-xs font-extrabold tracking-tight truncate ${
-                      isDarkMode ? 'text-slate-100' : 'text-slate-900'
-                    }`}
-                  >
-                    {isPracticeMode ? 'Matchplay' : activeTeam.name}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {canManageAdmin && (
-                <div
-                  role="group"
-                  aria-label="Workspace mode"
-                  className={`inline-flex items-center p-0.5 rounded-full border ${
-                    isDarkMode
-                      ? 'bg-[#0F1B2E] border-slate-800'
-                      : 'bg-white border-slate-200/90'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={!isPracticeMode}
-                    onClick={() => {
-                      if (isPracticeMode) togglePracticeMode(false);
-                    }}
-                    className={`h-7 px-2.5 rounded-full text-[11px] font-extrabold transition ${
-                      !isPracticeMode
-                        ? isDarkMode
-                          ? 'bg-slate-700 text-white'
-                          : 'bg-slate-900 text-white'
-                        : isDarkMode
-                          ? 'text-slate-400 hover:text-white'
-                          : 'text-slate-500 hover:text-slate-900'
-                    }`}
-                  >
-                    JTT
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={isPracticeMode}
-                    onClick={() => {
-                      if (!isPracticeMode) togglePracticeMode(true);
-                    }}
-                    className={`h-7 px-2.5 rounded-full text-[11px] font-extrabold transition ${
-                      isPracticeMode
-                        ? isDarkMode
-                          ? 'bg-teal-500/25 text-teal-200'
-                          : 'bg-teal-600 text-white'
-                        : isDarkMode
-                          ? 'text-slate-400 hover:text-white'
-                          : 'text-slate-500 hover:text-slate-900'
-                    }`}
-                  >
-                    Matchplay
-                  </button>
-                </div>
-              )}
-              {isMatchDayPreview && (
-                <button
-                  type="button"
-                  onClick={exitMatchDayMode}
-                  aria-label="Match-Day Mode preview is active. Tap to return to Head Coach view."
-                  className={`h-9 px-2.5 rounded-full border text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition active:scale-95 ${
-                    isDarkMode
-                      ? 'bg-[#C4E62D]/15 hover:bg-[#C4E62D]/25 border-[#C4E62D]/35 text-[#C4E62D]'
-                      : 'bg-lime-100 hover:bg-lime-200/80 border-lime-300 text-[#0B192C]'
-                  }`}
-                >
-                  <span>Match-Day</span>
-                  <X className="w-3 h-3 shrink-0 opacity-75" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={openNotificationsModal}
-                aria-label={
-                  totalNotificationCount > 0
-                    ? `Notifications (${totalNotificationCount} active)`
-                    : 'Notifications'
-                }
-                className={`relative w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 ${
-                  isDarkMode
-                    ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
-                    : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
-                }`}
-              >
-                <Bell className="w-4 h-4" />
-                {hasUnreadNotificationDot && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-2 right-2 w-2 h-2 rounded-full"
-                    style={{
-                      backgroundColor: isDarkMode ? theme.accent400 : '#059669'
-                    }}
-                  />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => openSettingsModal('hub')}
-                aria-label="Settings"
-                className={`w-9 h-9 rounded-full border flex items-center justify-center transition active:scale-95 ${
-                  isDarkMode
-                    ? 'bg-[#0F1B2E] border-slate-800 text-slate-200 hover:bg-[#132238]'
-                    : 'bg-white border-slate-200/90 text-slate-700 shadow-2xs hover:bg-slate-50'
-                }`}
-              >
-                <Settings className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
+          <MobileLandscapeBar
+            teams={appState.teams}
+            activeTeam={activeTeam}
+            currentStep={currentStep}
+            isPracticeMode={isPracticeMode}
+            canManageAdmin={canManageAdmin}
+            isMatchDayPreview={isMatchDayPreview}
+            effectiveLoggedTeamIds={effectiveLoggedTeamIds}
+            hasUnreadNotificationDot={hasUnreadNotificationDot}
+            totalNotificationCount={totalNotificationCount}
+            selectTeam={selectTeam}
+            togglePracticeMode={togglePracticeMode}
+            exitMatchDayMode={exitMatchDayMode}
+            openNotificationsModal={openNotificationsModal}
+            openSettingsModal={openSettingsModal}
+            isDarkMode={isDarkMode}
+            theme={theme}
+          />
 
           <OfflineIndicator isDarkMode={isDarkMode} edgeToEdgeDesktop />
             {hasNoActiveTeams ? (
@@ -2895,41 +1830,18 @@ export default function App() {
       </Suspense>
 
       {/* TOAST NOTIFICATION (WITH OPTIONAL UNDO) */}
-      {toastMessage && (
-        <div className="fixed inset-x-0 bottom-[calc(6.25rem+max(1.25rem,env(safe-area-inset-bottom)))] lg:bottom-6 phone-landscape:bottom-3 z-[60] px-4 flex justify-center pointer-events-none">
-          <div
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            className={`pointer-events-auto ${
-              toastAction ? 'pl-4 pr-2 py-1.5 border-2' : 'px-4 py-2.5 border border-white/20'
-            } rounded-full text-sm font-extrabold shadow-2xl max-w-full flex items-center gap-3`}
-            style={{
-              backgroundColor: theme.dark900,
-              color: theme.accent400,
-              ...(toastAction ? { borderColor: theme.accent400 } : {})
-            }}
-          >
-            <span className="truncate">{toastMessage}</span>
-            {toastAction && (
-              <button
-                type="button"
-                onClick={() => {
-                  const action = toastAction;
-                  if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-                  setToastAction(null);
-                  setToastMessage('');
-                  action.onClick();
-                }}
-                className="min-h-[34px] px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-wide shrink-0 transition active:scale-95"
-                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-              >
-                {toastAction.label}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      <ToastViewport />
     </div>
+    </WorkspaceProvider>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
+    </ThemeProvider>
   );
 }

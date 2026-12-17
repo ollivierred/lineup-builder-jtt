@@ -239,8 +239,12 @@ export function useCoachInvites({
   ]);
 
   // Live subscription to outgoing and incoming co-coach invites
+  const inviteUserUid = cloudUser?.uid ?? null;
+  const inviteUserEmail = cloudUser?.email ?? null;
+  const inviteUserVerified = Boolean(cloudUser?.emailVerified);
+
   useEffect(() => {
-    if (!isAuthReady || !cloudUser || !cloudUser.emailVerified) {
+    if (!isAuthReady || !inviteUserUid || !inviteUserVerified) {
       setOutgoingInvites([]);
       setIncomingInvites([]);
       setHasLoadedInvites(false);
@@ -251,7 +255,7 @@ export function useCoachInvites({
       return;
     }
 
-    const emailLower = normalizeEmail(cloudUser.email);
+    const emailLower = normalizeEmail(inviteUserEmail);
     if (!emailLower) return;
 
     let cancelled = false;
@@ -262,7 +266,7 @@ export function useCoachInvites({
     loadCloudSync()
       .then(({ subscribeToCoachInvites }) => {
         if (cancelled) return;
-        unsubInvites = subscribeToCoachInvites(cloudUser.uid, emailLower, {
+        unsubInvites = subscribeToCoachInvites(inviteUserUid, emailLower, {
           onOutgoing: (invites) => {
             if (outgoingInitializedRef.current) {
               for (const inv of invites) {
@@ -328,7 +332,7 @@ export function useCoachInvites({
             if (
               !canUseOwnWorkspace &&
               acceptedSharedInvite &&
-              (!activeWorkspaceOwnerId || activeWorkspaceOwnerId === cloudUser.uid)
+              (!activeWorkspaceOwnerId || activeWorkspaceOwnerId === inviteUserUid)
             ) {
               setActiveWorkspaceOwnerId(acceptedSharedInvite.workspaceOwnerId);
               return;
@@ -336,11 +340,11 @@ export function useCoachInvites({
 
             if (
               activeWorkspaceOwnerId &&
-              activeWorkspaceOwnerId !== cloudUser.uid &&
+              activeWorkspaceOwnerId !== inviteUserUid &&
               !activeSharedInvites.some((inv) => inv.workspaceOwnerId === activeWorkspaceOwnerId)
             ) {
               if (canUseOwnWorkspace) {
-                setActiveWorkspaceOwnerId(cloudUser.uid);
+                setActiveWorkspaceOwnerId(inviteUserUid);
                 showToastRef.current('Shared access ended — switched to your teams');
               } else {
                 setActiveWorkspaceOwnerId(null);
@@ -365,9 +369,9 @@ export function useCoachInvites({
   }, [
     isAuthReady,
     canUseOwnWorkspace,
-    cloudUser?.uid,
-    cloudUser?.email,
-    cloudUser?.emailVerified,
+    inviteUserUid,
+    inviteUserEmail,
+    inviteUserVerified,
     activeWorkspaceOwnerId,
     setActiveWorkspaceOwnerId,
     setIsSettingsOpen,

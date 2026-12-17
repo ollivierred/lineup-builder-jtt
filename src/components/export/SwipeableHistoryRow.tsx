@@ -200,7 +200,7 @@ export function SwipeableHistoryRow({
         aria-label={`View match details vs ${match.opponent || 'Opponent'} on ${match.date}`}
         className={`w-full min-h-[56px] py-3 pr-1 flex items-center justify-between gap-2 text-left transition ${
           isDarkMode
-            ? 'bg-slate-900 md:bg-[#091220] hover:bg-slate-800/80'
+            ? 'bg-slate-900 md:bg-surface-dark-abyss hover:bg-slate-800/80'
             : 'bg-white hover:bg-slate-50'
         }`}
       >
@@ -265,7 +265,7 @@ export function SwipeableHistoryRow({
           onEdit(match);
         }}
         className={`relative py-3 pr-1 flex items-center justify-between gap-2 touch-pan-y cursor-pointer ${
-          isDarkMode ? 'bg-slate-900 md:bg-[#091220] hover:bg-slate-800' : 'bg-white hover:bg-slate-50'
+          isDarkMode ? 'bg-slate-900 md:bg-surface-dark-abyss hover:bg-slate-800' : 'bg-white hover:bg-slate-50'
         } ${isDragging ? '' : 'transition-transform duration-200 ease-out'}`}
         style={{ transform: `translateX(${offsetX}px)` }}
       >

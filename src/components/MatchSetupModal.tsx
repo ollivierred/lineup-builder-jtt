@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { AppTheme, Team, UiStyles } from '../types';
 import {
   MAX_TEAM_COURTS,
@@ -7,6 +7,7 @@ import {
   isTeamInPracticeMode,
   type CourtSetupConfig
 } from '../utils/teamHelpers';
+import { useDialogFocus } from '../utils/uiHelpers';
 import { Sparkles, X } from './Icons';
 
 interface MatchSetupModalProps {
@@ -32,15 +33,8 @@ export function MatchSetupModal({
   const isPractice = isTeamInPracticeMode(activeTeam);
   const m = activeTeam.matchInfo;
 
+  const dialogRef = useDialogFocus(onClose);
   const [draft, setDraft] = useState<CourtSetupConfig>(() => getCourtSetupCounts(activeTeam.courts));
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const totalMatches =
     draft.firstHrDoubles + draft.firstHrSingles + draft.secondHrDoubles + draft.secondHrSingles;
@@ -199,10 +193,12 @@ export function MatchSetupModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Program Matches"
-        className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] ${cardSurface}`}
+        className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[90dvh] outline-none ${cardSurface}`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

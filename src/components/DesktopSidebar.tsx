@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { AppTheme, MatchHistoryEntry, SettingsTab, StepId, Team } from '../types';
 import {
   formatLoggedAttribution,
@@ -38,7 +39,7 @@ interface DesktopSidebarProps {
   theme: AppTheme;
 }
 
-export function DesktopSidebar({
+export const DesktopSidebar = memo(function DesktopSidebar({
   teams,
   activeTeam,
   currentStep,
@@ -68,9 +69,9 @@ export function DesktopSidebar({
   const navItems = isWorkspaceOwner ? allNavItems : allNavItems.filter((item) => item.id !== 1);
 
   const deskSurface = isDarkMode
-    ? 'bg-[#09111E] border-slate-800/90 text-slate-100'
-    : 'bg-[#F4F6FA] border-slate-200/90 text-slate-900';
-  const subtle = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+    ? 'bg-surface-dark-abyss border-slate-800/90 text-slate-100'
+    : 'bg-surface-muted-light border-slate-200/90 text-slate-900';
+  const subtle = isDarkMode ? 'text-slate-400' : 'text-slate-600';
   const lineClass = isDarkMode ? 'border-slate-800/90' : 'border-slate-200/90';
 
   return (
@@ -80,7 +81,7 @@ export function DesktopSidebar({
     >
       {/* Editorial Tournament Masthead */}
       <div className={`px-4 xl:px-5 pt-5 pb-4 border-b ${lineClass}`}>
-        <div className="flex items-center gap-1.5 xl:gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <span
             aria-hidden="true"
             className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
@@ -88,22 +89,11 @@ export function DesktopSidebar({
           >
             <TennisBall className="w-3.5 h-3.5" />
           </span>
-          <span className="text-sm xl:text-[15px] font-black tracking-tight truncate">
+          <span className="text-[15px] font-black tracking-tight whitespace-nowrap truncate">
             Court Captain
           </span>
-          {isPracticeMode && (
-            <span
-              className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wide shrink-0 ${
-                isDarkMode
-                  ? 'bg-teal-500/20 text-teal-300 border border-teal-400/30'
-                  : 'bg-teal-50 text-teal-700 border border-teal-200'
-              }`}
-            >
-              Matchplay
-            </span>
-          )}
         </div>
-        <div className={`text-[11px] font-semibold mt-1 truncate ${subtle}`}>
+        <div className={`text-xs font-semibold mt-1 truncate ${subtle}`}>
           {isPracticeMode
             ? 'Club Matchplay · All Players'
             : `${activeTeam.name} · ${
@@ -128,11 +118,11 @@ export function DesktopSidebar({
               onClick={() => {
                 if (isPracticeMode) onTogglePracticeMode(false);
               }}
-              className={`min-h-[34px] px-2 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition ${
+              className={`min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition ${
                 !isPracticeMode
                   ? isDarkMode
-                    ? 'bg-[#132238] text-white shadow-2xs ring-1 ring-slate-700/70'
-                    : 'bg-[#0B192C] text-white shadow-2xs'
+                    ? 'bg-surface-dark-elevated text-white shadow-2xs ring-1 ring-slate-700/70'
+                    : 'bg-brand-navy text-white shadow-2xs'
                   : isDarkMode
                     ? 'text-slate-400 hover:text-white'
                     : 'text-slate-600 hover:text-slate-950'
@@ -146,11 +136,11 @@ export function DesktopSidebar({
               onClick={() => {
                 if (!isPracticeMode) onTogglePracticeMode(true);
               }}
-              className={`min-h-[34px] px-2 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition ${
+              className={`min-h-[38px] px-2 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap transition ${
                 isPracticeMode
                   ? isDarkMode
                     ? 'bg-teal-400 text-slate-950 shadow-2xs'
-                    : 'bg-[#0B192C] text-[#C4E62D] shadow-2xs'
+                    : 'bg-brand-navy text-brand-lime shadow-2xs'
                   : isDarkMode
                     ? 'text-slate-400 hover:text-white'
                     : 'text-slate-600 hover:text-slate-950'
@@ -163,7 +153,7 @@ export function DesktopSidebar({
       </div>
 
       {/* Primary Workspace Navigation */}
-      <nav aria-label="Main navigation" className={`px-3 py-4 space-y-1 border-b ${lineClass}`}>
+      <nav aria-label="Desktop primary navigation" className={`px-3 py-4 space-y-1 border-b ${lineClass}`}>
         {navItems.map(({ id, label, Icon }) => {
           const active = currentStep === id;
           return (
@@ -175,10 +165,10 @@ export function DesktopSidebar({
               className={`w-full min-h-[42px] px-3.5 py-2 rounded-lg flex items-center gap-3 text-sm transition ${
                 active
                   ? isDarkMode
-                    ? 'bg-[#132238] text-white font-black ring-1 ring-slate-700/60'
-                    : 'bg-[#0B192C] text-white font-black shadow-2xs'
+                    ? 'bg-surface-dark-elevated text-white font-black ring-1 ring-slate-700/60'
+                    : 'bg-brand-navy text-white font-black shadow-2xs'
                   : isDarkMode
-                    ? 'text-slate-400 hover:text-white hover:bg-[#132238]/55 font-semibold'
+                    ? 'text-slate-400 hover:text-white hover:bg-surface-dark-elevated/55 font-semibold'
                     : 'text-slate-600 hover:text-slate-950 hover:bg-slate-200/65 font-semibold'
               }`}
             >
@@ -207,7 +197,7 @@ export function DesktopSidebar({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider ${
+                    className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider ${
                       isDarkMode ? 'text-teal-300' : 'text-teal-700'
                     }`}
                   >
@@ -215,7 +205,7 @@ export function DesktopSidebar({
                     <span>Matchplay</span>
                   </span>
                   <span
-                    className={`text-[11px] font-extrabold tabular-nums ${
+                    className={`text-xs font-extrabold tabular-nums ${
                       pm.isShortPlayers
                         ? isDarkMode
                           ? 'text-rose-400'
@@ -232,19 +222,19 @@ export function DesktopSidebar({
                   <div className="text-sm font-black tracking-tight truncate">
                     {activeTeam.matchInfo.opponent?.trim() || 'Club Matchplay'}
                   </div>
-                  <div className={`text-[11px] font-semibold tabular-nums ${subtle}`}>
+                  <div className={`text-xs font-semibold tabular-nums ${subtle}`}>
                     {activeTeam.players.length} club players ·{' '}
                     {activeTeam.matchInfo.date || 'Open Session'}
                   </div>
                 </div>
-                <p className={`text-[11px] leading-relaxed ${subtle}`}>
+                <p className={`text-xs leading-relaxed ${subtle}`}>
                   Shared club roster active. JTT teams &amp; history stay untouched.
                 </p>
                 {isWorkspaceOwner && onTogglePracticeMode && (
                   <button
                     type="button"
                     onClick={() => onTogglePracticeMode(false)}
-                    className={`w-full min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-extrabold transition ${
+                    className={`w-full min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-extrabold transition ${
                       isDarkMode
                         ? 'bg-slate-900/70 hover:bg-slate-800 border-slate-700 text-slate-100'
                         : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
@@ -258,7 +248,7 @@ export function DesktopSidebar({
           })()
         ) : (
           <>
-            <div className={`px-2.5 pb-2 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider ${subtle}`}>
+            <div className={`px-2.5 pb-2 flex items-center justify-between text-xs font-extrabold uppercase tracking-wider ${subtle}`}>
               <span>Squads</span>
               <span className="tabular-nums">{teams.length}</span>
             </div>
@@ -348,10 +338,10 @@ export function DesktopSidebar({
                 className={`relative overflow-hidden w-full pl-3 pr-2.5 py-2.5 rounded-lg text-left transition flex items-center justify-between gap-2 ${
                   isSelected
                     ? isDarkMode
-                      ? 'bg-[#132238] text-white ring-1 ring-slate-700/70'
+                      ? 'bg-surface-dark-elevated text-white ring-1 ring-slate-700/70'
                       : 'bg-white text-slate-950 shadow-2xs ring-1 ring-slate-200/90'
                     : isDarkMode
-                      ? 'text-slate-300 hover:bg-[#132238]/45'
+                      ? 'text-slate-300 hover:bg-surface-dark-elevated/45'
                       : 'text-slate-700 hover:bg-white/75'
                 }`}
               >
@@ -366,7 +356,7 @@ export function DesktopSidebar({
                   <div className={`text-xs truncate ${isSelected ? 'font-black' : 'font-bold'}`}>
                     {t.name}
                   </div>
-                  <div className={`text-[11px] truncate tabular-nums mt-0.5 ${subtle}`}>
+                  <div className={`text-xs truncate tabular-nums mt-0.5 ${subtle}`}>
                     {isOffseason
                       ? latestArchive
                         ? `${latestArchive.label} · ${t.players.length} players`
@@ -378,7 +368,7 @@ export function DesktopSidebar({
                           : `${t.matchInfo.date || 'Date TBD'} · ${m.inCount} IN`}
                   </div>
                 </div>
-                <span className={`text-[11px] font-extrabold tabular-nums shrink-0 ${statusColor}`}>
+                <span className={`text-xs font-extrabold tabular-nums shrink-0 ${statusColor}`}>
                   {statusLabel}
                 </span>
               </button>
@@ -398,8 +388,8 @@ export function DesktopSidebar({
             onClick={onExitMatchDayMode}
             className={`w-full min-h-[38px] px-3 py-1.5 mb-1 rounded-lg border text-xs font-extrabold flex items-center justify-between gap-2 transition ${
               isDarkMode
-                ? 'bg-[#C4E62D]/15 hover:bg-[#C4E62D]/25 border-[#C4E62D]/35 text-[#C4E62D]'
-                : 'bg-lime-100 hover:bg-lime-200/80 border-lime-300 text-[#0B192C]'
+                ? 'bg-brand-lime/15 hover:bg-brand-lime/25 border-brand-lime/35 text-brand-lime'
+                : 'bg-lime-100 hover:bg-lime-200/80 border-lime-300 text-brand-navy'
             }`}
           >
             <span className="truncate">Match-Day Mode</span>
@@ -444,4 +434,4 @@ export function DesktopSidebar({
       </div>
     </aside>
   );
-}
+});

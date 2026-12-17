@@ -35,7 +35,7 @@ export function MatchDayInfoSheet({
   );
 
   const sectionCard = isDarkMode
-    ? 'bg-[#0F1B2E] border border-slate-800/90'
+    ? 'bg-surface-dark border border-slate-800/90'
     : 'bg-slate-50/90 border border-slate-200/80';
 
   const renderPlayerRow = (
@@ -81,7 +81,7 @@ export function MatchDayInfoSheet({
               className={
                 isAssigned
                   ? isDarkMode
-                    ? 'text-[#C4E62D]'
+                    ? 'text-brand-lime'
                     : 'text-emerald-700'
                   : subtleText
               }
