@@ -250,12 +250,14 @@ export function useTeamLifecycleActions({
                 availabilityWindow: _w,
                 rsvpNote: _n,
                 rsvpUpdatedAtMs: _ts,
+                rsvpResponseTs: _rts,
                 practicePool: _pp,
                 ...basePlayer
               } = p;
               void _w;
               void _n;
               void _ts;
+              void _rts;
               void _pp;
               return { ...basePlayer, status: 'pending', available: false };
             }),
@@ -372,7 +374,11 @@ export function useTeamLifecycleActions({
           schedule: nextSchedule,
           courts: createDefaultCourts(),
           players: t.players.map((p) => {
-            const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, ...basePlayer } = p;
+            const { availabilityWindow: _w, rsvpNote: _n, rsvpUpdatedAtMs: _ts, rsvpResponseTs: _rts, ...basePlayer } = p;
+            void _w;
+            void _n;
+            void _ts;
+            void _rts;
             return { ...basePlayer, status: 'pending', available: false };
           }),
           matchInfo: nextMatchInfo

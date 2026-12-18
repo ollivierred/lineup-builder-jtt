@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
   query,
@@ -11,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import type { AvailabilityWindow, PlayerStatus, RsvpPoll, RsvpPollPlayer, RsvpResponse, Team } from '../types';
+import { buildRsvpActivityItem, type RsvpActivityItem } from './notifications';
 import { sanitizeFirestoreId } from './storage';
 
 const POLL_TOKEN_RE = /^[a-zA-Z0-9_\-]{16,64}$/;
@@ -188,21 +190,211 @@ const parseRsvpPollDoc = (pollId: string, raw: Record<string, unknown>): RsvpPol
   };
 };
 
-const parseRsvpResponseDoc = (docId: string, raw: Record<string, unknown>): RsvpResponse => {
+const extractServerTimestampMs = (rawUpdatedAt: unknown): number | undefined => {
+  if (!rawUpdatedAt || typeof rawUpdatedAt !== 'object') return undefined;
+  const candidate = rawUpdatedAt as { toMillis?: unknown; seconds?: unknown; nanoseconds?: unknown };
+  if (typeof candidate.toMillis === 'function') {
+    const ms = Number((candidate.toMillis as () => number)());
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  if (typeof candidate.seconds === 'number' && Number.isFinite(candidate.seconds) && candidate.seconds > 0) {
+    const nanos = typeof candidate.nanoseconds === 'number' && Number.isFinite(candidate.nanoseconds) ? candidate.nanoseconds : 0;
+    const ms = Math.round(candidate.seconds * 1000 + nanos / 1e6);
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  return undefined;
+};
+
+export const getEffectiveRsvpResponseTs = (resp: Pick<RsvpResponse, 'updatedAtMs' | 'serverUpdatedAtMs'>): number =>
+  typeof resp.serverUpdatedAtMs === 'number' && Number.isFinite(resp.serverUpdatedAtMs) && resp.serverUpdatedAtMs > 0
+    ? resp.serverUpdatedAtMs
+    : resp.updatedAtMs;
+
+export const parseRsvpResponseDoc = (docId: string, raw: Record<string, unknown>): RsvpResponse => {
   const status: PlayerStatus =
     raw.status === 'in' || raw.status === 'out' || raw.status === 'pending' ? raw.status : 'pending';
   const availabilityWindow: AvailabilityWindow =
     raw.availabilityWindow === '1st Hr' || raw.availabilityWindow === '2nd Hr' ? raw.availabilityWindow : 'full';
+  const serverUpdatedAtMs = extractServerTimestampMs(raw.updatedAt);
+  const rawServerMs =
+    typeof raw.serverUpdatedAtMs === 'number' && Number.isFinite(raw.serverUpdatedAtMs) && raw.serverUpdatedAtMs > 0
+      ? raw.serverUpdatedAtMs
+      : serverUpdatedAtMs;
   const updatedAtMs =
     typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs) && raw.updatedAtMs > 0
       ? raw.updatedAtMs
-      : Date.now();
+      : rawServerMs || Date.now();
   return {
     playerId: typeof raw.playerId === 'string' && raw.playerId ? raw.playerId : docId,
     status,
     availabilityWindow: status === 'in' ? availabilityWindow : 'full',
     note: clampStr(raw.note, MAX_NOTE_LEN).trim(),
-    updatedAtMs
+    updatedAtMs,
+    ...(rawServerMs ? { serverUpdatedAtMs: rawServerMs } : {})
+  };
+};
+
+export interface ReconcileRsvpResult {
+  team: Team;
+  changed: boolean;
+  events: RsvpActivityItem[];
+}
+
+export const reconcileRsvpResponsesIntoTeam = (
+  team: Team,
+  responses: RsvpResponse[],
+  liveChangedPlayerIds?: ReadonlySet<string>
+): ReconcileRsvpResult => {
+  if (responses.length === 0) {
+    return { team, changed: false, events: [] };
+  }
+
+  const respByPlayer = new Map<string, RsvpResponse>();
+  for (const resp of responses) {
+    respByPlayer.set(resp.playerId, resp);
+  }
+
+  const removedFromAll = new Set<string>();
+  const restrictedWave = new Map<string, '1st Hr' | '2nd Hr'>();
+  const events: RsvpActivityItem[] = [];
+  const prevPendingCount = team.players.filter((p) => p.status === 'pending').length;
+  let nextPendingCount = prevPendingCount;
+  let changed = false;
+
+  const nextPlayers = team.players.map((p) => {
+    const cleanId = sanitizeFirestoreId(p.id, 'p');
+    const resp = respByPlayer.get(p.id) || (cleanId !== p.id ? respByPlayer.get(cleanId) : undefined);
+    if (!resp) return p;
+
+    const hasServerTs =
+      typeof resp.serverUpdatedAtMs === 'number' &&
+      Number.isFinite(resp.serverUpdatedAtMs) &&
+      resp.serverUpdatedAtMs > 0;
+    const respTs = getEffectiveRsvpResponseTs(resp);
+    const prevResponseTs =
+      typeof p.rsvpResponseTs === 'number' && Number.isFinite(p.rsvpResponseTs) && p.rsvpResponseTs >= 0
+        ? p.rsvpResponseTs
+        : p.rsvpUpdatedAtMs || 0;
+    const isLiveChange = Boolean(
+      liveChangedPlayerIds &&
+        (liveChangedPlayerIds.has(resp.playerId) || liveChangedPlayerIds.has(p.id) || liveChangedPlayerIds.has(cleanId))
+    );
+
+    const nextWindow =
+      resp.status === 'in' &&
+      (resp.availabilityWindow === '1st Hr' || resp.availabilityWindow === '2nd Hr')
+        ? resp.availabilityWindow
+        : undefined;
+    const nextNote = resp.note ? resp.note : undefined;
+    const contentDiffers =
+      p.status !== resp.status ||
+      (p.availabilityWindow || 'full') !== (nextWindow || 'full') ||
+      (p.rsvpNote || '') !== (nextNote || '');
+
+    const shouldApply = isLiveChange ? contentDiffers || respTs > prevResponseTs : respTs > prevResponseTs;
+    if (!shouldApply) return p;
+
+    changed = true;
+    // When Firestore has resolved the server timestamp, anchor rsvpResponseTs strictly to the server clock
+    // so local clock skew (including same-browser pending writes) can never block a future update.
+    const nextResponseTs = hasServerTs
+      ? respTs
+      : isLiveChange
+        ? typeof p.rsvpResponseTs === 'number' && Number.isFinite(p.rsvpResponseTs) && p.rsvpResponseTs >= 0
+          ? p.rsvpResponseTs
+          : 0
+        : respTs;
+    const eventTimestamp = hasServerTs ? respTs : resp.updatedAtMs || Date.now();
+    const isFirstEverSubmission = prevResponseTs === 0 && !p.rsvpUpdatedAtMs;
+
+    if (resp.status !== 'in') {
+      removedFromAll.add(p.id);
+    } else if (nextWindow) {
+      restrictedWave.set(p.id, nextWindow);
+    }
+
+    if (contentDiffers || isFirstEverSubmission) {
+      if (p.status === 'pending' && resp.status !== 'pending') nextPendingCount -= 1;
+      if (p.status !== 'pending' && resp.status === 'pending') nextPendingCount += 1;
+
+      const pulledFromCourts: string[] = [];
+      for (const c of team.courts) {
+        if (c.isDefaulted) continue;
+        if (!c.slots.includes(p.id)) continue;
+        if (resp.status !== 'in' || (nextWindow && c.timeSlot !== nextWindow)) {
+          pulledFromCourts.push(c.label);
+        }
+      }
+
+      events.push(
+        buildRsvpActivityItem({
+          teamId: team.id,
+          teamName: team.name,
+          playerId: p.id,
+          playerName: p.name,
+          prevStatus: p.status,
+          prevWindow: p.availabilityWindow,
+          prevNote: p.rsvpNote,
+          nextStatus: resp.status,
+          nextWindow,
+          nextNote,
+          pulledFromCourts,
+          timestamp: eventTimestamp
+        })
+      );
+    }
+
+    const { availabilityWindow: _oldW, rsvpNote: _oldN, ...basePlayer } = p;
+    void _oldW;
+    void _oldN;
+    return {
+      ...basePlayer,
+      status: resp.status,
+      available: resp.status === 'in',
+      ...(nextWindow ? { availabilityWindow: nextWindow } : {}),
+      ...(nextNote ? { rsvpNote: nextNote } : {}),
+      rsvpUpdatedAtMs: Math.max(p.rsvpUpdatedAtMs || 0, eventTimestamp),
+      rsvpResponseTs: nextResponseTs
+    };
+  });
+
+  if (!changed) {
+    return { team, changed: false, events: [] };
+  }
+
+  if (events.length > 0 && prevPendingCount > 0 && nextPendingCount === 0) {
+    const latestTs = Math.max(...events.map((e) => e.timestamp));
+    events.push({
+      id: `rsvp_ready_${team.id}_${latestTs}`,
+      teamId: team.id,
+      teamName: team.name,
+      title: `All RSVPs in — ${team.name}`,
+      message: `Everyone on ${team.name} has responded. Ready to finalize your lineup.`,
+      kind: 'ready',
+      timestamp: latestTs + 1,
+      unread: true,
+      targetStep: 2
+    });
+  }
+
+  const nextCourts =
+    removedFromAll.size > 0 || restrictedWave.size > 0
+      ? team.courts.map((c) => ({
+          ...c,
+          slots: c.slots.map((sid) => {
+            if (!sid) return '';
+            if (removedFromAll.has(sid)) return '';
+            const onlyWave = restrictedWave.get(sid);
+            if (onlyWave && c.timeSlot !== onlyWave) return '';
+            return sid;
+          })
+        }))
+      : team.courts;
+
+  return {
+    team: { ...team, players: nextPlayers, courts: nextCourts },
+    changed: true,
+    events
   };
 };
 
@@ -338,8 +530,18 @@ export async function setRsvpPollOpenState(
 export async function fetchRsvpPollPublic(pollId: string): Promise<RsvpPoll | null> {
   if (!isValidRsvpPollToken(pollId)) return null;
   const path = `rsvpPolls/${pollId}`;
+  const pollRef = doc(db, 'rsvpPolls', pollId);
   try {
-    const snap = await getDoc(doc(db, 'rsvpPolls', pollId));
+    let snap;
+    try {
+      snap = await getDocFromServer(pollRef);
+    } catch (serverErr) {
+      const msg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+      if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+        throw serverErr;
+      }
+      snap = await getDoc(pollRef);
+    }
     if (!snap.exists()) return null;
     return parseRsvpPollDoc(snap.id, snap.data() as Record<string, unknown>);
   } catch (error) {
@@ -369,7 +571,8 @@ export async function submitParentRsvpResponse(
       ? input.availabilityWindow
       : 'full';
   const note = clampStr(input.note.trim(), MAX_NOTE_LEN);
-  const updatedAtMs = Date.now();
+  const prevReceipt = readParentRsvpReceipt(pollId, cleanPlayerId);
+  const updatedAtMs = Math.max(Date.now(), (prevReceipt?.updatedAtMs || 0) + 1);
   const path = `rsvpPolls/${pollId}/responses/${cleanPlayerId}`;
 
   try {
@@ -396,17 +599,22 @@ export async function submitParentRsvpResponse(
   return saved;
 }
 
+export interface RsvpResponsesSnapshotMeta {
+  liveChangedPlayerIds: Set<string>;
+  hasPendingWrites: boolean;
+}
+
 export function subscribeToRsvpPollAndResponses(
   pollId: string,
   callbacks: {
     onPoll: (poll: RsvpPoll | null) => void;
-    onResponses: (responses: RsvpResponse[]) => void;
+    onResponses: (responses: RsvpResponse[], meta: RsvpResponsesSnapshotMeta) => void;
     onError: (error: unknown) => void;
   }
 ): () => void {
   if (!isValidRsvpPollToken(pollId)) {
     callbacks.onPoll(null);
-    callbacks.onResponses([]);
+    callbacks.onResponses([], { liveChangedPlayerIds: new Set(), hasPendingWrites: false });
     return () => {};
   }
 
@@ -431,6 +639,7 @@ export function subscribeToRsvpPollAndResponses(
     }
   );
 
+  let hasDeliveredInitialResponses = false;
   const unsubResponses = onSnapshot(
     query(collection(db, 'rsvpPolls', pollId, 'responses'), limit(100)),
     (snap) => {
@@ -438,7 +647,22 @@ export function subscribeToRsvpPollAndResponses(
       snap.forEach((docSnap) => {
         list.push(parseRsvpResponseDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
       });
-      callbacks.onResponses(list);
+      const liveChangedPlayerIds = new Set<string>();
+      if (hasDeliveredInitialResponses) {
+        snap.docChanges().forEach((change) => {
+          if (change.type === 'added' || change.type === 'modified') {
+            const raw = change.doc.data() as Record<string, unknown>;
+            const pid = typeof raw.playerId === 'string' && raw.playerId ? raw.playerId : change.doc.id;
+            liveChangedPlayerIds.add(pid);
+            liveChangedPlayerIds.add(change.doc.id);
+          }
+        });
+      }
+      hasDeliveredInitialResponses = true;
+      callbacks.onResponses(list, {
+        liveChangedPlayerIds,
+        hasPendingWrites: snap.metadata.hasPendingWrites
+      });
     },
     (error) => {
       try {

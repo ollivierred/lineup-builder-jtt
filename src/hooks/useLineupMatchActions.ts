@@ -5,15 +5,18 @@ import type {
   CourtType,
   MatchHistoryEntry,
   MatchInfo,
+  Player,
   PlayerStatus,
+  RsvpResponse,
   ScheduledMatch,
   SlotRef,
   Team,
   TimeSlot
 } from '../types';
 import { isMatchDetailsLocked } from '../utils/coachPermissions';
+import { getEffectiveRsvpResponseTs } from '../utils/rsvpSync';
 import { applyScheduledMatchToInfo } from '../utils/scheduleHelpers';
-import { CLUB_PRACTICE_TEAM_ID, MAX_SCHEDULE, createCourt, pruneDeletedHistory } from '../utils/storage';
+import { CLUB_PRACTICE_TEAM_ID, MAX_SCHEDULE, createCourt, pruneDeletedHistory, sanitizeFirestoreId } from '../utils/storage';
 import {
   MAX_TEAM_COURTS,
   buildAutoFilledCourts,
@@ -59,6 +62,7 @@ export interface UseLineupMatchActionsParams {
   setIsLogTeamPickerOpen: Dispatch<SetStateAction<boolean>>;
   setLastDeletedMatch: Dispatch<SetStateAction<DeletedMatchSnapshot | null>>;
   quickScoreRefs: MutableRefObject<Array<HTMLInputElement | null>>;
+  activeRsvpResponses?: RsvpResponse[];
   showToast: (msg: string, action?: ToastAction) => void;
 }
 
@@ -82,6 +86,7 @@ export function useLineupMatchActions({
   setIsLogTeamPickerOpen,
   setLastDeletedMatch,
   quickScoreRefs,
+  activeRsvpResponses = [],
   showToast
 }: UseLineupMatchActionsParams) {
   const reactivateIfOffseason = (t: Team): Team => {
@@ -297,6 +302,17 @@ export function useLineupMatchActions({
     }
   };
 
+  const resolveOverrideRsvpResponseTs = (player: Player): number => {
+    const cleanId = sanitizeFirestoreId(player.id, 'p');
+    const resp = activeRsvpResponses.find((r) => r.playerId === player.id || r.playerId === cleanId);
+    const respTs = resp ? getEffectiveRsvpResponseTs(resp) : 0;
+    const prevRespTs =
+      typeof player.rsvpResponseTs === 'number' && Number.isFinite(player.rsvpResponseTs) && player.rsvpResponseTs >= 0
+        ? player.rsvpResponseTs
+        : 0;
+    return Math.max(prevRespTs, respTs);
+  };
+
   const setPlayerStatus = (playerId: string, status: PlayerStatus) => {
     if (!isWorkspaceOwner) return showToast('Head Coach only');
     const nowMs = Date.now();
@@ -311,7 +327,8 @@ export function useLineupMatchActions({
           available: status === 'in',
           ...(status === 'in' && p.availabilityWindow ? { availabilityWindow: p.availabilityWindow } : {}),
           ...(status !== 'pending' && p.rsvpNote ? { rsvpNote: p.rsvpNote } : {}),
-          rsvpUpdatedAtMs: nowMs
+          rsvpUpdatedAtMs: nowMs,
+          rsvpResponseTs: resolveOverrideRsvpResponseTs(p)
         };
       }),
       courts: status !== 'in'
@@ -328,7 +345,7 @@ export function useLineupMatchActions({
       players: t.players.map((p) => {
         if (p.id !== playerId) return p;
         const { availabilityWindow: _w, ...base } = p;
-        return { ...base, rsvpUpdatedAtMs: nowMs };
+        return { ...base, rsvpUpdatedAtMs: nowMs, rsvpResponseTs: resolveOverrideRsvpResponseTs(p) };
       })
     }));
     showToast('Cleared hour restriction — available both hours');
@@ -342,7 +359,7 @@ export function useLineupMatchActions({
       players: t.players.map((p) => {
         if (p.id !== playerId) return p;
         const { rsvpNote: _n, ...base } = p;
-        return { ...base, rsvpUpdatedAtMs: nowMs };
+        return { ...base, rsvpUpdatedAtMs: nowMs, rsvpResponseTs: resolveOverrideRsvpResponseTs(p) };
       })
     }));
     showToast('Cleared parent note');
@@ -361,7 +378,8 @@ export function useLineupMatchActions({
           available: status === 'in',
           ...(status === 'in' && p.availabilityWindow ? { availabilityWindow: p.availabilityWindow } : {}),
           ...(status !== 'pending' && p.rsvpNote ? { rsvpNote: p.rsvpNote } : {}),
-          rsvpUpdatedAtMs: nowMs
+          rsvpUpdatedAtMs: nowMs,
+          rsvpResponseTs: resolveOverrideRsvpResponseTs(p)
         };
       }),
       courts: status !== 'in' ? t.courts.map((c) => ({ ...c, slots: c.slots.map(() => '') })) : t.courts

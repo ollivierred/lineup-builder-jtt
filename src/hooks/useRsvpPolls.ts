@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AppState, CheckInSubTab, RsvpPoll, RsvpResponse, SettingsTab, StepId, Team } from '../types';
 import {
-  buildRsvpActivityItem,
   readRsvpActivity,
   sendLocalPushNotification,
   writeRsvpActivity,
@@ -14,6 +13,7 @@ import {
   buildRsvpPollPlayers,
   buildRsvpUrl,
   createRsvpPoll,
+  reconcileRsvpResponsesIntoTeam,
   setRsvpPollOpenState,
   subscribeToRsvpPollAndResponses,
   syncRsvpPollMetadata
@@ -76,6 +76,10 @@ export function useRsvpPolls({
   showToastRef.current = showToast;
   const reportCloudErrorRef = useRef(reportCloudError);
   reportCloudErrorRef.current = reportCloudError;
+  const requestImmediateCloudPushRef = useRef(requestImmediateCloudPush);
+  requestImmediateCloudPushRef.current = requestImmediateCloudPush;
+  const isWorkspaceOwnerRef = useRef(isWorkspaceOwner);
+  isWorkspaceOwnerRef.current = isWorkspaceOwner;
 
   useEffect(() => {
     writeRsvpActivity(rsvpActivity);
@@ -114,10 +118,9 @@ export function useRsvpPolls({
           });
         }
       },
-      onResponses: (responses) => {
+      onResponses: (responses, meta) => {
         setActiveRsvpResponses(responses);
         if (responses.length === 0) return;
-        const respByPlayer = new Map(responses.map((r) => [r.playerId, r]));
 
         // Compute activity events cleanly outside the React state updater (avoids StrictMode duplicates)
         const currentTeam =
@@ -129,135 +132,37 @@ export function useRsvpPolls({
             : appStateRef.current.teams.find(
                 (t) => t.id === activeTeamIdForRsvp && t.rsvpPollId === activeTeamRsvpPollId
               );
-        const newEvents: RsvpActivityItem[] = [];
-        if (currentTeam) {
-          const prevPendingCount = currentTeam.players.filter((p) => p.status === 'pending').length;
-          let nextPendingCount = prevPendingCount;
+        const previewReconcile = currentTeam
+          ? reconcileRsvpResponsesIntoTeam(currentTeam, responses, meta.liveChangedPlayerIds)
+          : null;
+        const newEvents = previewReconcile?.events || [];
 
-          for (const p of currentTeam.players) {
-            const resp = respByPlayer.get(p.id);
-            if (!resp) continue;
-            const prevTs = p.rsvpUpdatedAtMs || 0;
-            if (resp.updatedAtMs <= prevTs) continue;
-
-            const nextWindow =
-              resp.status === 'in' &&
-              (resp.availabilityWindow === '1st Hr' || resp.availabilityWindow === '2nd Hr')
-                ? resp.availabilityWindow
-                : undefined;
-            const nextNote = resp.note ? resp.note : undefined;
-
-            if (p.status === 'pending' && resp.status !== 'pending') nextPendingCount -= 1;
-            if (p.status !== 'pending' && resp.status === 'pending') nextPendingCount += 1;
-
-            const pulledFromCourts: string[] = [];
-            for (const c of currentTeam.courts) {
-              if (c.isDefaulted) continue;
-              if (!c.slots.includes(p.id)) continue;
-              if (resp.status !== 'in' || (nextWindow && c.timeSlot !== nextWindow)) {
-                pulledFromCourts.push(c.label);
-              }
-            }
-
-            newEvents.push(
-              buildRsvpActivityItem({
-                teamId: currentTeam.id,
-                teamName: currentTeam.name,
-                playerId: p.id,
-                playerName: p.name,
-                prevStatus: p.status,
-                prevWindow: p.availabilityWindow,
-                prevNote: p.rsvpNote,
-                nextStatus: resp.status,
-                nextWindow,
-                nextNote,
-                pulledFromCourts,
-                timestamp: resp.updatedAtMs || Date.now()
-              })
-            );
-          }
-
-          if (newEvents.length > 0 && prevPendingCount > 0 && nextPendingCount === 0) {
-            const latestTs = Math.max(...newEvents.map((e) => e.timestamp));
-            newEvents.push({
-              id: `rsvp_ready_${currentTeam.id}_${latestTs}`,
-              teamId: currentTeam.id,
-              teamName: currentTeam.name,
-              title: `All RSVPs in — ${currentTeam.name}`,
-              message: `Everyone on ${currentTeam.name} has responded. Ready to finalize your lineup.`,
-              kind: 'ready',
-              timestamp: latestTs + 1,
-              unread: true,
-              targetStep: 2
-            });
-          }
+        if (previewReconcile?.changed && isWorkspaceOwnerRef.current) {
+          requestImmediateCloudPushRef.current();
         }
 
         setAppState((prev) => {
-          let changed = false;
-          const applyResponsesToTeam = (t: Team): Team => {
-            if (t.id !== activeTeamIdForRsvp || t.rsvpPollId !== activeTeamRsvpPollId) return t;
-            const removedFromAll = new Set<string>();
-            const restrictedWave = new Map<string, '1st Hr' | '2nd Hr'>();
-
-            const nextPlayers = t.players.map((p) => {
-              const resp = respByPlayer.get(p.id);
-              if (!resp) return p;
-              const prevTs = p.rsvpUpdatedAtMs || 0;
-              if (resp.updatedAtMs <= prevTs) return p;
-
-              const nextWindow =
-                resp.status === 'in' &&
-                (resp.availabilityWindow === '1st Hr' || resp.availabilityWindow === '2nd Hr')
-                  ? resp.availabilityWindow
-                  : undefined;
-              const nextNote = resp.note ? resp.note : undefined;
-
-              changed = true;
-              if (resp.status !== 'in') {
-                removedFromAll.add(p.id);
-              } else if (nextWindow) {
-                restrictedWave.set(p.id, nextWindow);
-              }
-
-              const { availabilityWindow: _oldW, rsvpNote: _oldN, ...basePlayer } = p;
-              return {
-                ...basePlayer,
-                status: resp.status,
-                available: resp.status === 'in',
-                ...(nextWindow ? { availabilityWindow: nextWindow } : {}),
-                ...(nextNote ? { rsvpNote: nextNote } : {}),
-                rsvpUpdatedAtMs: resp.updatedAtMs
-              };
-            });
-
-            if (!changed) return t;
-
-            const nextCourts =
-              removedFromAll.size > 0 || restrictedWave.size > 0
-                ? t.courts.map((c) => ({
-                    ...c,
-                    slots: c.slots.map((sid) => {
-                      if (!sid) return '';
-                      if (removedFromAll.has(sid)) return '';
-                      const onlyWave = restrictedWave.get(sid);
-                      if (onlyWave && c.timeSlot !== onlyWave) return '';
-                      return sid;
-                    })
-                  }))
-                : t.courts;
-
-            return { ...t, players: nextPlayers, courts: nextCourts };
-          };
-
           if (activeTeamIdForRsvp === CLUB_PRACTICE_TEAM_ID) {
-            if (!prev.practiceSession) return prev;
-            const nextPractice = applyResponsesToTeam(prev.practiceSession);
-            return changed ? { ...prev, practiceSession: nextPractice } : prev;
+            if (!prev.practiceSession || prev.practiceSession.rsvpPollId !== activeTeamRsvpPollId) {
+              return prev;
+            }
+            const res = reconcileRsvpResponsesIntoTeam(
+              prev.practiceSession,
+              responses,
+              meta.liveChangedPlayerIds
+            );
+            return res.changed ? { ...prev, practiceSession: res.team } : prev;
           }
 
-          const nextTeams = prev.teams.map(applyResponsesToTeam);
-          return changed ? { ...prev, teams: nextTeams } : prev;
+          let anyChanged = false;
+          const nextTeams = prev.teams.map((t) => {
+            if (t.id !== activeTeamIdForRsvp || t.rsvpPollId !== activeTeamRsvpPollId) return t;
+            const res = reconcileRsvpResponsesIntoTeam(t, responses, meta.liveChangedPlayerIds);
+            if (!res.changed) return t;
+            anyChanged = true;
+            return res.team;
+          });
+          return anyChanged ? { ...prev, teams: nextTeams } : prev;
         });
 
         if (newEvents.length > 0) {
@@ -357,6 +262,37 @@ export function useRsvpPolls({
     setCurrentStep
   ]);
 
+  // Reconcile if a stale cloud team snapshot ever arrives behind the latest live RSVP responses
+  useEffect(() => {
+    if (!cloudUser || !cloudUser.emailVerified || !activeTeamRsvpPollId || activeRsvpResponses.length === 0) {
+      return;
+    }
+    const check = reconcileRsvpResponsesIntoTeam(activeTeam, activeRsvpResponses);
+    if (!check.changed) return;
+
+    if (isWorkspaceOwnerRef.current) {
+      requestImmediateCloudPushRef.current();
+    }
+    setAppState((prev) => {
+      if (activeTeamIdForRsvp === CLUB_PRACTICE_TEAM_ID) {
+        if (!prev.practiceSession || prev.practiceSession.rsvpPollId !== activeTeamRsvpPollId) {
+          return prev;
+        }
+        const res = reconcileRsvpResponsesIntoTeam(prev.practiceSession, activeRsvpResponses);
+        return res.changed ? { ...prev, practiceSession: res.team } : prev;
+      }
+      let anyChanged = false;
+      const nextTeams = prev.teams.map((t) => {
+        if (t.id !== activeTeamIdForRsvp || t.rsvpPollId !== activeTeamRsvpPollId) return t;
+        const res = reconcileRsvpResponsesIntoTeam(t, activeRsvpResponses);
+        if (!res.changed) return t;
+        anyChanged = true;
+        return res.team;
+      });
+      return anyChanged ? { ...prev, teams: nextTeams } : prev;
+    });
+  }, [cloudUser, activeTeam, activeTeamIdForRsvp, activeTeamRsvpPollId, activeRsvpResponses, setAppState]);
+
   // Keep live RSVP poll match details & roster in sync when Head Coach edits them
   const activeRsvpMetaSig = activeTeamRsvpPollId
     ? JSON.stringify({
@@ -442,19 +378,20 @@ export function useRsvpPolls({
       }
 
       requestImmediateCloudPush();
-      const rotatedNowMs = Date.now();
       updateActiveTeam((t) => ({
         ...t,
         rsvpPollId: poll.id,
-        ...(previousPollId
-          ? {
-              players: t.players.map((p) => {
-                if (!p.rsvpNote) return p;
-                const { rsvpNote: _n, ...base } = p;
-                return { ...base, rsvpUpdatedAtMs: rotatedNowMs };
-              })
-            }
-          : {})
+        players: t.players.map((p) => {
+          const { rsvpResponseTs: _oldRespTs, rsvpUpdatedAtMs: _oldTs, rsvpNote: _oldNote, ...base } = p;
+          void _oldRespTs;
+          void _oldTs;
+          void _oldNote;
+          return {
+            ...base,
+            ...(!previousPollId && p.rsvpNote ? { rsvpNote: p.rsvpNote } : {}),
+            rsvpResponseTs: 0
+          };
+        })
       }));
       setActiveRsvpPoll(poll);
       setActiveRsvpResponses([]);

@@ -11,7 +11,10 @@ import {
   buildRsvpUrl,
   extractCoachInviteIdFromUrl,
   generateRsvpPollToken,
-  isValidRsvpPollToken
+  getEffectiveRsvpResponseTs,
+  isValidRsvpPollToken,
+  parseRsvpResponseDoc,
+  reconcileRsvpResponsesIntoTeam
 } from '../src/utils/rsvpSync';
 import { normalizeState } from '../src/utils/storage';
 import {
@@ -470,4 +473,311 @@ describe('Private Club Mode, Open Coach Mode & Clean Co-Coach Invite Gate', () =
     ).toEqual({ canSyncCloud: true, canBootstrapOwnWorkspace: true });
   });
 });
+
+describe('Repeated RSVP response updates & server-timestamp reconciliation', () => {
+  it('prefers Firestore server Timestamp over skewed client updatedAtMs in parseRsvpResponseDoc', () => {
+    const withToMillis = parseRsvpResponseDoc('p_1', {
+      playerId: 'p_1',
+      status: 'in',
+      availabilityWindow: '1st Hr',
+      note: ' Arriving on time ',
+      updatedAtMs: 9_999_999_999_999,
+      updatedAt: { toMillis: () => 1_750_000_001_000 }
+    });
+    expect(withToMillis.serverUpdatedAtMs).toBe(1_750_000_001_000);
+    expect(getEffectiveRsvpResponseTs(withToMillis)).toBe(1_750_000_001_000);
+    expect(withToMillis.note).toBe('Arriving on time');
+
+    const withSecondsNanos = parseRsvpResponseDoc('p_2', {
+      playerId: 'p_2',
+      status: 'out',
+      availabilityWindow: '1st Hr',
+      note: '',
+      updatedAtMs: 1_750_000_500_000,
+      updatedAt: { seconds: 1_750_000_002, nanoseconds: 250_000_000 }
+    });
+    expect(withSecondsNanos.serverUpdatedAtMs).toBe(1_750_000_002_250);
+    expect(getEffectiveRsvpResponseTs(withSecondsNanos)).toBe(1_750_000_002_250);
+    // Availability window resets to 'full' when status is not 'in'
+    expect(withSecondsNanos.availabilityWindow).toBe('full');
+
+    const pendingWrite = parseRsvpResponseDoc('p_3', {
+      playerId: 'p_3',
+      status: 'in',
+      availabilityWindow: 'full',
+      note: '',
+      updatedAtMs: 1_750_000_003_000,
+      updatedAt: null
+    });
+    expect(pendingWrite.serverUpdatedAtMs).toBeUndefined();
+    expect(getEffectiveRsvpResponseTs(pendingWrite)).toBe(1_750_000_003_000);
+  });
+
+  it('syncs 1st, 2nd, 3rd, and 4th RSVP changes cleanly, updating courts and activity events', () => {
+    const state = normalizeState(null);
+    let team = state.teams[0];
+    const target = team.players[0];
+    target.status = 'pending';
+    target.available = false;
+    delete target.rsvpUpdatedAtMs;
+    delete target.rsvpResponseTs;
+    delete target.availabilityWindow;
+    delete target.rsvpNote;
+
+    // 1st RSVP: IN (full)
+    const r1 = reconcileRsvpResponsesIntoTeam(team, [
+      {
+        playerId: target.id,
+        status: 'in',
+        availabilityWindow: 'full',
+        note: '',
+        updatedAtMs: 1000,
+        serverUpdatedAtMs: 1000
+      }
+    ]);
+    expect(r1.changed).toBe(true);
+    expect(r1.events.length).toBeGreaterThanOrEqual(1);
+    expect(r1.team.players[0].status).toBe('in');
+    expect(r1.team.players[0].rsvpResponseTs).toBe(1000);
+
+    // Put player onto a 1st Hr and 2nd Hr court to verify court removal on 2nd RSVP
+    team = {
+      ...r1.team,
+      courts: r1.team.courts.map((c, idx) =>
+        idx === 0 || idx === 1 ? { ...c, slots: [target.id, ...c.slots.slice(1)] } : c
+      )
+    };
+
+    // 2nd RSVP: change to OUT -> pulls from courts & emits drop event
+    const r2 = reconcileRsvpResponsesIntoTeam(team, [
+      {
+        playerId: target.id,
+        status: 'out',
+        availabilityWindow: 'full',
+        note: 'Sick today',
+        updatedAtMs: 2000,
+        serverUpdatedAtMs: 2000
+      }
+    ]);
+    expect(r2.changed).toBe(true);
+    expect(r2.team.players[0].status).toBe('out');
+    expect(r2.team.players[0].available).toBe(false);
+    expect(r2.team.players[0].rsvpNote).toBe('Sick today');
+    expect(r2.team.players[0].rsvpResponseTs).toBe(2000);
+    expect(r2.team.courts[0].slots).not.toContain(target.id);
+    expect(r2.events.some((e) => e.kind === 'drop')).toBe(true);
+
+    // 3rd RSVP: change back to IN (1st Hr only) with updated note
+    const r3 = reconcileRsvpResponsesIntoTeam(r2.team, [
+      {
+        playerId: target.id,
+        status: 'in',
+        availabilityWindow: '1st Hr',
+        note: 'Feeling better, 1st hr only',
+        updatedAtMs: 3000,
+        serverUpdatedAtMs: 3000
+      }
+    ]);
+    expect(r3.changed).toBe(true);
+    expect(r3.team.players[0].status).toBe('in');
+    expect(r3.team.players[0].availabilityWindow).toBe('1st Hr');
+    expect(r3.team.players[0].rsvpNote).toBe('Feeling better, 1st hr only');
+    expect(r3.team.players[0].rsvpResponseTs).toBe(3000);
+
+    // 4th RSVP: change to full match & clear note
+    const r4 = reconcileRsvpResponsesIntoTeam(r3.team, [
+      {
+        playerId: target.id,
+        status: 'in',
+        availabilityWindow: 'full',
+        note: '',
+        updatedAtMs: 4000,
+        serverUpdatedAtMs: 4000
+      }
+    ]);
+    expect(r4.changed).toBe(true);
+    expect(r4.team.players[0].status).toBe('in');
+    expect(r4.team.players[0].availabilityWindow).toBeUndefined();
+    expect(r4.team.players[0].rsvpNote).toBeUndefined();
+    expect(r4.team.players[0].rsvpResponseTs).toBe(4000);
+  });
+
+  it('survives coach clock skew on manual overrides and pre-response edits', () => {
+    const state = normalizeState(null);
+    const team = state.teams[0];
+    const target = team.players[0];
+
+    // Coach manually marks player OUT before any RSVP (rsvpResponseTs = 0, coach clock 5 min in future)
+    target.status = 'out';
+    target.available = false;
+    target.rsvpUpdatedAtMs = 1_750_000_300_000;
+    target.rsvpResponseTs = 0;
+
+    // Parent's 1st RSVP has server timestamp earlier than coach's skewed clock -> must still sync!
+    const afterFirst = reconcileRsvpResponsesIntoTeam(team, [
+      {
+        playerId: target.id,
+        status: 'in',
+        availabilityWindow: 'full',
+        note: '',
+        updatedAtMs: 1_750_000_001_000,
+        serverUpdatedAtMs: 1_750_000_001_000
+      }
+    ]);
+    expect(afterFirst.changed).toBe(true);
+    expect(afterFirst.team.players[0].status).toBe('in');
+    expect(afterFirst.team.players[0].rsvpResponseTs).toBe(1_750_000_001_000);
+
+    // Coach manually overrides player to OUT, anchoring rsvpResponseTs to 1_750_000_001_000 while coach clock is skewed forward
+    const overriddenTeam = {
+      ...afterFirst.team,
+      players: afterFirst.team.players.map((p, idx) =>
+        idx === 0
+          ? {
+              ...p,
+              status: 'out' as const,
+              available: false,
+              rsvpUpdatedAtMs: 1_750_000_999_000,
+              rsvpResponseTs: 1_750_000_001_000
+            }
+          : p
+      )
+    };
+
+    // Reload with unchanged Firestore response (same serverUpdatedAtMs) -> coach override is preserved
+    const reloadCheck = reconcileRsvpResponsesIntoTeam(overriddenTeam, [
+      {
+        playerId: target.id,
+        status: 'in',
+        availabilityWindow: 'full',
+        note: '',
+        updatedAtMs: 1_750_000_001_000,
+        serverUpdatedAtMs: 1_750_000_001_000
+      }
+    ]);
+    expect(reloadCheck.changed).toBe(false);
+    expect(reloadCheck.team.players[0].status).toBe('out');
+
+    // Parent submits 2nd RSVP (server timestamp 1_750_000_005_000, still far behind coach's skewed clock!) -> MUST sync!
+    const afterSecond = reconcileRsvpResponsesIntoTeam(overriddenTeam, [
+      {
+        playerId: target.id,
+        status: 'in',
+        availabilityWindow: '2nd Hr',
+        note: 'Can make singles',
+        updatedAtMs: 1_750_000_005_000,
+        serverUpdatedAtMs: 1_750_000_005_000
+      }
+    ]);
+    expect(afterSecond.changed).toBe(true);
+    expect(afterSecond.team.players[0].status).toBe('in');
+    expect(afterSecond.team.players[0].availabilityWindow).toBe('2nd Hr');
+    expect(afterSecond.team.players[0].rsvpNote).toBe('Can make singles');
+    expect(afterSecond.team.players[0].rsvpResponseTs).toBe(1_750_000_005_000);
+  });
+
+  it('handles same-browser pending writes and server echoes without duplicate events or stuck timestamps', () => {
+    const state = normalizeState(null);
+    const team = state.teams[0];
+    const target = team.players[0];
+    target.status = 'pending';
+    target.available = false;
+    delete target.rsvpUpdatedAtMs;
+    delete target.rsvpResponseTs;
+
+    // Pending write arrives from another tab in same browser whose clock is 10s AHEAD of Google server
+    const pendingRes = reconcileRsvpResponsesIntoTeam(
+      team,
+      [
+        {
+          playerId: target.id,
+          status: 'in',
+          availabilityWindow: 'full',
+          note: '',
+          updatedAtMs: 1_750_000_010_000
+        }
+      ],
+      new Set([target.id])
+    );
+    expect(pendingRes.changed).toBe(true);
+    expect(pendingRes.team.players[0].status).toBe('in');
+    expect(pendingRes.events.length).toBe(1);
+    // rsvpResponseTs stays at 0 until server timestamp resolves
+    expect(pendingRes.team.players[0].rsvpResponseTs).toBe(0);
+
+    // Server confirmation echo arrives with true server timestamp (10s behind client clock)
+    const serverEcho = reconcileRsvpResponsesIntoTeam(
+      pendingRes.team,
+      [
+        {
+          playerId: target.id,
+          status: 'in',
+          availabilityWindow: 'full',
+          note: '',
+          updatedAtMs: 1_750_000_010_000,
+          serverUpdatedAtMs: 1_750_000_000_500
+        }
+      ],
+      new Set([target.id])
+    );
+    expect(serverEcho.changed).toBe(true);
+    expect(serverEcho.events.length).toBe(0);
+    expect(serverEcho.team.players[0].rsvpResponseTs).toBe(1_750_000_000_500);
+
+    // 2nd RSVP submitted 2 seconds later (server clock 1_750_000_002_500, still behind client clock!) syncs even on cold reload
+    const secondOnReload = reconcileRsvpResponsesIntoTeam(serverEcho.team, [
+      {
+        playerId: target.id,
+        status: 'out',
+        availabilityWindow: 'full',
+        note: '',
+        updatedAtMs: 1_750_000_012_000,
+        serverUpdatedAtMs: 1_750_000_002_500
+      }
+    ]);
+    expect(secondOnReload.changed).toBe(true);
+    expect(secondOnReload.team.players[0].status).toBe('out');
+    expect(secondOnReload.events.length).toBe(1);
+    expect(secondOnReload.team.players[0].rsvpResponseTs).toBe(1_750_000_002_500);
+  });
+
+  it('heals legacy skewed players on live updates and preserves rsvpResponseTs through normalize & cloud sanitize', () => {
+    const state = normalizeState(null);
+    state.teams[0].players[0].rsvpUpdatedAtMs = 1_900_000_000_000;
+    delete state.teams[0].players[0].rsvpResponseTs;
+    state.teams[0].players[0].status = 'in';
+
+    // Live docChange from parent updating to OUT heals rsvpResponseTs to authoritative server timestamp
+    const healed = reconcileRsvpResponsesIntoTeam(
+      state.teams[0],
+      [
+        {
+          playerId: state.teams[0].players[0].id,
+          status: 'out',
+          availabilityWindow: 'full',
+          note: '',
+          updatedAtMs: 1_750_000_005_000,
+          serverUpdatedAtMs: 1_750_000_005_000
+        }
+      ],
+      new Set([state.teams[0].players[0].id])
+    );
+    expect(healed.changed).toBe(true);
+    expect(healed.team.players[0].status).toBe('out');
+    expect(healed.team.players[0].rsvpResponseTs).toBe(1_750_000_005_000);
+
+    // Persistence round-trip keeps both positive rsvpResponseTs and explicit 0
+    state.teams[0].players[0].rsvpResponseTs = 1_750_000_005_000;
+    state.teams[0].players[1].rsvpResponseTs = 0;
+
+    const normalized = normalizeState(state);
+    expect(normalized.teams[0].players[0].rsvpResponseTs).toBe(1_750_000_005_000);
+    expect(normalized.teams[0].players[1].rsvpResponseTs).toBe(0);
+
+    const sanitized = sanitizeStateForCloud(normalized);
+    expect(sanitized.teams[0].players[0].rsvpResponseTs).toBe(1_750_000_005_000);
+    expect(sanitized.teams[0].players[1].rsvpResponseTs).toBe(0);
+  });
+});
+
 

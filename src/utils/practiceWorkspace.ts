@@ -173,6 +173,9 @@ export const buildClubPracticeSession = (
       ...(prevPracticePlayer?.rsvpUpdatedAtMs
         ? { rsvpUpdatedAtMs: prevPracticePlayer.rsvpUpdatedAtMs }
         : {}),
+      ...(typeof prevPracticePlayer?.rsvpResponseTs === 'number'
+        ? { rsvpResponseTs: prevPracticePlayer.rsvpResponseTs }
+        : {}),
       ...(prevPracticePlayer?.practicePool
         ? { practicePool: prevPracticePlayer.practicePool }
         : {})

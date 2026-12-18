@@ -552,6 +552,10 @@ export const normalizeState = (raw: unknown): AppState => {
             typeof p.rsvpUpdatedAtMs === 'number' && Number.isFinite(p.rsvpUpdatedAtMs) && p.rsvpUpdatedAtMs > 0
               ? p.rsvpUpdatedAtMs
               : undefined;
+          const rsvpResponseTs =
+            typeof p.rsvpResponseTs === 'number' && Number.isFinite(p.rsvpResponseTs) && p.rsvpResponseTs >= 0
+              ? p.rsvpResponseTs
+              : undefined;
           const squadTag =
             typeof p.squadTag === 'string' && p.squadTag.trim()
               ? p.squadTag.trim().slice(0, 60)
@@ -571,6 +575,7 @@ export const normalizeState = (raw: unknown): AppState => {
             ...(availabilityWindow ? { availabilityWindow } : {}),
             ...(rsvpNote ? { rsvpNote } : {}),
             ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {}),
+            ...(rsvpResponseTs !== undefined ? { rsvpResponseTs } : {}),
             ...(squadTag ? { squadTag } : {}),
             ...(practicePool ? { practicePool } : {})
           };

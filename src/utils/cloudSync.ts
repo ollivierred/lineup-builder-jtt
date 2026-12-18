@@ -125,6 +125,10 @@ const sanitizePlayer = (p: Player): Player => {
     typeof p.rsvpUpdatedAtMs === 'number' && Number.isFinite(p.rsvpUpdatedAtMs) && p.rsvpUpdatedAtMs > 0
       ? p.rsvpUpdatedAtMs
       : undefined;
+  const rsvpResponseTs =
+    typeof p.rsvpResponseTs === 'number' && Number.isFinite(p.rsvpResponseTs) && p.rsvpResponseTs >= 0
+      ? p.rsvpResponseTs
+      : undefined;
   const squadTag = clampStr(p.squadTag, 60).trim();
   const practicePool = clampStr(p.practicePool, 32).trim();
   return {
@@ -138,6 +142,7 @@ const sanitizePlayer = (p: Player): Player => {
     ...(availabilityWindow ? { availabilityWindow } : {}),
     ...(rsvpNote ? { rsvpNote } : {}),
     ...(rsvpUpdatedAtMs ? { rsvpUpdatedAtMs } : {}),
+    ...(rsvpResponseTs !== undefined ? { rsvpResponseTs } : {}),
     ...(squadTag ? { squadTag } : {}),
     ...(practicePool ? { practicePool } : {})
   };
@@ -852,6 +857,8 @@ export function subscribeToCloudWorkspace(
         syncCode: data.syncCode || DEFAULT_SYNC_CODE,
         editorEmails,
         coachContacts: Array.isArray(data.coachContacts) ? data.coachContacts : [],
+        ...(Array.isArray(data.clubRoster) ? { clubRoster: data.clubRoster } : {}),
+        ...(data.matchplayPreset ? { matchplayPreset: data.matchplayPreset } : {}),
         practiceMode: Boolean(data.practiceMode),
         archivedSeasons: Array.isArray(data.archivedSeasons) ? data.archivedSeasons : [],
         templates: {

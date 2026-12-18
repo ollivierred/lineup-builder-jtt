@@ -25,6 +25,7 @@ export interface Player {
   availabilityWindow?: AvailabilityWindow;
   rsvpNote?: string;
   rsvpUpdatedAtMs?: number;
+  rsvpResponseTs?: number;
   squadTag?: string;
   practicePool?: string;
 }
@@ -60,6 +61,7 @@ export interface RsvpResponse {
   availabilityWindow: AvailabilityWindow;
   note: string;
   updatedAtMs: number;
+  serverUpdatedAtMs?: number;
 }
 
 export interface Court {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { THEME } from '../constants';
 import type { AvailabilityWindow, PlayerStatus, RsvpPoll, RsvpResponse } from '../types';
 import {
@@ -172,13 +172,19 @@ export function ParentRsvpPage({
     [isPreview, poll?.id, pollId]
   );
 
+  const initializedPreselectKeyRef = useRef<string>('');
+
   useEffect(() => {
     if (!poll || !preselectedPlayerId) return;
+    const key = `${poll.id}:${preselectedPlayerId}`;
+    if (initializedPreselectKeyRef.current === key) return;
     const requestedIds = parsePreselectedPlayerIds(preselectedPlayerId);
     const validIds = requestedIds.filter((id) => poll.players.some((p) => p.id === id));
     if (validIds.length >= 2) {
+      initializedPreselectKeyRef.current = key;
       initFamilyMode(validIds, poll.id);
     } else if (validIds.length === 1) {
+      initializedPreselectKeyRef.current = key;
       selectPlayer(validIds[0], poll.id);
     }
   }, [poll, preselectedPlayerId, initFamilyMode, selectPlayer]);
@@ -225,6 +231,30 @@ export function ParentRsvpPage({
     });
   };
 
+  const classifySubmitError = async (err: unknown, activePollId: string): Promise<string> => {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const isPermissionError =
+      rawMsg.includes('permission-denied') || rawMsg.includes('Missing or insufficient permissions');
+    if (isPermissionError) {
+      try {
+        const fresh = await fetchRsvpPollPublic(activePollId);
+        if (fresh) {
+          setPoll(fresh);
+          if (!fresh.isOpen) {
+            return 'Your coach has closed RSVPs for this match.';
+          }
+        }
+      } catch {
+        // Ignore refresh error and fall through to helpful message
+      }
+      return 'Couldn’t save—your coach may have closed or updated this link.';
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return 'You appear to be offline — reconnect and tap Confirm again.';
+    }
+    return 'Couldn’t save right now — check your connection and try again.';
+  };
+
   const handleSubmitSingle = async () => {
     if (!poll || !selectedPlayer || !status || isSubmitting) return;
     setSubmitError('');
@@ -254,8 +284,8 @@ export function ParentRsvpPage({
       });
       setSubmittedReceipt(saved);
       setReceiptVersion((v) => v + 1);
-    } catch {
-      setSubmitError('Couldn’t save—your coach may have closed this link.');
+    } catch (err) {
+      setSubmitError(await classifySubmitError(err, poll.id));
     } finally {
       setIsSubmitting(false);
     }
@@ -301,8 +331,8 @@ export function ParentRsvpPage({
       );
       setFamilyReceipts(savedList);
       setReceiptVersion((v) => v + 1);
-    } catch {
-      setSubmitError('Couldn’t save—your coach may have closed this link.');
+    } catch (err) {
+      setSubmitError(await classifySubmitError(err, poll.id));
     } finally {
       setIsSubmitting(false);
     }
@@ -571,7 +601,10 @@ export function ParentRsvpPage({
                 <div className="pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setFamilyReceipts(null)}
+                    onClick={() => {
+                      setSubmitError('');
+                      setFamilyReceipts(null);
+                    }}
                     className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
                   >
                     Change Responses
@@ -668,7 +701,10 @@ export function ParentRsvpPage({
                 <div className="pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setSubmittedReceipt(null)}
+                    onClick={() => {
+                      setSubmitError('');
+                      setSubmittedReceipt(null);
+                    }}
                     className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
                   >
                     Change Response

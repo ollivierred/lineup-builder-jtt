@@ -943,6 +943,7 @@ function AppShell() {
     setIsLogTeamPickerOpen,
     setLastDeletedMatch,
     quickScoreRefs,
+    activeRsvpResponses,
     showToast
   });
 
