@@ -22,7 +22,7 @@ import {
   hasAssignedMatchplayPlayers,
   hasPracticePoolStructure
 } from '../utils/practicePools';
-import { Check, History, Lock, MessageSquare, MoreHorizontal, Sparkles } from './Icons';
+import { ArrowRight, Check, GripVertical, History, MessageSquare, MoreHorizontal, Sparkles } from './Icons';
 import { JttHelpTip } from './JttHelpTip';
 import { MatchSetupModal } from './MatchSetupModal';
 import { MatchplayStagingView } from './MatchplayStagingView';
@@ -96,6 +96,7 @@ interface LineupTabProps {
   onUpdateMatchplayPreset?: (patch: Partial<MatchplayPreset>) => void;
   onUpdateRoundCount?: (count: 1 | 2 | 3) => void;
   onOpenCheckIn?: () => void;
+  onOpenMatchday?: () => void;
   isWorkspaceOwner?: boolean;
   moveCourtTimeSlot: (courtId: string, targetSlot: TimeSlot) => void;
   toggleCourtDefault: (courtId: string) => void;
@@ -132,6 +133,7 @@ export function LineupTab({
   onUpdateMatchplayPreset,
   onUpdateRoundCount,
   onOpenCheckIn,
+  onOpenMatchday,
   isWorkspaceOwner = true,
   moveCourtTimeSlot,
   toggleCourtDefault,
@@ -634,22 +636,22 @@ export function LineupTab({
       >
         {/* Mobile & tablet portrait left CTA (< lg) + Desktop left Match Context */}
         <div className="flex items-center gap-3 min-w-0">
-          <div className="lg:hidden flex items-center gap-1.5">
+          <div className="lg:hidden flex items-center gap-1.5 min-w-0">
             {isLineupLocked ? (
               <div
-                className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider px-1 ${subtleText}`}
+                className={`inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider px-1 ${
+                  isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+                }`}
               >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>Lineup Locked</span>
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>Lineup Ready</span>
               </div>
             ) : showMatchplayStaging ? (
               <div className="flex items-center gap-2 min-w-0 px-0.5">
                 <span className="text-sm font-black tracking-tight truncate">Lineup Setup</span>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-tight border shrink-0 ${
-                    isDarkMode
-                      ? 'bg-teal-500/15 border-teal-400/35 text-teal-200'
-                      : 'bg-teal-50 border-teal-200 text-teal-800'
+                  className={`text-[11px] font-extrabold uppercase tracking-wider shrink-0 ${
+                    isDarkMode ? 'text-teal-300' : 'text-teal-700'
                   }`}
                 >
                   Matchplay
@@ -701,13 +703,21 @@ export function LineupTab({
             <h2 className="text-base font-black tracking-tight truncate">{activeTeam.name}</h2>
             {isPractice && (
               <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold tracking-tight border shrink-0 ${
-                  isDarkMode
-                    ? 'bg-teal-500/15 border-teal-400/35 text-teal-200'
-                    : 'bg-teal-50 border-teal-200 text-teal-800'
+                className={`text-[11px] font-extrabold uppercase tracking-wider shrink-0 ${
+                  isDarkMode ? 'text-teal-300' : 'text-teal-700'
                 }`}
               >
                 Matchplay
+              </span>
+            )}
+            {isLineupLocked && (
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider shrink-0 ${
+                  isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+                }`}
+              >
+                <Check className="w-3 h-3" />
+                <span>Ready</span>
               </span>
             )}
             <span
@@ -730,7 +740,7 @@ export function LineupTab({
           </div>
         </div>
 
-        {/* Right Actions: Lock / Unlock + Overflow Menu (Desktop also includes Auto-Fill) */}
+        {/* Right Actions: Ready / Edit + Overflow Menu (Desktop also includes Auto-Fill) */}
         <div className="flex items-center gap-2 shrink-0">
           {!isLineupLocked && !showMatchplayStaging && (
             <div className="hidden lg:flex items-center gap-2">
@@ -767,12 +777,23 @@ export function LineupTab({
             </div>
           )}
 
+          {isLineupLocked && onOpenMatchday && (
+            <button
+              type="button"
+              onClick={onOpenMatchday}
+              {...btnProps('primary', 'sm', 'hidden lg:inline-flex whitespace-nowrap shrink-0')}
+            >
+              <span>Matchday</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          )}
+
           {!showMatchplayStaging && (
             <button
               type="button"
               onClick={onToggleLineupLock}
               aria-pressed={isLineupLocked}
-              aria-label={isLineupLocked ? 'Unlock to edit lineup' : 'Save and lock lineup'}
+              aria-label={isLineupLocked ? 'Edit lineup' : 'Save lineup as ready'}
               {...btnProps(
                 isLineupLocked ? 'secondary' : isLineupComplete ? 'primary' : 'secondary',
                 'sm',
@@ -780,10 +801,7 @@ export function LineupTab({
               )}
             >
               {isLineupLocked ? (
-                <>
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Edit</span>
-                </>
+                <span>Edit</span>
               ) : (
                 <>
                   <Check className="w-3.5 h-3.5 shrink-0" />
@@ -902,8 +920,8 @@ export function LineupTab({
             isDarkMode ? 'lg:bg-surface-dark-deep' : 'lg:bg-white'
           }`}
         >
-          {/* Practice Mode 3-Column Summary Strip: Warmup, Rounds, Each Round */}
-          {isPractice && practiceTimes && (
+          {/* Practice Mode 3-Column Summary Strip: Warmup, Rounds, Each Round (shown once courts are built) */}
+          {isPractice && practiceTimes && !showMatchplayStaging && (
             <div
               className={`rounded-2xl lg:rounded-none border lg:border-0 overflow-hidden ${cardSurface} lg:bg-transparent`}
             >
@@ -997,7 +1015,8 @@ export function LineupTab({
                 {group.courts.map((court) => {
                   const isSingles = court.type === 'Singles';
                   const isDefaulted = Boolean(court.isDefaulted);
-                  const isFilled = !isDefaulted && court.slots.length > 0 && court.slots.every(Boolean);
+                  const openSlotCount = isDefaulted ? 0 : court.slots.filter((s) => !s).length;
+                  const isFilled = !isDefaulted && court.slots.length > 0 && openSlotCount === 0;
                   const { isHeadToHead, sideSize } = splitCourtSides(court, activeTeam);
                   const targetSlot: TimeSlot = isPractice
                     ? court.timeSlot === '1st Hr'
@@ -1064,24 +1083,34 @@ export function LineupTab({
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span
-                            className={`text-[11px] font-black uppercase tracking-wide ${
-                              isDefaulted
-                                ? isDarkMode
-                                  ? 'text-rose-400'
-                                  : 'text-rose-600'
-                                : isFilled
-                                  ? isDarkMode
-                                    ? 'hidden md:inline text-emerald-400'
-                                    : 'hidden md:inline text-emerald-700'
-                                  : isDarkMode
-                                    ? 'hidden md:inline text-amber-300'
-                                    : 'hidden md:inline text-amber-700'
-                            }`}
-                          >
-                            {isDefaulted ? 'Defaulted' : isFilled ? 'Filled' : 'Open'}
-                          </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isDefaulted ? (
+                            <span
+                              className={`text-[11px] font-black uppercase tracking-wide ${
+                                isDarkMode ? 'text-rose-400' : 'text-rose-600'
+                              }`}
+                            >
+                              Defaulted
+                            </span>
+                          ) : isFilled ? (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wide ${
+                                isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+                              }`}
+                            >
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                              <span className="hidden sm:inline">Filled</span>
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide tabular-nums ${
+                                isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                              }`}
+                            >
+                              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                              <span>{openSlotCount} Open</span>
+                            </span>
+                          )}
 
                           {!isLineupLocked && (
                             <div data-court-menu className="relative shrink-0">
@@ -1241,7 +1270,7 @@ export function LineupTab({
                                       setActiveSlotPicker({ courtId: court.id, slotIdx: idx });
                                     }
                                   }}
-                                  className={`flex-1 min-w-0 ${isPractice ? 'min-h-[42px]' : 'min-h-[48px]'} px-1 py-0.5 rounded-xl text-left flex flex-col justify-center select-none transition ${
+                                  className={`group flex-1 min-w-0 ${isPractice ? 'min-h-[42px]' : 'min-h-[48px]'} px-1 py-0.5 rounded-xl text-left flex flex-col justify-center select-none transition ${
                                     isSwapSelected
                                       ? 'bg-amber-400/20 ring-2 ring-amber-400 px-2'
                                       : isLineupLocked
@@ -1249,31 +1278,41 @@ export function LineupTab({
                                         : isDragSource || isDropTarget
                                           ? ''
                                           : isDarkMode
-                                            ? 'hover:bg-white/5'
-                                            : 'hover:bg-white'
+                                            ? 'hover:bg-white/5 active:bg-white/10'
+                                            : 'hover:bg-white active:bg-slate-100/80'
                                   }`}
                                 >
                                   {player ? (
-                                    <>
-                                      <div className="flex items-baseline justify-between gap-2 min-w-0">
-                                        <div className="flex items-baseline gap-x-1.5 min-w-0">
-                                          <span className="text-sm xl:text-[15px] font-bold leading-snug truncate">
-                                            {player.name}
-                                          </span>
-                                          {player.gender && (
-                                            <span className={`text-xs font-semibold shrink-0 ${subtleText}`}>
-                                              {player.gender}
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-                                      {player.availabilityWindow && player.availabilityWindow !== 'full' && (
-                                        <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
-                                          <span className="text-[11px] font-bold text-sky-600 dark:text-sky-300 shrink-0">
-                                            {player.availabilityWindow} only
-                                          </span>
-                                        </div>
+                                    <div className="flex items-center gap-1.5 min-w-0 w-full">
+                                      {!isLineupLocked && (
+                                        <GripVertical
+                                          className={`w-3.5 h-3.5 shrink-0 transition-opacity ${
+                                            isDarkMode
+                                              ? 'text-slate-500 group-hover:text-slate-300'
+                                              : 'text-slate-300 group-hover:text-slate-500'
+                                          }`}
+                                        />
                                       )}
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-baseline justify-between gap-2 min-w-0">
+                                          <div className="flex items-baseline gap-x-1.5 min-w-0">
+                                            <span className="text-sm xl:text-[15px] font-bold leading-snug truncate">
+                                              {player.name}
+                                            </span>
+                                            {player.gender && (
+                                              <span className={`text-xs font-semibold shrink-0 ${subtleText}`}>
+                                                {player.gender}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                        {player.availabilityWindow && player.availabilityWindow !== 'full' && (
+                                          <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                            <span className="text-[11px] font-bold text-sky-600 dark:text-sky-300 shrink-0">
+                                              {player.availabilityWindow} only
+                                            </span>
+                                          </div>
+                                        )}
                                       {!isPractice && (
                                         <span className={`text-xs font-medium tabular-nums mt-0.5 ${subtleText}`}>
                                           {formatPlayerHistorySummary(pStat)}
@@ -1295,12 +1334,20 @@ export function LineupTab({
                                           <span className="break-words">&ldquo;{player.rsvpNote}&rdquo;</span>
                                         </span>
                                       )}
-                                    </>
+                                        </div>
+                                    </div>
                                   ) : isLineupLocked ? (
                                     <span className={`text-sm font-semibold ${subtleText}`}>Open</span>
                                   ) : (
-                                    <span className="text-sm font-bold text-amber-700 dark:text-amber-300">
-                                      + Assign player
+                                    <span
+                                      className={`w-full min-h-[36px] px-2.5 rounded-xl border border-dashed flex items-center justify-between gap-2 text-sm font-bold transition ${
+                                        isDarkMode
+                                          ? 'border-amber-400/35 bg-amber-500/8 text-amber-300'
+                                          : 'border-amber-400/60 bg-amber-50/70 text-amber-800'
+                                      }`}
+                                    >
+                                      <span>+ Assign player</span>
+                                      <span className={`text-[11px] font-semibold opacity-75`}>Tap</span>
                                     </span>
                                   )}
                                 </button>
@@ -1386,6 +1433,23 @@ export function LineupTab({
           />
         )}
       </div>
+
+      {/* MOBILE / TABLET NEXT-STEP CTA WHEN LINEUP IS READY */}
+      {isLineupLocked && onOpenMatchday && (
+        <button
+          type="button"
+          onClick={onOpenMatchday}
+          className="lg:hidden w-full min-h-[46px] px-4 rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition active:scale-[0.98]"
+          style={
+            isDarkMode
+              ? { backgroundColor: theme.accent400, color: theme.accentText }
+              : { backgroundColor: theme.dark900, color: theme.accent400 }
+          }
+        >
+          <span>Continue to Matchday</span>
+          <ArrowRight className="w-4 h-4 shrink-0" />
+        </button>
+      )}
 
       {/* PINNED TOP DRAG STATUS BAR */}
       {dragState && (

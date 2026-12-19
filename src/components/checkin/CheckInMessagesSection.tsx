@@ -10,6 +10,7 @@ import type {
   UiStyles
 } from '../../types';
 import {
+  buildMatchplayGuestInviteMessage,
   buildPersonalizedCheckInMessage,
   getPlayerPhones,
   groupPlayersByHousehold,
@@ -17,7 +18,7 @@ import {
   isTeamInPracticeMode
 } from '../../utils/teamHelpers';
 import { DesktopSmsBridgeControl } from '../DesktopSmsBridgeControl';
-import { Eye, LinkIcon, Lock, MoreHorizontal, Phone, RefreshCw, Unlock } from '../Icons';
+import { Copy, Eye, LinkIcon, Lock, MoreHorizontal, Phone, RefreshCw, Unlock } from '../Icons';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from '../MessageTools';
 
 interface CheckInMessagesSectionProps {
@@ -42,6 +43,7 @@ interface CheckInMessagesSectionProps {
   onPrepareRsvpSend: () => void;
   onPreviewRsvp: () => void;
   getPlayerRsvpUrl: (playerIdOrIds: string | string[]) => string;
+  guestRsvpUrl?: string;
   isWorkspaceOwner: boolean;
   showToast?: (msg: string) => void;
   isDarkMode: boolean;
@@ -71,6 +73,7 @@ export function CheckInMessagesSection({
   onPrepareRsvpSend,
   onPreviewRsvp,
   getPlayerRsvpUrl,
+  guestRsvpUrl = '',
   isWorkspaceOwner,
   showToast,
   isDarkMode,
@@ -137,6 +140,11 @@ export function CheckInMessagesSection({
   const hasActiveRsvp = Boolean(activeTeam.rsvpPollId);
   const isRsvpOpen = hasActiveRsvp && activeRsvpPoll?.isOpen !== false;
   const templateUsesPlayerName = hasPlayerNameTag(activeCheckInTemplate) || isRsvpOpen;
+  const guestInviteMessage =
+    isPractice && guestRsvpUrl
+      ? buildMatchplayGuestInviteMessage(activeTeam, guestRsvpUrl)
+      : '';
+  const canSendGuestInvite = Boolean(isPractice && isDetailsLocked && isRsvpOpen && guestRsvpUrl);
 
   const contactEntries = householdGroups.map((group) => {
     const pendingMembers = group.players.filter((p) => p.status === 'pending');
@@ -270,14 +278,14 @@ export function CheckInMessagesSection({
           <MessageLockNotice
             message={
               isPractice
-                ? 'Lock Matchplay Details to enable sending and copying.'
-                : 'Lock Match Details to enable sending and copying.'
+                ? 'Mark Matchplay Details ready to enable sending and copying.'
+                : 'Mark Match Details ready to enable sending and copying.'
             }
             actions={[
               ...(isWorkspaceOwner
                 ? [
                     {
-                      label: 'Lock & Enable',
+                      label: 'Mark Ready',
                       onClick: onLockDetails,
                       primary: true
                     }
@@ -481,6 +489,42 @@ export function CheckInMessagesSection({
               <span>Preview Parent View</span>
             </button>
           )}
+
+          {isPractice && isCloudSignedIn && hasActiveRsvp && guestRsvpUrl && (
+            <div className={`pt-2.5 border-t flex items-center justify-between gap-2.5 ${borderLineClass}`}>
+              <div className="min-w-0">
+                <div className={`text-xs font-bold leading-tight ${subtleText}`}>
+                  Guest invite link
+                </div>
+                <div className={`text-[11px] font-medium truncate opacity-80 ${subtleText}`}>
+                  {!isRsvpOpen ? 'Enable links above to use' : 'For new players not on roster'}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!canSendGuestInvite}
+                title={
+                  !isDetailsLocked
+                    ? 'Lock Matchplay Details to copy invite'
+                    : !isRsvpOpen
+                      ? 'Enable RSVP links to copy invite'
+                      : 'Copy Matchplay details & reusable guest link'
+                }
+                onClick={() => {
+                  onPrepareRsvpSend();
+                  copyPlainText(guestInviteMessage, 'Guest invite message');
+                }}
+                className={`shrink-0 h-8 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isDarkMode
+                    ? 'bg-slate-900/60 border-slate-700/80 text-slate-200 hover:bg-slate-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Copy className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span>Copy Invite</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <HighlightedMessagePreview
@@ -511,8 +555,8 @@ export function CheckInMessagesSection({
             <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
               {!isDetailsLocked
                 ? isPractice
-                  ? 'Lock Matchplay Details to enable texting'
-                  : 'Lock Match Details to enable texting'
+                  ? 'Mark Matchplay Details ready to enable texting'
+                  : 'Mark Match Details ready to enable texting'
                 : isRsvpOpen
                   ? 'Personal link & name fill automatically · Tap Text or Copy'
                   : templateUsesPlayerName
@@ -573,13 +617,22 @@ export function CheckInMessagesSection({
                   key={`${activeTeam.id}-${checkInTextMode}`}
                   entries={contactEntries}
                   showPersonalizedCopy={true}
+                  foldCompleted={true}
                   onMarkSent={markHouseholdTexted}
-                  onCopyPersonalized={(label, msg) => {
-                    onPrepareRsvpSend();
+                  onCopyPersonalized={(label, msg, entryKey) => {
+                    if (entryKey) {
+                      markHouseholdTexted(entryKey);
+                    } else {
+                      onPrepareRsvpSend();
+                    }
                     copyPlainText(msg, `${label} message`);
                   }}
                   disabled={!isDetailsLocked}
-                  disabledReason="Lock Match Details to enable texting"
+                  disabledReason={
+                    isPractice
+                      ? 'Mark Matchplay Details ready to enable texting'
+                      : 'Mark Match Details ready to enable texting'
+                  }
                   tabletTwoCol={true}
                   showToast={showToast}
                   isDarkMode={isDarkMode}

@@ -187,7 +187,7 @@ export function MobileDashboardLineup({
               : 'No courts scheduled for this match yet.'}
           </p>
           <button type="button" onClick={onEditLineup} {...btnProps('primary', 'sm')}>
-            {isPractice ? 'Set Up Lineup' : 'Build Lineup'}
+            Set Lineup
           </button>
         </div>
       ) : (
@@ -232,7 +232,23 @@ export function MobileDashboardLineup({
                           isDarkMode ? 'active:bg-white/5' : 'active:bg-slate-100'
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <span
+                            aria-hidden="true"
+                            className={`w-1 self-stretch min-h-[36px] rounded-full shrink-0 ${
+                              isDefaulted
+                                ? isDarkMode
+                                  ? 'bg-rose-400/70'
+                                  : 'bg-rose-400'
+                                : !isFilled
+                                  ? isDarkMode
+                                    ? 'bg-amber-400/80'
+                                    : 'bg-amber-500'
+                                  : isDarkMode
+                                    ? 'bg-emerald-400'
+                                    : 'bg-emerald-500'
+                            }`}
+                          />
                           <div
                             aria-hidden="true"
                             className={`w-12 h-9 rounded-lg overflow-hidden border shrink-0 flex items-center justify-center p-0.5 ${

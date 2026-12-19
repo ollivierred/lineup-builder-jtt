@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { ReactNode, TouchEvent as ReactTouchEvent } from 'react';
 import type {
   AppTheme,
   CheckInSubTab,
@@ -9,8 +10,146 @@ import type {
   UiStyles
 } from '../../types';
 import { isTeamInPracticeMode } from '../../utils/teamHelpers';
-import { ArrowRight, MessageSquare, X } from '../Icons';
+import { ArrowRight, Check, MessageSquare, X } from '../Icons';
 import { AvailabilitySlideToggle } from './CheckInControls';
+
+interface SwipeablePlayerRowProps {
+  onSwipeRight: () => void;
+  onSwipeLeft: () => void;
+  isDarkMode: boolean;
+  borderLineClass: string;
+  children: ReactNode;
+}
+
+function SwipeablePlayerRow({
+  onSwipeRight,
+  onSwipeLeft,
+  isDarkMode,
+  borderLineClass,
+  children
+}: SwipeablePlayerRowProps) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const startRef = useRef<{ x: number; y: number; locked: 'horizontal' | 'vertical' | null } | null>(null);
+  const offsetRef = useRef(0);
+
+  const handleTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, select, a')) return;
+    const t = e.touches[0];
+    startRef.current = { x: t.clientX, y: t.clientY, locked: null };
+  };
+
+  const handleTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
+    const start = startRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+
+    if (!start.locked) {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.3) {
+        start.locked = 'horizontal';
+        setIsSwiping(true);
+      } else {
+        start.locked = 'vertical';
+        return;
+      }
+    }
+
+    if (start.locked === 'horizontal') {
+      const clamped = Math.max(-88, Math.min(88, dx));
+      offsetRef.current = clamped;
+      setOffsetX(clamped);
+    }
+  };
+
+  const finishSwipe = () => {
+    const start = startRef.current;
+    startRef.current = null;
+    const finalOffset = offsetRef.current;
+    offsetRef.current = 0;
+    setIsSwiping(false);
+    setOffsetX(0);
+
+    if (!start || start.locked !== 'horizontal') return;
+    if (finalOffset >= 54) {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(12);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
+      onSwipeRight();
+    } else if (finalOffset <= -54) {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(12);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
+      onSwipeLeft();
+    }
+  };
+
+  const isInArmed = offsetX >= 54;
+  const isOutArmed = offsetX <= -54;
+
+  return (
+    <div
+      data-swipe-ignore="true"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={finishSwipe}
+      onTouchCancel={() => {
+        startRef.current = null;
+        offsetRef.current = 0;
+        setIsSwiping(false);
+        setOffsetX(0);
+      }}
+      className={`relative overflow-hidden md:border-b phone-landscape:border-b lg:border-b-0 xl:border-b ${borderLineClass}`}
+    >
+      {offsetX !== 0 && (
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 rounded-xl flex items-center px-3.5 text-xs font-black uppercase tracking-wider transition-colors ${
+            offsetX > 0
+              ? isInArmed
+                ? 'bg-emerald-500 text-white justify-start'
+                : 'bg-emerald-500/75 text-white justify-start'
+              : isOutArmed
+                ? 'bg-rose-500 text-white justify-end'
+                : 'bg-rose-500/75 text-white justify-end'
+          }`}
+        >
+          {offsetX > 0 ? (
+            <span className="inline-flex items-center gap-1">
+              <Check className="w-4 h-4 shrink-0" />
+              <span>IN</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1">
+              <span>OUT</span>
+              <X className="w-4 h-4 shrink-0" />
+            </span>
+          )}
+        </div>
+      )}
+      <div
+        style={offsetX !== 0 ? { transform: `translateX(${offsetX}px)` } : undefined}
+        className={`relative py-3 md:py-3.5 phone-landscape:py-2 space-y-2 ${
+          isSwiping ? '' : 'transition-transform duration-200 ease-out'
+        } ${isDarkMode ? 'bg-surface-dark lg:bg-surface-dark-deep' : 'bg-white'}`}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export interface CheckInPlayersSectionProps {
   activeTeam: Team;
@@ -112,6 +251,9 @@ export function CheckInPlayersSection({
                 </span>
               )}
             </p>
+            <p className={`lg:hidden text-[11px] mt-0.5 opacity-75 ${subtleText}`}>
+              Swipe a player right for IN · left for OUT
+            </p>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
@@ -148,7 +290,7 @@ export function CheckInPlayersSection({
               role="tab"
               aria-selected={activeFilterTag === 'all'}
               onClick={() => setSelectedSquadTag('all')}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition shrink-0 ${
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition shrink-0 ${
                 activeFilterTag === 'all'
                   ? isDarkMode
                     ? 'bg-slate-200 text-slate-950'
@@ -169,7 +311,7 @@ export function CheckInPlayersSection({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setSelectedSquadTag(tag)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition shrink-0 ${
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition shrink-0 ${
                     selected
                       ? isDarkMode
                         ? 'bg-slate-200 text-slate-950'
@@ -192,80 +334,102 @@ export function CheckInPlayersSection({
               No players on roster yet. Add players in Settings.
             </p>
           ) : (
-            displayedPlayers.map((p) => (
-              <div
-                key={p.id}
-                className={`py-3 md:py-3.5 phone-landscape:py-2 md:border-b phone-landscape:border-b lg:border-b-0 xl:border-b space-y-2 ${borderLineClass}`}
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
-                      {p.gender && (
-                        <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
-                          {p.gender}
-                        </span>
-                      )}
-                    </div>
-                    {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
-                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                        <button
-                          type="button"
-                          onClick={() => onClearPlayerWindow(p.id)}
-                          title="Tap to clear hour restriction (mark available both hours)"
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
-                            isDarkMode
-                              ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                              : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
-                          }`}
-                        >
-                          {p.availabilityWindow} only ×
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  <AvailabilitySlideToggle
-                    value={p.status}
-                    onChange={(nextStatus) => setPlayerStatus(p.id, nextStatus)}
-                    ariaLabel={`Availability for ${p.name}`}
-                    targetName={p.name}
-                    segmentedTrack={segmentedTrack}
-                    subtleText={subtleText}
-                  />
-                </div>
-                {p.rsvpNote && (
-                  <div
-                    className={`flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs leading-snug ${
-                      isDarkMode
-                        ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
-                        : 'bg-amber-50 border-amber-200 text-amber-950'
-                    }`}
-                  >
-                    <div className="flex items-start gap-1.5 min-w-0 flex-1">
-                      <MessageSquare
-                        className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                          isDarkMode ? 'text-amber-300' : 'text-amber-600'
-                        }`}
+            displayedPlayers.map((p) => {
+              const statusAccentClass =
+                p.status === 'in'
+                  ? isDarkMode
+                    ? 'bg-emerald-400'
+                    : 'bg-emerald-500'
+                  : p.status === 'out'
+                    ? isDarkMode
+                      ? 'bg-rose-400/55'
+                      : 'bg-rose-400/65'
+                    : 'bg-amber-400';
+
+              return (
+                <SwipeablePlayerRow
+                  key={p.id}
+                  onSwipeRight={() => setPlayerStatus(p.id, 'in')}
+                  onSwipeLeft={() => setPlayerStatus(p.id, 'out')}
+                  isDarkMode={isDarkMode}
+                  borderLineClass={borderLineClass}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={`w-1 self-stretch min-h-[24px] rounded-full shrink-0 transition-colors ${statusAccentClass}`}
                       />
-                      <span className="font-semibold break-words">&ldquo;{p.rsvpNote}&rdquo;</span>
+                      <div className="min-w-0 flex-1">
+                        <div className={`flex items-center gap-1.5 min-w-0 transition-opacity ${p.status === 'out' ? 'opacity-55' : ''}`}>
+                          <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+                          {p.gender && (
+                            <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
+                              {p.gender}
+                            </span>
+                          )}
+                        </div>
+                        {p.status === 'in' && p.availabilityWindow && p.availabilityWindow !== 'full' && (
+                          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => onClearPlayerWindow(p.id)}
+                              title="Tap to clear hour restriction (mark available both hours)"
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 transition ${
+                                isDarkMode
+                                  ? 'bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                                  : 'bg-sky-100 text-sky-800 hover:bg-sky-200/80'
+                              }`}
+                            >
+                              {p.availabilityWindow} only ×
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onClearPlayerNote(p.id)}
-                      aria-label={`Dismiss note for ${p.name}`}
-                      title="Dismiss note"
-                      className={`w-6 h-6 -mr-1 -my-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition ${
+                    <AvailabilitySlideToggle
+                      value={p.status}
+                      onChange={(nextStatus) => setPlayerStatus(p.id, nextStatus)}
+                      ariaLabel={`Availability for ${p.name}`}
+                      targetName={p.name}
+                      segmentedTrack={segmentedTrack}
+                      subtleText={subtleText}
+                    />
+                  </div>
+                  {p.rsvpNote && (
+                    <div
+                      className={`ml-3.5 flex items-start justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs leading-snug ${
                         isDarkMode
-                          ? 'text-amber-300/80 hover:text-amber-100 hover:bg-amber-400/20'
-                          : 'text-amber-700/70 hover:text-amber-950 hover:bg-amber-200/70'
+                          ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                          : 'bg-amber-50 border-amber-200 text-amber-950'
                       }`}
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))
+                      <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                        <MessageSquare
+                          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                            isDarkMode ? 'text-amber-300' : 'text-amber-600'
+                          }`}
+                        />
+                        <span className="font-semibold break-words">&ldquo;{p.rsvpNote}&rdquo;</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onClearPlayerNote(p.id)}
+                        aria-label={`Dismiss note for ${p.name}`}
+                        title="Dismiss note"
+                        className={`w-6 h-6 -mr-1 -my-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition ${
+                          isDarkMode
+                            ? 'text-amber-300/80 hover:text-amber-100 hover:bg-amber-400/20'
+                            : 'text-amber-700/70 hover:text-amber-950 hover:bg-amber-200/70'
+                        }`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </SwipeablePlayerRow>
+              );
+            })
           )}
         </div>
       </section>
@@ -286,7 +450,7 @@ export function CheckInPlayersSection({
               isDarkMode ? 'text-slate-400' : 'text-slate-500'
             }`}
           >
-            Roll Call Desk
+            Check-In Summary
           </span>
           <span
             className={`text-xs font-bold tabular-nums ${

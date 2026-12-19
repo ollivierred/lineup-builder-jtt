@@ -447,6 +447,67 @@
         "updatedAt"
       ]
     },
+    "GuestRsvpResponse": {
+      "title": "Matchplay Guest RSVP Response",
+      "description": "Guest player registration and availability submitted via a reusable Matchplay guest RSVP link without login; contains parent phone PII and is strictly readable only by the team's coaches.",
+      "type": "object",
+      "properties": {
+        "guestId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]{16,64}$",
+          "minLength": 16,
+          "maxLength": 64,
+          "description": "High-entropy client-generated guest ID matching the Firestore document ID."
+        },
+        "firstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Guest player's first name."
+        },
+        "lastName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "description": "Guest player's last name."
+        },
+        "parentPhone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "description": "Parent mobile phone number for 1-to-1 court assignment texts."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in", "out"],
+          "description": "Submitted Matchplay availability status."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional short note from parent to coach."
+        },
+        "updatedAtMs": {
+          "type": "number",
+          "description": "Client epoch milliseconds used to sequence coach overrides vs parent updates."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the guest RSVP response was submitted."
+        }
+      },
+      "required": [
+        "guestId",
+        "firstName",
+        "lastName",
+        "parentPhone",
+        "status",
+        "note",
+        "updatedAtMs",
+        "updatedAt"
+      ]
+    },
     "PushTokenDocument": {
       "title": "Coach Push Notification Token",
       "description": "Private FCM Web Push device registration token and alert preferences owned strictly by a single verified coach.",
@@ -612,6 +673,12 @@
         "$ref": "#/entities/RsvpResponse"
       },
       "description": "Parent availability responses writable without login for valid roster IDs while poll is open; readable by workspace owner and invited co-coaches, deletable by owner only."
+    },
+    "/rsvpPolls/{pollId}/guestResponses/{guestId}": {
+      "schema": {
+        "$ref": "#/entities/GuestRsvpResponse"
+      },
+      "description": "Matchplay guest player RSVPs containing player name and parent phone PII; writable without login via unguessable guestId while Matchplay poll is open, strictly readable only by workspace owner and invited co-coaches, deletable by owner only."
     }
   }
 }

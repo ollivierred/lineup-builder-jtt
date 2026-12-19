@@ -28,7 +28,7 @@ import {
   getPracticeRoundTimes,
   hasAssignedMatchplayPlayers
 } from '../../utils/practicePools';
-import { Check, Info, Printer, RotateCcw, Share, Sparkles } from '../Icons';
+import { Check, ChevronRight, Info, Printer, RotateCcw, Share, Sparkles } from '../Icons';
 import { InlineMeta } from '../InlineMeta';
 import { MatchplayPrintSheetsModal } from './MatchplayPrintSheetsModal';
 
@@ -218,24 +218,44 @@ export function ExportScorecardSection({
       setActiveScorecardCourtId(c.id);
     };
 
+    const isCourtScored = Boolean(c.ourScore.trim() && c.oppScore.trim());
+
     return (
       <div
         key={c.id}
         className="px-4 md:px-6 phone-landscape:px-3 xl:px-8 py-3.5 phone-landscape:py-2 flex items-center justify-between gap-3 phone-landscape:gap-2"
       >
-        <button
-          type="button"
-          onClick={openDrawer}
-          aria-label={
-            matchup.isHeadToHead
-              ? `Edit score and tiebreak for ${displayLabel}`
-              : `Edit opponents and tiebreak for ${displayLabel}`
-          }
-          className="min-w-0 flex-1 text-left space-y-1 phone-landscape:space-y-0.5 rounded-xl -my-1 -ml-1.5 px-1.5 py-1 hover:bg-slate-500/5 active:bg-slate-500/10 transition"
-        >
-          <div className={`text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-wide ${subtleText}`}>
-            {displayLabel}
-          </div>
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <span
+            aria-hidden="true"
+            className={`w-1 self-stretch min-h-[34px] rounded-full shrink-0 transition-colors ${
+              c.isDefaulted
+                ? isDarkMode
+                  ? 'bg-rose-400/70'
+                  : 'bg-rose-400'
+                : isCourtScored
+                  ? isDarkMode
+                    ? 'bg-emerald-400'
+                    : 'bg-emerald-500'
+                  : isDarkMode
+                    ? 'bg-slate-700'
+                    : 'bg-slate-200'
+            }`}
+          />
+          <button
+            type="button"
+            onClick={openDrawer}
+            aria-label={
+              matchup.isHeadToHead
+                ? `Edit score and tiebreak for ${displayLabel}`
+                : `Edit opponents and tiebreak for ${displayLabel}`
+            }
+            className="group min-w-0 flex-1 text-left space-y-1 phone-landscape:space-y-0.5 rounded-xl -my-1 -ml-1.5 px-1.5 py-1 hover:bg-slate-500/5 active:bg-slate-500/10 transition"
+          >
+            <div className={`inline-flex items-center gap-1 text-xs phone-landscape:text-[11px] font-extrabold uppercase tracking-wide ${subtleText}`}>
+              <span>{displayLabel}</span>
+              <ChevronRight className="w-3.5 h-3.5 opacity-60 transition-transform group-hover:translate-x-0.5 shrink-0" />
+            </div>
           <div className="space-y-0.5 md:space-y-0 md:flex md:items-baseline md:gap-1.5 md:flex-wrap">
             <span
               className={`text-sm md:text-[15px] phone-landscape:text-[13px] font-extrabold break-words leading-snug ${
@@ -254,7 +274,8 @@ export function ExportScorecardSection({
                 ? `vs ${matchup.sideBText}`
                 : `vs ${oppNames.join(' / ') || 'Tap to add opponent'}`}
           </div>
-        </button>
+          </button>
+        </div>
 
         <div className="flex flex-col items-center gap-1 shrink-0">
           <div className="flex items-center gap-1.5 phone-landscape:gap-1">
@@ -339,7 +360,7 @@ export function ExportScorecardSection({
             </p>
             {isTeamLogged && (
               <div
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-extrabold ${
                   isDarkMode
                     ? 'bg-emerald-500/15 text-emerald-300'
                     : 'bg-emerald-50 text-emerald-700'
@@ -419,7 +440,7 @@ export function ExportScorecardSection({
                 Tap any court for opponents &amp; tiebreaks
               </span>
               <span className="hidden phone-landscape:inline lg:hidden">Scoreboard</span>
-              <span className="hidden lg:inline">{isPractice ? 'Matchplay' : 'Broadcast Desk'}</span>
+              <span className="hidden lg:inline">{isPractice ? 'Matchplay' : 'Scorecard'}</span>
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               {isPractice && (
@@ -510,14 +531,14 @@ export function ExportScorecardSection({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-1.5 pt-1">
-                  <div
-                    className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
-                      isDarkMode
-                        ? 'bg-surface-dark-deep/70 border-slate-800'
-                        : 'bg-white border-slate-200'
-                    }`}
-                  >
+                <div
+                  className={`rounded-xl border overflow-hidden divide-y ${dividerClass} ${
+                    isDarkMode
+                      ? 'bg-surface-dark-deep/70 border-slate-800'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div className="px-3 py-2 flex items-center justify-between gap-2">
                     <span className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleText}`}>
                       Warmup
                     </span>
@@ -525,14 +546,8 @@ export function ExportScorecardSection({
                       {formatWarmupWindow(practiceTimes.warmup) || '—'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <div
-                      className={`rounded-xl border px-2.5 py-2 text-center ${
-                        isDarkMode
-                          ? 'bg-surface-dark-deep/70 border-slate-800'
-                          : 'bg-white border-slate-200'
-                      }`}
-                    >
+                  <div className={`grid grid-cols-2 divide-x ${dividerClass}`}>
+                    <div className="px-2.5 py-2 text-center">
                       <div className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleText}`}>
                         Rounds
                       </div>
@@ -540,13 +555,7 @@ export function ExportScorecardSection({
                         {practiceTimes.roundCount}
                       </div>
                     </div>
-                    <div
-                      className={`rounded-xl border px-2.5 py-2 text-center ${
-                        isDarkMode
-                          ? 'bg-surface-dark-deep/70 border-slate-800'
-                          : 'bg-white border-slate-200'
-                      }`}
-                    >
+                    <div className="px-2.5 py-2 text-center">
                       <div className={`text-[10px] font-extrabold uppercase tracking-wider ${subtleText}`}>
                         Each Round
                       </div>

@@ -373,3 +373,29 @@ export const buildCoachTextMessage = (team: Team): string => {
   const lineupBlock = formatTeamLineupBlock(team);
   return lineupBlock ? `${header}\n\n${lineupBlock}` : header;
 };
+
+export const buildMatchplayGuestInviteMessage = (team: Team, guestUrl: string): string => {
+  const m = team.matchInfo;
+  const sessionTitle = (m.opponent || '').trim() || 'Club Matchplay';
+  const mpTimes = resolveMatchplayTemplateTimes(team);
+  const cleanDate = (m.date || '').trim();
+  const cleanLocation = (m.location || '').trim();
+  const cleanUrl = (guestUrl || '').trim();
+
+  const detailLines = [
+    ...(cleanDate ? [`Date: ${cleanDate}`] : []),
+    ...(mpTimes.timeWindow ? [`Time: ${mpTimes.timeWindow}`] : []),
+    ...(mpTimes.warmup ? [`Warmup: ${mpTimes.warmup}`] : []),
+    ...(cleanLocation ? [`Location: ${cleanLocation}`] : [])
+  ];
+
+  const blocks = [
+    `Hi! We'd love to have your player join us for ${sessionTitle}:`,
+    ...(detailLines.length > 0 ? [detailLines.join('\n')] : []),
+    cleanUrl
+      ? `Tap this link to add your player's name and parent phone to confirm they're IN (no login needed):\n${cleanUrl}`
+      : `Reply with your player's full name to confirm they're IN.`
+  ];
+
+  return blocks.join('\n\n');
+};

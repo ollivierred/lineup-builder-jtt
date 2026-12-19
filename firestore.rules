@@ -257,6 +257,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidGuestRsvpResponse(data, guestId) {
+      return data is map
+        && data.keys().hasAll(['guestId', 'firstName', 'lastName', 'parentPhone', 'status', 'note', 'updatedAtMs', 'updatedAt'])
+        && data.keys().hasOnly(['guestId', 'firstName', 'lastName', 'parentPhone', 'status', 'note', 'updatedAtMs', 'updatedAt'])
+        && isValidPollToken(data.guestId)
+        && data.guestId == guestId
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 50
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 50
+        && data.parentPhone is string && data.parentPhone.size() >= 7 && data.parentPhone.size() <= 24
+        && data.status in ['in', 'out']
+        && data.note is string && data.note.size() <= 120
+        && data.updatedAtMs is number && data.updatedAtMs > 0
+        && data.updatedAt is timestamp;
+    }
+
     function isValidPushToken(data, userId, tokenId) {
       return data is map
         && data.keys().hasAll(['id', 'ownerId', 'ownerEmail', 'workspaceOwnerId', 'token', 'rsvpUpdates', 'lineupDrops', 'urgentReminders', 'platform', 'createdAt', 'updatedAt'])
@@ -671,6 +686,54 @@ service cloud.firestore {
         allow delete: if isVerified()
           && isValidPollToken(pollId)
           && isValidId(playerId)
+          && pollExists()
+          && isWorkspaceOwner(pollDoc().ownerId);
+      }
+
+      // --- Subcollection: /rsvpPolls/{pollId}/guestResponses/{guestId} (Matchplay Guests, Coach-Only Read) ---
+      match /guestResponses/{guestId} {
+        function pollExists() {
+          return exists(/databases/$(database)/documents/rsvpPolls/$(pollId));
+        }
+
+        function pollDoc() {
+          return get(/databases/$(database)/documents/rsvpPolls/$(pollId)).data;
+        }
+
+        // Guest names, parent phones, and notes are strictly private to the workspace's coaches (zero parent reads).
+        allow get: if isVerified()
+          && isValidPollToken(pollId)
+          && isValidPollToken(guestId)
+          && pollExists()
+          && isWorkspaceCoach(pollDoc().ownerId);
+
+        allow list: if isVerified()
+          && isValidPollToken(pollId)
+          && pollExists()
+          && isWorkspaceCoach(pollDoc().ownerId);
+
+        // Parents with the reusable Matchplay guest link may submit or update their own unguessable guestId while open.
+        allow create: if isValidPollToken(pollId)
+          && isValidPollToken(guestId)
+          && isValidGuestRsvpResponse(incoming(), guestId)
+          && incoming().updatedAt == request.time
+          && pollExists()
+          && pollDoc().isOpen == true
+          && pollDoc().teamId == 'club_practice';
+
+        allow update: if isValidPollToken(pollId)
+          && isValidPollToken(guestId)
+          && isValidGuestRsvpResponse(incoming(), guestId)
+          && incoming().guestId == existing().guestId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'parentPhone', 'status', 'note', 'updatedAtMs', 'updatedAt'])
+          && pollExists()
+          && pollDoc().isOpen == true
+          && pollDoc().teamId == 'club_practice';
+
+        allow delete: if isVerified()
+          && isValidPollToken(pollId)
+          && isValidPollToken(guestId)
           && pollExists()
           && isWorkspaceOwner(pollDoc().ownerId);
       }

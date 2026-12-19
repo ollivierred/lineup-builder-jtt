@@ -22,7 +22,8 @@ import {
 import {
   formatPracticeMatchplayMessage,
   getPlayerPracticeGroups,
-  getPracticePoolNames
+  getPracticePoolNames,
+  isMatchplayLineupComplete
 } from '../../utils/practicePools';
 import { DesktopSmsBridgeControl, useDesktopSmsBridge } from '../DesktopSmsBridgeControl';
 import { Check, Copy, MessageSquare, Phone, Plus, Trash, X } from '../Icons';
@@ -112,7 +113,8 @@ export function ExportMessagesSection({
   }, [isPractice, exportMessageMode, setExportMessageMode]);
 
   const effectiveMode: ExportMessageMode = isPractice ? 'lineup' : exportMessageMode;
-  const practiceGroupNames = isPractice
+  const practiceHasCompleteLineup = isPractice && isMatchplayLineupComplete(activeTeam);
+  const practiceGroupNames = practiceHasCompleteLineup
     ? getPracticePoolNames(activeTeam).filter((name) =>
         activeTeam.courts.some((c) => (c.poolName || '').trim() === name)
       )
@@ -326,13 +328,13 @@ export function ExportMessagesSection({
   const detailsLabel = isPractice ? 'Matchplay Details' : 'Match Details';
   const lockMessage =
     !isDetailsLocked && !isLineupLocked
-      ? `Lock ${detailsLabel} and Lineup to send or copy messages.`
+      ? `Mark ${detailsLabel} and Lineup ready to send or copy messages.`
       : !isDetailsLocked
-        ? `Lock ${detailsLabel} to send or copy messages.`
-        : 'Lock Lineup to send or copy messages.';
+        ? `Mark ${detailsLabel} ready to send or copy messages.`
+        : 'Mark Lineup ready to send or copy messages.';
   const lockActions: LockNoticeAction[] = [];
   if (isWorkspaceOwner) {
-    lockActions.push({ label: 'Lock & Enable', onClick: onLockForMessaging, primary: true });
+    lockActions.push({ label: 'Mark Ready', onClick: onLockForMessaging, primary: true });
   }
   if (!isDetailsLocked) {
     lockActions.push({ label: 'Details', onClick: onOpenMatchDetails });
@@ -584,9 +586,9 @@ export function ExportMessagesSection({
             <button
               type="button"
               disabled
-              aria-label={`Copy message (lock ${detailsLabel} and Lineup first)`}
+              aria-label={`Copy message (mark ${detailsLabel} and Lineup ready first)`}
               title={lockMessage}
-              className={`min-h-[34px] px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 shrink-0 cursor-not-allowed ${
+              className={`min-h-[34px] px-3 py-1.5 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 shrink-0 cursor-not-allowed ${
                 isDarkMode
                   ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
                   : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'
@@ -638,10 +640,10 @@ export function ExportMessagesSection({
               <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
                 {!(isDetailsLocked && isLineupLocked)
                   ? !isDetailsLocked && !isLineupLocked
-                    ? `Lock ${detailsLabel} & Lineup to enable texting`
+                    ? `Mark ${detailsLabel} & Lineup ready to enable texting`
                     : !isDetailsLocked
-                      ? `Lock ${detailsLabel} to enable texting`
-                      : 'Lock Lineup to enable texting'
+                      ? `Mark ${detailsLabel} ready to enable texting`
+                      : 'Mark Lineup ready to enable texting'
                   : activeGroupDisplayName
                     ? `Showing ${activeGroupDisplayName} contacts only`
                     : hasPracticeGroupFiltering
@@ -703,15 +705,19 @@ export function ExportMessagesSection({
                     entries={lineupContactEntries}
                     showPersonalizedCopy={lineupUsesName || hasPracticeGroupFiltering}
                     onMarkSent={markSent}
-                    onCopyPersonalized={(label, msg) => copyPlainText(msg, `${label} lineup`)}
+                    onCopyPersonalized={(label, msg, entryKey) => {
+                      if (entryKey) markSent(entryKey);
+                      copyPlainText(msg, `${label} lineup`);
+                    }}
                     disabled={!(isDetailsLocked && isLineupLocked)}
                     disabledReason={
                       !isDetailsLocked && !isLineupLocked
-                        ? `Lock ${detailsLabel} and Lineup to enable texting`
+                        ? `Mark ${detailsLabel} and Lineup ready to enable texting`
                         : !isDetailsLocked
-                          ? `Lock ${detailsLabel} to enable texting`
-                          : 'Lock Lineup to enable texting'
+                          ? `Mark ${detailsLabel} ready to enable texting`
+                          : 'Mark Lineup ready to enable texting'
                     }
+                    foldCompleted={true}
                     tabletTwoCol={true}
                     showToast={showToast}
                     isDarkMode={isDarkMode}
@@ -752,10 +758,10 @@ export function ExportMessagesSection({
               <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
                 {!(isDetailsLocked && isLineupLocked)
                   ? !isDetailsLocked && !isLineupLocked
-                    ? 'Lock Match Details & Lineup to enable texting'
+                    ? 'Mark Match Details & Lineup ready to enable texting'
                     : !isDetailsLocked
-                      ? 'Lock Match Details to enable texting'
-                      : 'Lock Lineup to enable texting'
+                      ? 'Mark Match Details ready to enable texting'
+                      : 'Mark Lineup ready to enable texting'
                   : 'Opposing coaches · Tap Text to send the coach lineup'}
               </p>
             </div>
@@ -965,15 +971,15 @@ export function ExportMessagesSection({
                           <button
                             type="button"
                             disabled
-                            aria-label={`Text coach ${c.name} (locked)`}
+                            aria-label={`Text coach ${c.name} (not ready yet)`}
                             title={
                               !isDetailsLocked && !isLineupLocked
-                                ? 'Lock Match Details and Lineup to enable texting'
+                                ? 'Mark Match Details and Lineup ready to enable texting'
                                 : !isDetailsLocked
-                                  ? 'Lock Match Details to enable texting'
-                                  : 'Lock Lineup to enable texting'
+                                  ? 'Mark Match Details ready to enable texting'
+                                  : 'Mark Lineup ready to enable texting'
                             }
-                            className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full font-extrabold text-xs px-3 py-1.5 border shrink-0 cursor-not-allowed ${
+                            className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-xl font-extrabold text-xs px-3 py-1.5 border shrink-0 cursor-not-allowed ${
                               isDarkMode
                                 ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
                                 : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'

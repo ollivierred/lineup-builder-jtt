@@ -183,14 +183,14 @@ export function MatchplayStagingView({
                 }`}
               />
               <h3 className="text-sm sm:text-base font-black tracking-tight">
-                {isRollCallComplete ? 'Roll Call Complete' : 'Roll Call in Progress'}
+                {isRollCallComplete ? 'Check-In Complete' : 'Check-In in Progress'}
               </h3>
             </div>
             <p className={`text-xs font-medium leading-relaxed ${subtleText}`}>
               {inCount < 2
                 ? 'Check in at least 2 players before building the order of play. Empty match slots stay hidden until you are ready.'
                 : pendingCount > 0
-                  ? `${pendingCount} ${pendingCount === 1 ? 'player has' : 'players have'} not responded yet. Wait for roll call to finish, or build early with the ${inCount} checked IN.`
+                  ? `${pendingCount} ${pendingCount === 1 ? 'player has' : 'players have'} not responded yet. Wait for check-in to finish, or build early with the ${inCount} checked IN.`
                   : `All ${totalPlayers} players accounted for — review your group settings below and build the order of play.`}
             </p>
           </div>
@@ -202,7 +202,7 @@ export function MatchplayStagingView({
               {...btnProps('secondary', 'sm', 'shrink-0')}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>{pendingCount > 0 ? 'Update Roll Call' : 'Open Check-In'}</span>
+              <span>{pendingCount > 0 ? 'Update Check-In' : 'Open Check-In'}</span>
             </button>
           )}
         </div>
@@ -249,8 +249,8 @@ export function MatchplayStagingView({
       </section>
 
       {/* 2. MATCHPLAY LINEUP SETTINGS CARD */}
-      <section className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${cardSurface}`}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <section className={`rounded-2xl border overflow-hidden ${cardSurface}`}>
+        <div className={`px-4 sm:px-5 py-3.5 border-b flex flex-wrap items-baseline justify-between gap-2 ${borderLineClass}`}>
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-black tracking-tight">Lineup Settings</h3>
             <p className={`text-xs font-medium mt-0.5 ${subtleText}`}>
@@ -270,9 +270,9 @@ export function MatchplayStagingView({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className={`grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 ${ui.dividerClass}`}>
           {/* Number of Groups (Defaults to Not Set — coach picks or applies suggestion) */}
-          <div className={`rounded-xl border p-3 space-y-2 ${mutedSurface}`}>
+          <div className={`p-4 space-y-2 sm:border-b sm:border-r ${borderLineClass}`}>
             <div className="flex items-center justify-between gap-2">
               <span className={`text-[11px] font-extrabold uppercase tracking-wider ${subtleText}`}>
                 Groups
@@ -363,7 +363,7 @@ export function MatchplayStagingView({
           </div>
 
           {/* Max Courts Available */}
-          <div className={`rounded-xl border p-3 space-y-2 ${mutedSurface}`}>
+          <div className={`p-4 space-y-2 sm:border-b ${borderLineClass}`}>
             <div className="flex items-center justify-between gap-2">
               <span className={`text-[11px] font-extrabold uppercase tracking-wider ${subtleText}`}>
                 Max Courts
@@ -425,7 +425,7 @@ export function MatchplayStagingView({
           </div>
 
           {/* Grouping Style */}
-          <div className={`rounded-xl border p-3 space-y-2 ${mutedSurface}`}>
+          <div className={`p-4 space-y-2 sm:border-r ${borderLineClass}`}>
             <span className={`block text-[11px] font-extrabold uppercase tracking-wider ${subtleText}`}>
               Grouping Style
             </span>
@@ -453,7 +453,7 @@ export function MatchplayStagingView({
           </div>
 
           {/* Default Format & Rounds */}
-          <div className={`rounded-xl border p-3 space-y-2 ${mutedSurface}`}>
+          <div className="p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className={`text-[11px] font-extrabold uppercase tracking-wider ${subtleText}`}>
                 Format &amp; Rounds
@@ -516,8 +516,8 @@ export function MatchplayStagingView({
 
       {/* 3. PLANNED GROUPS PREVIEW (ONLY SHOWN ONCE GROUPS ARE SET) */}
       {canBuild && previewGroups.length > 0 && (
-        <section className={`rounded-2xl border p-4 sm:p-5 space-y-3.5 ${cardSurface}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className={`rounded-2xl border overflow-hidden ${cardSurface}`}>
+          <div className={`px-4 sm:px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-2 ${borderLineClass}`}>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-black tracking-tight">Planned Groups</h3>
               <p className={`text-xs font-medium mt-0.5 tabular-nums ${subtleText}`}>
@@ -536,11 +536,15 @@ export function MatchplayStagingView({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {previewGroups.map((group) => (
+          <div className={`divide-y md:divide-y-0 md:grid md:grid-cols-2 ${ui.dividerClass} ${mutedSurface}`}>
+            {previewGroups.map((group, gIdx) => (
               <div
                 key={group.name}
-                className={`rounded-xl border p-3.5 space-y-2 ${mutedSurface} ${borderLineClass}`}
+                className={`p-4 space-y-1.5 ${
+                  previewGroups.length > 1
+                    ? `md:border-b ${gIdx % 2 === 0 ? 'md:border-r' : ''} ${borderLineClass}`
+                    : ''
+                }`}
               >
                 <div className="flex items-baseline justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -563,7 +567,7 @@ export function MatchplayStagingView({
                   {group.planLine}
                 </p>
 
-                <p className="text-xs font-semibold leading-relaxed">
+                <p className="text-xs font-semibold leading-relaxed pt-0.5">
                   {group.members.map((p) => p.name).join(', ')}
                 </p>
               </div>
@@ -590,45 +594,51 @@ export function MatchplayStagingView({
             {!hasEnoughPlayers
               ? 'Mark at least 2 players IN on Check-In to unlock group setup.'
               : !hasGroupsSet
-                ? `No groups set yet. Pick a group count above or apply the suggestion (${plan.suggestedGroups} ${plan.suggestedGroups === 1 ? 'group' : 'groups'} for ${inCount} IN).`
-                : `Ready to generate ${roundCount} ${roundCount === 1 ? 'round' : 'rounds'} across ${plan.effectiveGroups} ${plan.effectiveGroups === 1 ? 'group' : 'groups'} with zero open slots.`}
+                ? `Apply the suggested ${plan.suggestedGroups} ${plan.suggestedGroups === 1 ? 'group' : 'groups'} for ${inCount} IN, or pick a custom count above.`
+                : `Ready to build ${roundCount} ${roundCount === 1 ? 'round' : 'rounds'} across ${plan.effectiveGroups} ${plan.effectiveGroups === 1 ? 'group' : 'groups'}.`}
           </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {hasEnoughPlayers && !hasGroupsSet && (
+          {hasEnoughPlayers && !hasGroupsSet ? (
             <button
               type="button"
               onClick={() => onChangeTargetGroupCount(plan.suggestedGroups)}
-              {...btnProps('secondary', 'md', 'flex-1 sm:flex-none whitespace-nowrap')}
+              {...btnProps('primary', 'md', 'flex-1 sm:flex-none whitespace-nowrap')}
             >
-              Use Suggested ({plan.suggestedGroups})
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>
+                Use Suggested ({plan.suggestedGroups} {plan.suggestedGroups === 1 ? 'Group' : 'Groups'})
+              </span>
             </button>
+          ) : (
+            <>
+              {canBuild && (
+                <button
+                  type="button"
+                  onClick={onCustomizeGroups}
+                  {...btnProps('secondary', 'md', 'flex-1 sm:flex-none whitespace-nowrap')}
+                >
+                  Edit Groups
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!canBuild}
+                onClick={onBuildOrderOfPlay}
+                {...btnProps(
+                  'primary',
+                  'md',
+                  'flex-1 sm:flex-none whitespace-nowrap disabled:opacity-45'
+                )}
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>
+                  Build {roundCount} {roundCount === 1 ? 'Round' : 'Rounds'}
+                </span>
+              </button>
+            </>
           )}
-          {canBuild && (
-            <button
-              type="button"
-              onClick={onCustomizeGroups}
-              {...btnProps('secondary', 'md', 'flex-1 sm:flex-none whitespace-nowrap')}
-            >
-              Edit Groups
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={!canBuild}
-            onClick={onBuildOrderOfPlay}
-            {...btnProps(
-              'primary',
-              'md',
-              'flex-1 sm:flex-none whitespace-nowrap disabled:opacity-45'
-            )}
-          >
-            <Sparkles className="w-4 h-4 shrink-0" />
-            <span>
-              Build {roundCount} {roundCount === 1 ? 'Round' : 'Rounds'}
-            </span>
-          </button>
         </div>
       </div>
     </div>

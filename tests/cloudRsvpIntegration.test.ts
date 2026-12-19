@@ -7,13 +7,18 @@ import { sanitizeStateForCloud, type CoachInviteRecord } from '../src/utils/clou
 import {
   buildAppRootUrl,
   buildCoachInviteUrl,
+  buildGuestRsvpUrl,
   buildRsvpPollPlayers,
   buildRsvpUrl,
   extractCoachInviteIdFromUrl,
+  generateGuestRsvpId,
   generateRsvpPollToken,
   getEffectiveRsvpResponseTs,
+  isGuestRsvpSearchParam,
   isValidRsvpPollToken,
+  parseGuestRsvpResponseDoc,
   parseRsvpResponseDoc,
+  reconcileGuestRsvpResponsesIntoTeam,
   reconcileRsvpResponsesIntoTeam
 } from '../src/utils/rsvpSync';
 import { normalizeState } from '../src/utils/storage';
@@ -21,6 +26,11 @@ import {
   computeAllTeamSignatures,
   computeWorkspaceMetaSignature
 } from '../src/utils/syncSignatures';
+import {
+  buildClubPracticeSession,
+  buildMatchplayGuestInviteMessage,
+  upsertPlayersIntoClubRoster
+} from '../src/utils/teamHelpers';
 
 describe('Parent RSVP & Coach Invite integration contracts', () => {
   it('generates valid unguessable RSVP poll tokens and rejects weak or malformed tokens', () => {
@@ -191,6 +201,14 @@ describe('Head Coach vs. Match-Day Coach cloud sync & rules integration', () => 
     expect(rsvpSection).toContain(
       "incoming().diff(existing()).affectedKeys().hasOnly(['status', 'availabilityWindow', 'note', 'updatedAtMs', 'updatedAt'])"
     );
+
+    // Matchplay Guest Responses: strictly coach-only read (PII isolated), Matchplay-only write while open
+    const guestSection = rules.slice(rules.indexOf('match /guestResponses/{guestId}'));
+    expect(guestSection).toContain('isWorkspaceCoach(pollDoc().ownerId)');
+    expect(guestSection).toContain("pollDoc().teamId == 'club_practice'");
+    expect(guestSection).toContain('pollDoc().isOpen == true');
+    expect(guestSection).toContain('isValidGuestRsvpResponse(incoming(), guestId)');
+    expect(guestSection).toContain('isValidPollToken(guestId)');
 
     // Co-Coach invites: single-use link claim transitions pending -> requested, owner approves requested -> accepted/declined
     const inviteSection = rules.slice(
@@ -779,5 +797,176 @@ describe('Repeated RSVP response updates & server-timestamp reconciliation', () 
     expect(sanitized.teams[0].players[1].rsvpResponseTs).toBe(0);
   });
 });
+
+describe('Matchplay reusable Guest RSVP Link & Club Roster persistence', () => {
+  it('builds reusable guest RSVP URLs, validates guest IDs, and parses guest query params', () => {
+    const pollId = 'AbCdEfGh1234567890';
+    const guestUrl = buildGuestRsvpUrl(pollId, 'https://coach.example.test/');
+    expect(guestUrl).toBe(`https://coach.example.test/rsvp/?r=${pollId}&guest=1`);
+    expect(buildGuestRsvpUrl('bad', 'https://coach.example.test/')).toBe('');
+
+    const parsed = new URL(guestUrl);
+    expect(isGuestRsvpSearchParam(parsed.searchParams)).toBe(true);
+    expect(isGuestRsvpSearchParam(new URLSearchParams('r=AbCdEfGh1234567890'))).toBe(false);
+    expect(isGuestRsvpSearchParam(new URLSearchParams('guest=true'))).toBe(true);
+
+    const gid = generateGuestRsvpId();
+    expect(gid.startsWith('g_')).toBe(true);
+    expect(isValidRsvpPollToken(gid)).toBe(true);
+  });
+
+  it('formats Matchplay guest invite messages with session details and guest link', () => {
+    const state = normalizeState(null);
+    const practice = buildClubPracticeSession(state.teams, state.practiceSession, state.clubRoster);
+    practice.matchInfo = {
+      ...practice.matchInfo,
+      opponent: 'Sunday Matchplay',
+      date: 'Sun, Dec 20',
+      startTime: '3:00 PM',
+      endTime: '5:00 PM',
+      checkInTime: '3:00 - 3:15 PM',
+      location: 'KCRC Merriam'
+    };
+
+    const guestUrl = 'https://coach.example.test/rsvp/?r=AbCdEfGh1234567890&guest=1';
+    const msg = buildMatchplayGuestInviteMessage(practice, guestUrl);
+    expect(msg).toContain('Sunday Matchplay');
+    expect(msg).toContain('Date: Sun, Dec 20');
+    expect(msg).toContain('Time: 3:00 - 5:00 PM');
+    expect(msg).toContain('Warmup: 3:00 - 3:15 PM');
+    expect(msg).toContain('Location: KCRC Merriam');
+    expect(msg).toContain(guestUrl);
+    expect(msg).not.toContain('[Player Name]');
+  });
+
+  it('parses valid guest RSVP docs and rejects incomplete submissions', () => {
+    const valid = parseGuestRsvpResponseDoc('g_AbCdEfGh12345678', {
+      guestId: 'g_AbCdEfGh12345678',
+      firstName: ' Maya ',
+      lastName: ' Patel ',
+      parentPhone: '9135550142',
+      status: 'in',
+      note: ' Arriving 10 min early ',
+      updatedAtMs: 1_750_000_000_000,
+      updatedAt: { toMillis: () => 1_750_000_001_000 }
+    });
+    expect(valid).not.toBeNull();
+    expect(valid?.firstName).toBe('Maya');
+    expect(valid?.lastName).toBe('Patel');
+    expect(valid?.parentPhone).toBe('(913) 555-0142');
+    expect(valid?.status).toBe('in');
+    expect(valid?.note).toBe('Arriving 10 min early');
+    expect(valid?.serverUpdatedAtMs).toBe(1_750_000_001_000);
+
+    expect(
+      parseGuestRsvpResponseDoc('g_AbCdEfGh12345678', {
+        guestId: 'g_AbCdEfGh12345678',
+        firstName: 'Maya',
+        lastName: '',
+        parentPhone: '9135550142',
+        status: 'in',
+        note: '',
+        updatedAtMs: 1_750_000_000_000
+      })
+    ).toBeNull();
+
+    expect(
+      parseGuestRsvpResponseDoc('g_AbCdEfGh12345678', {
+        guestId: 'g_AbCdEfGh12345678',
+        firstName: 'Maya',
+        lastName: 'Patel',
+        parentPhone: '123',
+        status: 'in',
+        note: '',
+        updatedAtMs: 1_750_000_000_000
+      })
+    ).toBeNull();
+  });
+
+  it('adds submitted guests as IN, persists them in clubRoster, deduplicates, and handles IN -> OUT changes', () => {
+    const state = normalizeState(null);
+    let practice = buildClubPracticeSession(state.teams, state.practiceSession, state.clubRoster);
+    const initialCount = practice.players.length;
+    const guestId = 'g_AbCdEfGh12345678';
+
+    // 1. Brand-new guest confirms IN
+    const r1 = reconcileGuestRsvpResponsesIntoTeam(practice, [
+      {
+        guestId,
+        firstName: 'Maya',
+        lastName: 'Patel',
+        parentPhone: '(913) 555-0142',
+        status: 'in',
+        note: 'First time at matchplay',
+        updatedAtMs: 1000,
+        serverUpdatedAtMs: 1000
+      }
+    ]);
+    expect(r1.changed).toBe(true);
+    expect(r1.team.players.length).toBe(initialCount + 1);
+    const added = r1.team.players.find((p) => p.id === guestId);
+    expect(added).toBeDefined();
+    expect(added?.name).toBe('Maya Patel');
+    expect(added?.status).toBe('in');
+    expect(added?.available).toBe(true);
+    expect(added?.parentPhone).toBe('(913) 555-0142');
+    expect(added?.rsvpNote).toBe('First time at matchplay');
+    expect(r1.mergedPlayers.length).toBe(1);
+    expect(r1.events.length).toBe(1);
+
+    // Guest stays saved in clubRoster for future Matchplay sessions
+    const updatedRoster = upsertPlayersIntoClubRoster(state.clubRoster, r1.mergedPlayers);
+    const savedMember = updatedRoster.find((m) => m.name === 'Maya Patel');
+    expect(savedMember).toBeDefined();
+    expect(savedMember?.parentPhone).toBe('(913) 555-0142');
+
+    // Rebuilding a fresh Matchplay session includes Maya Patel automatically from clubRoster
+    const nextWeekPractice = buildClubPracticeSession(state.teams, null, updatedRoster);
+    const nextWeekMaya = nextWeekPractice.players.find((p) => p.name === 'Maya Patel');
+    expect(nextWeekMaya).toBeDefined();
+    expect(nextWeekMaya?.parentPhone).toBe('(913) 555-0142');
+
+    // 2. Idempotent on unchanged snapshot
+    const idempotent = reconcileGuestRsvpResponsesIntoTeam(r1.team, [
+      {
+        guestId,
+        firstName: 'Maya',
+        lastName: 'Patel',
+        parentPhone: '(913) 555-0142',
+        status: 'in',
+        note: 'First time at matchplay',
+        updatedAtMs: 1000,
+        serverUpdatedAtMs: 1000
+      }
+    ]);
+    expect(idempotent.changed).toBe(false);
+
+    // 3. Assign Maya to court 0, then guest updates status IN -> OUT
+    practice = {
+      ...r1.team,
+      courts: r1.team.courts.map((c, idx) =>
+        idx === 0 ? { ...c, slots: [guestId, ...c.slots.slice(1)] } : c
+      )
+    };
+    const r2 = reconcileGuestRsvpResponsesIntoTeam(practice, [
+      {
+        guestId,
+        firstName: 'Maya',
+        lastName: 'Patel',
+        parentPhone: '(913) 555-0142',
+        status: 'out',
+        note: 'Plans changed',
+        updatedAtMs: 2000,
+        serverUpdatedAtMs: 2000
+      }
+    ]);
+    expect(r2.changed).toBe(true);
+    expect(r2.team.players.find((p) => p.id === guestId)?.status).toBe('out');
+    expect(r2.team.players.find((p) => p.id === guestId)?.available).toBe(false);
+    expect(r2.team.courts[0].slots).not.toContain(guestId);
+    expect(r2.events.some((e) => e.kind === 'drop')).toBe(true);
+  });
+});
+
 
 

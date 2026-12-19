@@ -69,7 +69,7 @@ export const HomeOrderOfPlayCard = memo(function HomeOrderOfPlayCard({
               : 'No courts scheduled for this match yet.'}
           </p>
           <button type="button" onClick={onEditLineup} {...btnProps('primary', 'sm')}>
-            {isPractice ? 'Set Up Lineup' : 'Build Lineup'}
+            Set Lineup
           </button>
         </div>
       ) : (
@@ -117,7 +117,23 @@ export const HomeOrderOfPlayCard = memo(function HomeOrderOfPlayCard({
                   isDarkMode ? 'hover:bg-slate-800/60' : 'hover:bg-slate-50/90'
                 }`}
               >
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <span
+                    aria-hidden="true"
+                    className={`w-1 self-stretch min-h-[38px] rounded-full shrink-0 ${
+                      isDefaulted
+                        ? isDarkMode
+                          ? 'bg-rose-400/70'
+                          : 'bg-rose-400'
+                        : !isFilled
+                          ? isDarkMode
+                            ? 'bg-amber-400/80'
+                            : 'bg-amber-500'
+                          : isDarkMode
+                            ? 'bg-emerald-400'
+                            : 'bg-emerald-500'
+                    }`}
+                  />
                   <div
                     aria-hidden="true"
                     className={`w-14 h-11 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center p-1 ${

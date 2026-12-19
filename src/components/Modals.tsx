@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { TouchEvent as ReactTouchEvent } from 'react';
 import type { AppTheme, Court, MatchHistoryEntry, PlayerStats, SlotRef, Team, UiStyles } from '../types';
 import {
   computeScorecardTotals,
@@ -10,8 +11,89 @@ import {
   splitCourtSides,
   teamHasLoggableActivity
 } from '../utils/teamHelpers';
+import { formatPracticeRoundStamp } from '../utils/practicePools';
 import { useDialogFocus } from '../utils/uiHelpers';
-import { ArrowLeftRight, Check, MessageSquare, X } from './Icons';
+import { ArrowLeftRight, Check, MessageSquare, Search, X } from './Icons';
+
+function useSwipeToDismiss(onClose: () => void) {
+  const [dragY, setDragY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const startRef = useRef<{ x: number; y: number; time: number; locked: 'vertical' | 'ignore' | null } | null>(null);
+
+  const onTouchStart = (e: ReactTouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, select, a')) return;
+    const t = e.touches[0];
+    startRef.current = { x: t.clientX, y: t.clientY, time: Date.now(), locked: null };
+  };
+
+  const onTouchMove = (e: ReactTouchEvent<HTMLElement>) => {
+    const start = startRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+
+    if (!start.locked) {
+      if (Math.abs(dy) < 6 && Math.abs(dx) < 6) return;
+      if (dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+        start.locked = 'vertical';
+        setIsDragging(true);
+      } else {
+        start.locked = 'ignore';
+        return;
+      }
+    }
+
+    if (start.locked === 'vertical') {
+      setDragY(Math.max(0, dy));
+    }
+  };
+
+  const finishDrag = () => {
+    const start = startRef.current;
+    startRef.current = null;
+    if (!start || start.locked !== 'vertical') {
+      setIsDragging(false);
+      setDragY(0);
+      return;
+    }
+    const elapsed = Date.now() - start.time;
+    const shouldClose = dragY >= 80 || (dragY >= 36 && elapsed < 220);
+    setIsDragging(false);
+    setDragY(0);
+    if (shouldClose) {
+      onClose();
+    }
+  };
+
+  return {
+    dragY,
+    isDragging,
+    swipeHandleProps: {
+      onTouchStart,
+      onTouchMove,
+      onTouchEnd: finishDrag,
+      onTouchCancel: () => {
+        startRef.current = null;
+        setIsDragging(false);
+        setDragY(0);
+      }
+    }
+  };
+}
+
+function BottomSheetGrabBar() {
+  return (
+    <div
+      aria-hidden="true"
+      className="sm:hidden phone-landscape:hidden -mt-1.5 pb-1 flex justify-center touch-none cursor-grab active:cursor-grabbing"
+    >
+      <span className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
+    </div>
+  );
+}
 
 export interface WrapUpWeekOptions {
   logBeforeReset: boolean;
@@ -50,6 +132,7 @@ export function ResetWeekModal({
 }: ResetWeekModalProps) {
   const { cardSurface, mutedSurface, subtleText, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
+  const { dragY, isDragging, swipeHandleProps } = useSwipeToDismiss(onClose);
   const [logBeforeReset, setLogBeforeReset] = useState(true);
   const [loadNextScheduled, setLoadNextScheduled] = useState(true);
 
@@ -120,23 +203,29 @@ export function ResetWeekModal({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`w-full max-w-md phone-landscape:max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-3xl phone-landscape:rounded-2xl border shadow-2xl p-5 phone-landscape:p-4 space-y-4 phone-landscape:space-y-3 outline-none ${cardSurface}`}
+        style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+        className={`w-full max-w-md phone-landscape:max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-3xl phone-landscape:rounded-2xl border shadow-2xl p-5 phone-landscape:p-4 space-y-4 phone-landscape:space-y-3 outline-none ${
+          isDragging ? '' : 'transition-transform duration-200 ease-out'
+        } ${cardSurface}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 id="reset-modal-title" className="text-lg font-black tracking-tight">
-              {allSelectedPractice ? 'Reset Matchplay' : 'Reset'}
-            </h2>
-            <p className={`text-xs sm:text-sm mt-0.5 leading-snug ${subtleText}`}>
-              {allSelectedPractice
-                ? 'Clear courts, matchplay scores & roll call for your next session.'
-                : 'Log results, reset courts & roll call, and prep next week.'}
-            </p>
+        <div {...swipeHandleProps} className="space-y-2">
+          <BottomSheetGrabBar />
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 id="reset-modal-title" className="text-lg font-black tracking-tight">
+                {allSelectedPractice ? 'Reset Matchplay' : 'Reset'}
+              </h2>
+              <p className={`text-xs sm:text-sm mt-0.5 leading-snug ${subtleText}`}>
+                {allSelectedPractice
+                  ? 'Clear courts, matchplay scores & roll call for your next session.'
+                  : 'Log results, reset courts & roll call, and prep next week.'}
+              </p>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close" {...btnProps('secondary', 'icon')}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" {...btnProps('secondary', 'icon')}>
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
         {teams.length > 1 && (
@@ -344,22 +433,185 @@ export function SlotPickerModal({
   theme,
   ui
 }: SlotPickerModalProps) {
-  const { cardSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
+  const { cardSurface, inputSurface, subtleText, dividerClass, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
+  const {
+    dragY: slotDragY,
+    isDragging: isSlotDragging,
+    swipeHandleProps: slotSwipeHandleProps
+  } = useSwipeToDismiss(onClose);
+  const [searchQuery, setSearchQuery] = useState('');
   const isPractice = isTeamInPracticeMode(activeTeam);
   const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
+  const currentPid = activeSlotCourt.slots[activeSlotPicker.slotIdx] || '';
   const waveTime = (
     activeSlotCourt.timeSlot === '1st Hr'
       ? activeTeam.matchInfo.doublesTime
       : activeTeam.matchInfo.singlesTime
   ).trim();
-  const waveLabel = waveTime || (activeSlotCourt.timeSlot === '1st Hr' ? '1st Hr' : '2nd Hr');
+  const waveLabel = isPractice
+    ? formatPracticeRoundStamp(activeTeam, activeSlotCourt.timeSlot, activeSlotCourt)
+    : waveTime || (activeSlotCourt.timeSlot === '1st Hr' ? '1st Hr' : '2nd Hr');
   const slotSplit = splitCourtSides(activeSlotCourt, activeTeam);
   const slotSideLabel = slotSplit.isHeadToHead
     ? activeSlotPicker.slotIdx < slotSplit.sideSize
       ? ' · Side A'
       : ' · Side B'
     : '';
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredPlayers = normalizedQuery
+    ? inPlayers.filter((p) => p.name.toLowerCase().includes(normalizedQuery))
+    : inPlayers;
+
+  type PickerEntry = {
+    player: (typeof inPlayers)[number];
+    isCurrent: boolean;
+    busyCourtLabel: string | null;
+    wrongWave: boolean;
+    stats: PlayerStats;
+  };
+
+  const entries: PickerEntry[] = filteredPlayers.map((p) => {
+    const isCurrent = p.id === currentPid;
+    const busyCourt =
+      !isCurrent
+        ? activeTeam.courts.find(
+            (c) =>
+              !c.isDefaulted &&
+              c.timeSlot === activeSlotCourt.timeSlot &&
+              c.slots.includes(p.id)
+          ) || null
+        : null;
+    const wrongWave =
+      !isPractice &&
+      ((p.availabilityWindow === '1st Hr' && activeSlotCourt.timeSlot !== '1st Hr') ||
+        (p.availabilityWindow === '2nd Hr' && activeSlotCourt.timeSlot !== '2nd Hr'));
+    const stats = playerStats[p.id] || { totalPlayed: 0, timesOut: 0, doubles: 0, singles: 0 };
+    return {
+      player: p,
+      isCurrent,
+      busyCourtLabel: busyCourt ? busyCourt.label : null,
+      wrongWave,
+      stats
+    };
+  });
+
+  const availableEntries = entries
+    .filter((item) => item.isCurrent || (!item.busyCourtLabel && !item.wrongWave))
+    .sort((a, b) => {
+      if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+      if (!isPractice) {
+        if (b.stats.timesOut !== a.stats.timesOut) return b.stats.timesOut - a.stats.timesOut;
+        if (a.stats.totalPlayed !== b.stats.totalPlayed) return a.stats.totalPlayed - b.stats.totalPlayed;
+      }
+      return a.player.name.localeCompare(b.player.name);
+    });
+
+  const busyEntries = entries.filter(
+    (item) => !item.isCurrent && Boolean(item.busyCourtLabel) && !item.wrongWave
+  );
+  const wrongWaveEntries = entries.filter((item) => !item.isCurrent && item.wrongWave);
+
+  const renderPickerRow = (item: PickerEntry) => {
+    const { player: p, isCurrent, busyCourtLabel, wrongWave, stats: st } = item;
+    const accentClass = isCurrent
+      ? ''
+      : wrongWave
+        ? isDarkMode
+          ? 'bg-rose-400/60'
+          : 'bg-rose-400/75'
+        : busyCourtLabel
+          ? 'bg-amber-400'
+          : isDarkMode
+            ? 'bg-emerald-400'
+            : 'bg-emerald-500';
+
+    return (
+      <button
+        key={p.id}
+        type="button"
+        onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, p.id)}
+        className={`w-full py-2.5 px-2 flex items-center justify-between gap-2.5 text-left transition rounded-xl ${
+          isDarkMode ? 'hover:bg-slate-800/70 active:bg-slate-800' : 'hover:bg-slate-100/90 active:bg-slate-100'
+        } ${wrongWave ? 'opacity-60' : ''}`}
+      >
+        <div className="min-w-0 flex-1 flex items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className={`w-1 self-stretch min-h-[24px] rounded-full shrink-0 ${accentClass}`}
+            style={
+              isCurrent
+                ? { backgroundColor: isDarkMode ? theme.accent400 : theme.dark900 }
+                : undefined
+            }
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
+              {p.gender && (
+                <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
+                  {p.gender}
+                </span>
+              )}
+            </div>
+            {p.availabilityWindow && p.availabilityWindow !== 'full' && (
+              <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                <span
+                  className={`text-[11px] font-bold shrink-0 ${
+                    wrongWave
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-sky-600 dark:text-sky-300'
+                  }`}
+                >
+                  {p.availabilityWindow} only
+                </span>
+              </div>
+            )}
+            {!isPractice && (
+              <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
+                Played {st.totalPlayed} · Out {st.timesOut}
+              </div>
+            )}
+            {p.rsvpNote && (
+              <div
+                className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
+                  isDarkMode
+                    ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
+                    : 'bg-amber-50 border-amber-200 text-amber-950'
+                }`}
+              >
+                <MessageSquare
+                  className={`w-3 h-3 shrink-0 mt-0.5 ${
+                    isDarkMode ? 'text-amber-300' : 'text-amber-600'
+                  }`}
+                />
+                <span className="break-words">&ldquo;{p.rsvpNote}&rdquo;</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {isCurrent ? (
+          <span
+            className="inline-flex items-center gap-1 text-xs font-black shrink-0"
+            style={{ color: isDarkMode ? theme.accent400 : theme.dark900 }}
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>Current</span>
+          </span>
+        ) : wrongWave ? (
+          <span className="text-xs font-bold text-rose-600 dark:text-rose-400 shrink-0">
+            Only {p.availabilityWindow}
+          </span>
+        ) : busyCourtLabel ? (
+          <span className="text-xs font-bold text-amber-700 dark:text-amber-300 shrink-0 truncate max-w-[110px]">
+            {busyCourtLabel}
+          </span>
+        ) : null}
+      </button>
+    );
+  };
 
   return (
     <div
@@ -372,138 +624,126 @@ export function SlotPickerModal({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`w-full max-w-md phone-landscape:max-w-lg rounded-3xl phone-landscape:rounded-2xl border shadow-2xl p-4 space-y-3 max-h-[min(82vh,calc(100dvh-1.5rem))] flex flex-col outline-none ${cardSurface}`}
+        style={slotDragY > 0 ? { transform: `translateY(${slotDragY}px)` } : undefined}
+        className={`w-full max-w-md phone-landscape:max-w-lg rounded-3xl phone-landscape:rounded-2xl border shadow-2xl p-4 space-y-3 max-h-[min(82vh,calc(100dvh-1.5rem))] flex flex-col outline-none ${
+          isSlotDragging ? '' : 'transition-transform duration-200 ease-out'
+        } ${cardSurface}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 id="slot-picker-title" className="text-base font-black">
-              Assign {activeSlotCourt.label}
-              {slotSideLabel}
-            </h2>
-            <p className={`text-xs mt-0.5 ${subtleText}`}>{waveLabel} · Available (IN) Players</p>
+        <div {...slotSwipeHandleProps} className="space-y-1.5 shrink-0">
+          <BottomSheetGrabBar />
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 id="slot-picker-title" className="text-base font-black truncate">
+                Assign {activeSlotCourt.label}
+                {slotSideLabel}
+              </h2>
+              <p className={`text-xs mt-0.5 tabular-nums truncate ${subtleText}`}>
+                {waveLabel} · {inPlayers.length} IN
+              </p>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close picker" {...btnProps('secondary', 'icon')}>
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close picker" {...btnProps('secondary', 'icon')}>
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
-        <div className={`overflow-y-auto divide-y flex-1 ${dividerClass}`}>
-          {(activeSlotCourt.slots[activeSlotPicker.slotIdx] || onStartSwap) && (
-            <div
-              className={`pb-2.5 grid gap-2 ${
-                activeSlotCourt.slots[activeSlotPicker.slotIdx] && onStartSwap
-                  ? 'grid-cols-2'
-                  : 'grid-cols-1'
-              }`}
-            >
-              {onStartSwap && (
-                <button
-                  type="button"
-                  onClick={onStartSwap}
-                  {...btnProps('secondary', 'md', 'w-full')}
-                >
-                  <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-                  <span>Swap Spot</span>
-                </button>
-              )}
-              {activeSlotCourt.slots[activeSlotPicker.slotIdx] && (
-                <button
-                  type="button"
-                  onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, '')}
-                  {...btnProps('destructive', 'md', 'w-full')}
-                >
-                  Clear Slot
-                </button>
-              )}
-            </div>
-          )}
+        {(currentPid || onStartSwap) && (
+          <div
+            className={`grid gap-2 shrink-0 ${
+              currentPid && onStartSwap ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            {onStartSwap && (
+              <button
+                type="button"
+                onClick={onStartSwap}
+                {...btnProps('secondary', 'md', 'w-full')}
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                <span>Swap Spot</span>
+              </button>
+            )}
+            {currentPid && (
+              <button
+                type="button"
+                onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, '')}
+                {...btnProps('destructive', 'md', 'w-full')}
+              >
+                Clear Slot
+              </button>
+            )}
+          </div>
+        )}
+
+        {inPlayers.length >= 8 && (
+          <div className="relative shrink-0">
+            <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${subtleText}`} />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search IN players..."
+              aria-label="Search available players"
+              className={`w-full h-10 pl-9 pr-8 rounded-xl border text-sm font-semibold ${inputSurface}`}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className={`absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md inline-flex items-center justify-center ${subtleText}`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="overflow-y-auto flex-1 space-y-3 min-h-0">
           {inPlayers.length === 0 ? (
             <p className={`py-6 text-center text-sm ${subtleText}`}>No players marked IN on Check-In.</p>
+          ) : filteredPlayers.length === 0 ? (
+            <p className={`py-6 text-center text-sm ${subtleText}`}>No matching players found.</p>
           ) : (
-            inPlayers.map((p) => {
-              const currentPid = activeSlotCourt.slots[activeSlotPicker.slotIdx];
-              const busy =
-                p.id !== currentPid &&
-                activeTeam.courts.some(
-                  (c) => c.timeSlot === activeSlotCourt.timeSlot && c.slots.includes(p.id)
-                );
-              const st = playerStats[p.id] || { totalPlayed: 0, timesOut: 0 };
-              const wrongWave =
-                (p.availabilityWindow === '1st Hr' && activeSlotCourt.timeSlot !== '1st Hr') ||
-                (p.availabilityWindow === '2nd Hr' && activeSlotCourt.timeSlot !== '2nd Hr');
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => assignPlayerToSlot(activeSlotCourt.id, activeSlotPicker.slotIdx, p.id)}
-                  className={`w-full py-3 px-2 flex items-center justify-between gap-2 text-left hover:bg-slate-500/10 rounded-xl ${
-                    wrongWave ? 'opacity-65' : ''
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[15px] font-bold leading-snug break-words">{p.name}</span>
-                      {p.gender && (
-                        <span className={`text-xs font-bold shrink-0 ${subtleText}`}>
-                          {p.gender}
-                        </span>
-                      )}
-                    </div>
-                    {p.availabilityWindow && p.availabilityWindow !== 'full' && (
-                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${
-                            wrongWave
-                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                              : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                          }`}
-                        >
-                          {p.availabilityWindow} only
-                        </span>
-                      </div>
-                    )}
-                    {!isPractice && (
-                      <div className={`text-xs mt-0.5 tabular-nums ${subtleText}`}>
-                        Played {st.totalPlayed} · Out {st.timesOut}
-                      </div>
-                    )}
-                    {p.rsvpNote && (
-                      <div
-                        className={`mt-1.5 inline-flex items-start gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-semibold leading-snug max-w-full ${
-                          isDarkMode
-                            ? 'bg-amber-500/12 border-amber-400/30 text-amber-100'
-                            : 'bg-amber-50 border-amber-200 text-amber-950'
-                        }`}
-                      >
-                        <MessageSquare
-                          className={`w-3 h-3 shrink-0 mt-0.5 ${
-                            isDarkMode ? 'text-amber-300' : 'text-amber-600'
-                          }`}
-                        />
-                        <span className="break-words">&ldquo;{p.rsvpNote}&rdquo;</span>
-                      </div>
-                    )}
+            <>
+              {availableEntries.length > 0 && (
+                <div>
+                  <div className={`px-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider tabular-nums ${
+                    isDarkMode ? 'text-emerald-400' : 'text-emerald-700'
+                  }`}>
+                    Available Now ({availableEntries.length})
                   </div>
-                  {p.id === currentPid ? (
-                    <span
-                      className="px-2.5 py-0.5 rounded-full text-xs font-black shrink-0"
-                      style={{ backgroundColor: theme.accent400, color: theme.accentText }}
-                    >
-                      Current
-                    </span>
-                  ) : wrongWave ? (
-                    <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 text-xs font-bold shrink-0">
-                      Only {p.availabilityWindow}
-                    </span>
-                  ) : busy ? (
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-300 text-xs font-bold shrink-0">
-                      In {waveLabel}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })
+                  <div className={`divide-y ${dividerClass}`}>
+                    {availableEntries.map(renderPickerRow)}
+                  </div>
+                </div>
+              )}
+
+              {busyEntries.length > 0 && (
+                <div className={availableEntries.length > 0 ? `pt-2.5 border-t ${borderLineClass}` : ''}>
+                  <div className={`px-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider tabular-nums ${
+                    isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                  }`}>
+                    Playing This {isPractice ? 'Round' : 'Hour'} ({busyEntries.length}) · Tap to Move
+                  </div>
+                  <div className={`divide-y ${dividerClass}`}>
+                    {busyEntries.map(renderPickerRow)}
+                  </div>
+                </div>
+              )}
+
+              {wrongWaveEntries.length > 0 && (
+                <div className={(availableEntries.length > 0 || busyEntries.length > 0) ? `pt-2.5 border-t ${borderLineClass}` : ''}>
+                  <div className={`px-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider tabular-nums ${subtleText}`}>
+                    Unavailable This Hour ({wrongWaveEntries.length})
+                  </div>
+                  <div className={`divide-y ${dividerClass}`}>
+                    {wrongWaveEntries.map(renderPickerRow)}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -542,6 +782,7 @@ export function ScorecardCourtDrawer({
 }: ScorecardCourtDrawerProps) {
   const { cardSurface, inputSurface, subtleText, borderLineClass, btnProps } = ui;
   const dialogRef = useDialogFocus(onClose);
+  const { dragY, isDragging, swipeHandleProps } = useSwipeToDismiss(onClose);
   const [justSaved, setJustSaved] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -571,28 +812,34 @@ export function ScorecardCourtDrawer({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className={`w-full max-w-md phone-landscape:max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-3xl phone-landscape:rounded-2xl border shadow-2xl p-5 phone-landscape:p-4 space-y-4 phone-landscape:space-y-3 outline-none ${cardSurface}`}
+        style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+        className={`w-full max-w-md phone-landscape:max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-3xl phone-landscape:rounded-2xl border shadow-2xl p-5 phone-landscape:p-4 space-y-4 phone-landscape:space-y-3 outline-none ${
+          isDragging ? '' : 'transition-transform duration-200 ease-out'
+        } ${cardSurface}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 id="scorecard-drawer-title" className="text-lg font-black">{activeCourtDrawer.label}</h2>
-            <p
-              className={`text-sm leading-snug ${
-                activeCourtDrawer.isDefaulted ? 'font-bold text-rose-600 dark:text-rose-400' : subtleText
-              }`}
+        <div {...swipeHandleProps} className="space-y-2">
+          <BottomSheetGrabBar />
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 id="scorecard-drawer-title" className="text-lg font-black">{activeCourtDrawer.label}</h2>
+              <p
+                className={`text-sm leading-snug ${
+                  activeCourtDrawer.isDefaulted ? 'font-bold text-rose-600 dark:text-rose-400' : subtleText
+                }`}
+              >
+                {activeCourtDrawer.isDefaulted ? 'Defaulted' : matchup.fullText}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close score drawer"
+              {...btnProps('secondary', 'icon')}
             >
-              {activeCourtDrawer.isDefaulted ? 'Defaulted' : matchup.fullText}
-            </p>
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close score drawer"
-            {...btnProps('secondary', 'icon')}
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
         {!matchup.isHeadToHead && (

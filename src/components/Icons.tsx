@@ -388,4 +388,13 @@ export const Printer = ({ className, style }: IconProps) => (
   </IconBase>
 );
 
-
+export const GripVertical = ({ className, style }: IconProps) => (
+  <IconBase className={className} style={style}>
+    <circle cx="9" cy="6" r="1" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="6" r="1" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="12" r="1" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="12" r="1" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="18" r="1" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="18" r="1" fill="currentColor" stroke="none" />
+  </IconBase>
+);

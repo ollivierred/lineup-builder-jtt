@@ -64,6 +64,17 @@ export interface RsvpResponse {
   serverUpdatedAtMs?: number;
 }
 
+export interface GuestRsvpResponse {
+  guestId: string;
+  firstName: string;
+  lastName: string;
+  parentPhone: string;
+  status: 'in' | 'out';
+  note: string;
+  updatedAtMs: number;
+  serverUpdatedAtMs?: number;
+}
+
 export interface Court {
   id: string;
   type: CourtType;

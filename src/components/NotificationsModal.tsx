@@ -226,7 +226,7 @@ export function NotificationsModal({
                     : 'text-slate-700'
               }`}
             >
-              {item.targetStep === 2 ? 'Open Lineup →' : 'View Roll Call →'}
+              {item.targetStep === 2 ? 'Open Lineup →' : 'Open Check-In →'}
             </span>
           </div>
         </div>

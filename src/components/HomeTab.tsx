@@ -46,7 +46,6 @@ import {
   Clock,
   Info,
   LayoutGrid,
-  Lock,
   RotateCcw,
   Sparkles
 } from './Icons';
@@ -377,50 +376,6 @@ export function HomeTab({
     return `vs ${tm.opponent || 'Opponent TBD'} · ${tm.date || 'Date TBD'}${locSuffix}`;
   };
 
-  const getSmartNextStep = (s: TeamDashboardStatus) => {
-    if (s.isOffseason) {
-      if (isWorkspaceOwner && onStartNewSeason) {
-        return {
-          label: 'Start New Season',
-          run: () => onStartNewSeason(s.team.id)
-        };
-      }
-      return {
-        label: 'Past Seasons',
-        run: () => (openPastSeasons ? openPastSeasons() : goSeasonHistory())
-      };
-    }
-    if (s.isLogged) {
-      return {
-        label: 'Match History',
-        run: () => goSeasonHistory()
-      };
-    }
-    const isRollCallComplete = s.team.players.length > 0 && s.pendingCount === 0;
-    if (isRollCallComplete) {
-      return {
-        label: 'Lineup',
-        run: () => goLineup(s.team.id)
-      };
-    }
-    if (isWorkspaceOwner) {
-      return {
-        label: 'Check-In',
-        run: () => goCheckInPlayers(s.team.id)
-      };
-    }
-    if (s.isShortPlayers) {
-      return {
-        label: 'Match Details',
-        run: () => openMatchDayInfoForTeam(s.team.id)
-      };
-    }
-    return {
-      label: 'Lineup',
-      run: () => goLineup(s.team.id)
-    };
-  };
-
   const handleNudgeClick = () => {
     if (!homeNudge) return;
     if (homeNudge.logNow) {
@@ -557,7 +512,7 @@ export function HomeTab({
         <button
           type="button"
           onClick={() => onTogglePracticeMode(true)}
-          className={`min-h-[40px] px-3.5 py-2 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 border transition active:scale-[0.98] ${
+          className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 border transition active:scale-[0.98] ${
             isDarkMode
               ? 'border-teal-400/40 bg-teal-500/15 hover:bg-teal-500/25 text-teal-200'
               : 'border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-800'
@@ -570,7 +525,7 @@ export function HomeTab({
       <button
         type="button"
         onClick={primaryAction.onClick}
-        className={`min-h-[40px] px-4 py-2 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition active:scale-[0.98] ${
+        className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs transition active:scale-[0.98] ${
           primaryAction.isDestructive
             ? 'bg-rose-500 hover:bg-rose-600 text-white'
             : 'hover:brightness-95'
@@ -608,8 +563,8 @@ export function HomeTab({
           e.stopPropagation();
           onOpen();
         }}
-        className={`flex items-center -space-x-2 shrink-0 transition ${
-          interactive ? 'hover:opacity-95 active:scale-95' : 'pointer-events-none'
+        className={`group inline-flex items-center shrink-0 rounded-full pr-2 py-0.5 transition ${
+          interactive ? 'hover:bg-white/10 active:scale-[0.98]' : 'pointer-events-none'
         }`}
       >
         <span className="sr-only">
@@ -617,33 +572,42 @@ export function HomeTab({
             ? `Open roster check-in for ${team.name} (${inPlayers.length} IN of ${team.players.length})`
             : `View match info and roster availability for ${team.name} (${inPlayers.length} IN of ${team.players.length})`}
         </span>
-        {shown.map((p) => (
+        <span className="flex items-center -space-x-2" aria-hidden="true">
+          {shown.map((p) => (
+            <span
+              key={p.id}
+              title={`${p.name} (${p.status.toUpperCase()})`}
+              className="w-8 h-8 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold shadow-xs"
+              style={{
+                borderColor: theme.dark900,
+                color: theme.accentText,
+                backgroundColor:
+                  p.status === 'in'
+                    ? theme.accent400
+                    : p.status === 'pending'
+                      ? '#FDE68A'
+                      : '#CBD5E1'
+              }}
+            >
+              {getPlayerInitials(p.name)}
+            </span>
+          ))}
+          {extraCount > 0 && (
+            <span
+              className="w-8 h-8 rounded-full border-2 bg-surface-dark-active flex items-center justify-center text-[11px] font-extrabold tabular-nums"
+              style={{ borderColor: theme.dark900, color: theme.accent400 }}
+            >
+              +{extraCount}
+            </span>
+          )}
+        </span>
+        {interactive && (
           <span
-            key={p.id}
             aria-hidden="true"
-            title={`${p.name} (${p.status.toUpperCase()})`}
-            className="w-8 h-8 rounded-full border-2 flex items-center justify-center text-[11px] font-extrabold shadow-xs"
-            style={{
-              borderColor: theme.dark900,
-              color: theme.accentText,
-              backgroundColor:
-                p.status === 'in'
-                  ? theme.accent400
-                  : p.status === 'pending'
-                    ? '#FDE68A'
-                    : '#CBD5E1'
-            }}
+            className="ml-2 inline-flex items-center gap-0.5 text-[11px] font-bold text-white/75 group-hover:text-white transition"
           >
-            {getPlayerInitials(p.name)}
-          </span>
-        ))}
-        {extraCount > 0 && (
-          <span
-            aria-hidden="true"
-            className="w-8 h-8 rounded-full border-2 bg-surface-dark-active flex items-center justify-center text-[11px] font-extrabold tabular-nums"
-            style={{ borderColor: theme.dark900, color: theme.accent400 }}
-          >
-            +{extraCount}
+            <span>Check-In</span>
+            <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
           </span>
         )}
       </button>
@@ -654,33 +618,29 @@ export function HomeTab({
     if (s.isOffseason) {
       return {
         tone: 'offseason' as const,
-        pillClass: 'border-sky-300/45 bg-sky-400/16 text-sky-100',
-        iconBg: '#38BDF8',
-        iconColor: '#0B192C'
+        textClass: 'text-sky-200',
+        iconColor: '#7DD3FC'
       };
     }
     const isComplete = s.isLogged || (s.isReady && s.hasDetails);
     if (isComplete) {
       return {
         tone: 'ready' as const,
-        pillClass: 'border-brand-lime/50 bg-brand-lime/16 text-white',
-        iconBg: theme.accent400,
-        iconColor: theme.dark900
+        textClass: 'text-white',
+        iconColor: theme.accent400
       };
     }
     if (s.isShortPlayers) {
       return {
         tone: 'short' as const,
-        pillClass: 'border-rose-400/55 bg-rose-500/20 text-rose-100',
-        iconBg: '#F43F5E',
-        iconColor: '#FFFFFF'
+        textClass: 'text-rose-200',
+        iconColor: '#FDA4AF'
       };
     }
     return {
       tone: 'pending' as const,
-      pillClass: 'border-amber-300/45 bg-amber-400/16 text-amber-100',
-      iconBg: '#FBBF24',
-      iconColor: '#0B192C'
+      textClass: 'text-amber-200',
+      iconColor: '#FCD34D'
     };
   };
 
@@ -820,22 +780,6 @@ export function HomeTab({
               const palette = TEAM_CARD_PALETTES[idx % TEAM_CARD_PALETTES.length];
               const isSelected = s.team.id === activeTeam.id;
               const tm = s.team.matchInfo;
-              const smartNextStep = getSmartNextStep(s);
-
-              const handleTileActivate = (e?: ReactMouseEvent<HTMLDivElement>) => {
-                if (
-                  isSelected &&
-                  e &&
-                  (e.target as HTMLElement | null)?.closest('button, [data-tile-action-bar]')
-                ) {
-                  return;
-                }
-                if (isSelected) {
-                  smartNextStep.run();
-                } else {
-                  selectTeam(s.team.id);
-                }
-              };
 
               return (
                 <div
@@ -843,15 +787,15 @@ export function HomeTab({
                   ref={(el) => {
                     cardRefs.current[s.team.id] = el;
                   }}
-                  onClick={(e) => handleTileActivate(e)}
-                  className={`relative overflow-hidden rounded-[24px] p-4 text-white select-none cursor-pointer transition-all active:scale-[0.99] flex flex-col justify-between ${
+                  onClick={isSelected ? undefined : () => selectTeam(s.team.id)}
+                  className={`relative overflow-hidden rounded-[24px] p-4 text-white select-none transition-all flex flex-col justify-between ${
                     displayTeams.length === 1
                       ? 'w-full'
                       : 'w-[calc(100%-2.25rem)] max-w-[330px] md:w-[48%] md:max-w-[360px] phone-landscape:w-[56%] shrink-0 snap-start'
                   } ${
                     isSelected
                       ? 'border-2 shadow-[0_14px_30px_-10px_rgba(11,25,44,0.38)]'
-                      : 'border border-white/12 opacity-90 hover:opacity-100 shadow-md'
+                      : 'border border-white/12 opacity-90 hover:opacity-100 shadow-md cursor-pointer active:scale-[0.99]'
                   }`}
                   style={{
                     background: palette.bg,
@@ -864,34 +808,31 @@ export function HomeTab({
                   <div className="relative z-10 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`h-8 px-3.5 rounded-full border inline-flex items-center text-[11px] font-extrabold uppercase tracking-[0.08em] shrink-0 ${
-                          s.isPractice
-                            ? 'border-teal-300/45 bg-teal-400/18 text-teal-100'
-                            : 'border-white/18 bg-white/8'
+                        className={`text-[11px] font-extrabold uppercase tracking-[0.09em] shrink-0 ${
+                          s.isPractice ? 'text-teal-200' : ''
                         }`}
                         style={s.isPractice ? undefined : { color: theme.accent400 }}
                       >
                         {s.isOffseason ? 'Paused' : s.isPractice ? 'Matchplay' : tm.homeAway || 'Home'}
                       </span>
 
+                      <span className="text-white/30 shrink-0" aria-hidden="true">·</span>
+
                       {(() => {
                         const badge = getStatusBadgeStyle(s);
                         return (
                           <span
-                            className={`h-8 pl-1.5 pr-3 rounded-full border inline-flex items-center gap-1.5 text-[11px] font-extrabold tracking-tight truncate ${badge.pillClass}`}
+                            className={`inline-flex items-center gap-1.5 text-xs font-bold tracking-tight truncate ${badge.textClass}`}
                           >
-                            <span
-                              className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
-                              style={{ backgroundColor: badge.iconBg, color: badge.iconColor }}
-                            >
+                            <span className="shrink-0" style={{ color: badge.iconColor }}>
                               {badge.tone === 'offseason' ? (
-                                <Archive className="w-3 h-3" />
+                                <Archive className="w-3.5 h-3.5" />
                               ) : badge.tone === 'ready' ? (
-                                <Check className="w-3 h-3" />
+                                <Check className="w-3.5 h-3.5" />
                               ) : badge.tone === 'short' ? (
-                                <Info className="w-3 h-3" />
+                                <Info className="w-3.5 h-3.5" />
                               ) : (
-                                <Clock className="w-3 h-3" />
+                                <Clock className="w-3.5 h-3.5" />
                               )}
                             </span>
                             <span className="truncate">{s.statusLabel}</span>
@@ -910,29 +851,20 @@ export function HomeTab({
                         goMatchDetails(s.team.id);
                       }}
                       aria-label={`Match details for ${s.team.name}`}
-                      className={`w-10 h-10 rounded-full border border-white/20 bg-white/10 flex items-center justify-center text-white transition shrink-0 ${
+                      className={`h-9 px-3 rounded-full border border-white/20 bg-white/10 inline-flex items-center justify-center gap-1.5 text-xs font-bold text-white transition shrink-0 whitespace-nowrap ${
                         isSelected ? 'hover:bg-white/20 active:scale-95' : 'pointer-events-none opacity-80'
                       }`}
                     >
-                      <Calendar className="w-[18px] h-[18px]" />
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                      <span>Details</span>
                     </button>
                   </div>
 
                   {/* TEAM NAME & MATCH SUBTITLE */}
                   <div className="relative z-10 mt-3 space-y-0.5">
                     <div className="flex items-center gap-2 min-w-0">
-                      <h4 className="min-w-0 max-w-full">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleTileActivate();
-                          }}
-                          aria-current={isSelected ? 'true' : undefined}
-                          className="text-left text-[21px] font-extrabold tracking-tight leading-tight truncate max-w-full block hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-lime rounded-md"
-                        >
-                          {s.team.name}
-                        </button>
+                      <h4 className="min-w-0 max-w-full text-[21px] font-extrabold tracking-tight leading-tight truncate">
+                        {s.team.name}
                       </h4>
                     </div>
                     <p className="text-xs font-medium text-white/75 truncate tabular-nums">
@@ -1008,17 +940,13 @@ export function HomeTab({
                         goScorecard(s.team.id);
                       }}
                       aria-label={`Open scorecard for ${s.team.name}`}
-                      className={`min-h-[44px] rounded-full pl-2 pr-3 py-1.5 flex items-center gap-2 shrink-0 shadow-sm transition ${
+                      className={`min-h-[44px] rounded-full pl-2.5 pr-3 py-1.5 inline-flex items-center gap-1.5 text-xs font-extrabold shrink-0 shadow-sm transition whitespace-nowrap ${
                         isSelected ? 'hover:brightness-95 active:scale-95' : 'pointer-events-none opacity-80'
                       }`}
                       style={{ backgroundColor: theme.accent400, color: theme.accentText }}
                     >
-                      <span
-                        className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: `${theme.dark900}1A` }}
-                      >
-                        <ClipboardList className="w-4 h-4" />
-                      </span>
+                      <ClipboardList className="w-4 h-4 shrink-0" />
+                      <span>Scorecard</span>
                       <TripleChevron color={theme.accentText} />
                     </button>
                   </div>
@@ -1062,9 +990,18 @@ export function HomeTab({
           className={`rounded-[24px] border shadow-xs p-4 space-y-3 ${cardSurface}`}
         >
           <div className="flex items-center justify-between gap-2 text-sm tabular-nums">
-            <div className="min-w-0 flex items-center gap-1.5">
-              <h3 className="text-base font-extrabold tracking-tight truncate">Roll Call</h3>
-              {isDetailsLocked && <Lock className={`w-3.5 h-3.5 shrink-0 ${subtleText}`} />}
+            <div className="min-w-0 flex items-center gap-2">
+              <h3 className="text-base font-extrabold tracking-tight truncate">Check-In</h3>
+              {isDetailsLocked && (
+                <span
+                  className={`inline-flex items-center gap-0.5 text-[11px] font-bold shrink-0 ${
+                    isDarkMode ? 'text-emerald-400' : 'text-emerald-600'
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>Ready</span>
+                </span>
+              )}
             </div>
 
             {activeStatus.isPractice ? (
@@ -1146,16 +1083,8 @@ export function HomeTab({
       >
         <div className="flex-1 w-full max-w-6xl mx-auto px-6 xl:px-10 py-7 space-y-6 flex flex-col">
           {/* FEATURED ACTIVE TEAM HERO BANNER (SHARED VISUAL MOTIF) */}
-          {(() => {
-            const desktopHeroNextStep = getSmartNextStep(activeStatus);
-            const handleDesktopHeroActivate = (e?: ReactMouseEvent<HTMLElement>) => {
-              if (e && (e.target as HTMLElement | null)?.closest('button')) return;
-              desktopHeroNextStep.run();
-            };
-            return (
           <section
-            onClick={(e) => handleDesktopHeroActivate(e)}
-            className="relative overflow-hidden rounded-[26px] border-2 p-6 xl:p-7 text-white shadow-[0_14px_30px_-10px_rgba(11,25,44,0.34)] cursor-pointer transition-transform active:scale-[0.995]"
+            className="relative overflow-hidden rounded-[26px] border-2 p-6 xl:p-7 text-white shadow-[0_14px_30px_-10px_rgba(11,25,44,0.34)]"
             style={{ background: activePalette.bg, borderColor: `${theme.accent400}B3` }}
           >
             <ConcentricArcs color={theme.accent400} />
@@ -1164,10 +1093,8 @@ export function HomeTab({
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`h-8 px-3.5 rounded-full border inline-flex items-center text-[11px] font-extrabold uppercase tracking-[0.08em] ${
-                      activeStatus.isPractice
-                        ? 'border-teal-300/45 bg-teal-400/18 text-teal-100'
-                        : 'border-white/18 bg-white/8'
+                    className={`text-xs font-extrabold uppercase tracking-[0.09em] ${
+                      activeStatus.isPractice ? 'text-teal-200' : ''
                     }`}
                     style={activeStatus.isPractice ? undefined : { color: theme.accent400 }}
                   >
@@ -1177,44 +1104,41 @@ export function HomeTab({
                         ? 'Matchplay'
                         : m.homeAway || 'Home'}
                   </span>
+                  <span className="text-white/30" aria-hidden="true">·</span>
                   {(() => {
                     const badge = getStatusBadgeStyle(activeStatus);
                     return (
                       <span
-                        className={`h-8 pl-1.5 pr-3 rounded-full border inline-flex items-center gap-1.5 text-xs font-extrabold tracking-tight ${badge.pillClass}`}
+                        className={`inline-flex items-center gap-1.5 text-xs font-bold tracking-tight ${badge.textClass}`}
                       >
-                        <span
-                          className="w-5 h-5 rounded-full flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: badge.iconBg, color: badge.iconColor }}
-                        >
+                        <span className="shrink-0" style={{ color: badge.iconColor }}>
                           {badge.tone === 'offseason' ? (
-                            <Archive className="w-3 h-3" />
+                            <Archive className="w-3.5 h-3.5" />
                           ) : badge.tone === 'ready' ? (
-                            <Check className="w-3 h-3" />
+                            <Check className="w-3.5 h-3.5" />
                           ) : badge.tone === 'short' ? (
-                            <Info className="w-3 h-3" />
+                            <Info className="w-3.5 h-3.5" />
                           ) : (
-                            <Clock className="w-3 h-3" />
+                            <Clock className="w-3.5 h-3.5" />
                           )}
                         </span>
                         <span>{activeStatus.statusLabel}</span>
                       </span>
                     );
                   })()}
-                  {isDetailsLocked && <Lock className="w-3.5 h-3.5 text-white/75" />}
+                  {isDetailsLocked && (
+                    <>
+                      <span className="text-white/30" aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300">
+                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <span>Details Ready</span>
+                      </span>
+                    </>
+                  )}
                 </div>
                 <div className="space-y-1">
-                  <h3 className="min-w-0 max-w-full">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        desktopHeroNextStep.run();
-                      }}
-                      className="text-left text-2xl xl:text-3xl font-extrabold tracking-tight leading-tight truncate max-w-full block hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-lime rounded-md"
-                    >
-                      {activeTeam.name}
-                    </button>
+                  <h3 className="min-w-0 max-w-full text-2xl xl:text-3xl font-extrabold tracking-tight leading-tight truncate">
+                    {activeTeam.name}
                   </h3>
                   <p className="text-sm font-medium text-white/80 truncate tabular-nums">
                     {formatCardSubtitle(activeTeam, activeStatus.isOffseason, activeStatus.isPractice, true)}
@@ -1264,8 +1188,6 @@ export function HomeTab({
               </div>
             </div>
           </section>
-            );
-          })()}
 
           {/* 2-COLUMN DESKTOP WORKSPACE: ORDER OF PLAY + READINESS / SEASON */}
           <div className="grid grid-cols-12 gap-6 items-start flex-1">
@@ -1288,7 +1210,19 @@ export function HomeTab({
               <div
                 className={`rounded-2xl border p-5 space-y-4 shadow-2xs ${cardSurface}`}
               >
-                <h3 className="text-base font-extrabold tracking-tight">Roll Call</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-extrabold tracking-tight">Check-In</h3>
+                  {isDetailsLocked && (
+                    <span
+                      className={`inline-flex items-center gap-0.5 text-[11px] font-bold shrink-0 ${
+                        isDarkMode ? 'text-emerald-400' : 'text-emerald-600'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ready</span>
+                    </span>
+                  )}
+                </div>
 
                 <HomeReadinessSegment
                   {...readinessProps}

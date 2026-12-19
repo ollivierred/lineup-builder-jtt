@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { THEME } from '../constants';
-import type { AvailabilityWindow, PlayerStatus, RsvpPoll, RsvpResponse } from '../types';
+import type {
+  AvailabilityWindow,
+  GuestRsvpResponse,
+  PlayerStatus,
+  RsvpPoll,
+  RsvpResponse
+} from '../types';
 import {
   extractStartClockFromText,
   formatSessionTimeRange,
   formatWarmupWindow
 } from '../utils/practicePools';
 import {
+  clearGuestRsvpReceipt,
   fetchRsvpPollPublic,
   isValidRsvpPollToken,
+  readGuestRsvpReceipt,
   readParentRsvpReceipt,
+  submitGuestRsvpResponse,
   submitParentRsvpResponse
 } from '../utils/rsvpSync';
 import { CLUB_PRACTICE_TEAM_ID, sanitizeFirestoreId } from '../utils/storage';
-import { formatSiblingNames } from '../utils/teamHelpers';
+import { formatPhoneInput, formatSiblingNames } from '../utils/teamHelpers';
 import { Check, Clock, LinkIcon, Lock, MessageSquare, RotateCcw, X } from './Icons';
 import { InlineMeta } from './InlineMeta';
 
@@ -23,9 +32,12 @@ export interface PreviewHouseholdOption {
   playerIds: string[];
 }
 
+const PREVIEW_GUEST_OPTION_ID = '__matchplay_guest__';
+
 interface ParentRsvpPageProps {
   pollId: string;
   preselectedPlayerId?: string;
+  isGuestMode?: boolean;
   previewPoll?: RsvpPoll;
   previewHouseholds?: PreviewHouseholdOption[];
   onClosePreview?: () => void;
@@ -83,6 +95,7 @@ export const resolveMatchingPollPlayerIds = (
 export function ParentRsvpPage({
   pollId,
   preselectedPlayerId = '',
+  isGuestMode = false,
   previewPoll,
   previewHouseholds,
   onClosePreview
@@ -95,28 +108,54 @@ export function ParentRsvpPage({
   // Preview-only household switcher (never rendered for live parents)
   const previewOptions = useMemo<PreviewHouseholdOption[]>(() => {
     if (!isPreview || !poll) return [];
-    if (previewHouseholds && previewHouseholds.length > 0) {
-      return previewHouseholds.filter((opt) => opt.playerIds.length > 0);
+    const baseOptions =
+      previewHouseholds && previewHouseholds.length > 0
+        ? previewHouseholds.filter((opt) => opt.playerIds.length > 0)
+        : poll.players.map((p) => ({
+            id: p.id,
+            label: p.name,
+            playerIds: [p.id]
+          }));
+    if (poll.teamId === CLUB_PRACTICE_TEAM_ID) {
+      return [
+        ...baseOptions,
+        {
+          id: PREVIEW_GUEST_OPTION_ID,
+          label: 'Guest Invite Link (New Player)',
+          playerIds: []
+        }
+      ];
     }
-    return poll.players.map((p) => ({
-      id: p.id,
-      label: p.name,
-      playerIds: [p.id]
-    }));
+    return baseOptions;
   }, [isPreview, poll, previewHouseholds]);
 
-  const [previewOptionId, setPreviewOptionId] = useState<string>('');
+  const [previewOptionId, setPreviewOptionId] = useState<string>(() =>
+    isPreview && isGuestMode ? PREVIEW_GUEST_OPTION_ID : ''
+  );
+
+  useEffect(() => {
+    if (!isPreview) return;
+    setPreviewOptionId(isGuestMode ? PREVIEW_GUEST_OPTION_ID : '');
+  }, [isPreview, isGuestMode, pollId]);
+
+  const isPreviewGuestSelected = isPreview && previewOptionId === PREVIEW_GUEST_OPTION_ID;
+  const effectiveGuestMode = Boolean(
+    poll?.teamId === CLUB_PRACTICE_TEAM_ID &&
+      (isPreview ? isPreviewGuestSelected : isGuestMode)
+  );
 
   const effectivePreselectedId = useMemo(() => {
+    if (effectiveGuestMode) return '';
     if (!isPreview) return preselectedPlayerId;
     if (previewOptionId) {
       const picked = previewOptions.find((o) => o.id === previewOptionId);
       if (picked) return picked.playerIds.join(',');
     }
     if (preselectedPlayerId) return preselectedPlayerId;
-    if (previewOptions.length > 0) return previewOptions[0].playerIds.join(',');
+    const firstPlayerOpt = previewOptions.find((o) => o.playerIds.length > 0);
+    if (firstPlayerOpt) return firstPlayerOpt.playerIds.join(',');
     return '';
-  }, [isPreview, preselectedPlayerId, previewOptionId, previewOptions]);
+  }, [effectiveGuestMode, isPreview, preselectedPlayerId, previewOptionId, previewOptions]);
 
   // Single-player mode state
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>('');
@@ -131,6 +170,17 @@ export function ParentRsvpPage({
   const [familyPlayerIds, setFamilyPlayerIds] = useState<string[]>([]);
   const [familyDrafts, setFamilyDrafts] = useState<Record<string, FamilyPlayerDraft>>({});
   const [familyReceipts, setFamilyReceipts] = useState<RsvpResponse[] | null>(null);
+
+  // Matchplay guest mode state (zero roster PII exposed)
+  const [guestId, setGuestId] = useState<string>('');
+  const [guestFirstName, setGuestFirstName] = useState<string>('');
+  const [guestLastName, setGuestLastName] = useState<string>('');
+  const [guestParentPhone, setGuestParentPhone] = useState<string>('');
+  const [guestStatus, setGuestStatus] = useState<'in' | 'out'>('in');
+  const [guestNote, setGuestNote] = useState<string>('');
+  const [guestNoteOpen, setGuestNoteOpen] = useState<boolean>(false);
+  const [hasPriorGuestReceipt, setHasPriorGuestReceipt] = useState<boolean>(false);
+  const [guestReceipt, setGuestReceipt] = useState<GuestRsvpResponse | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
@@ -300,13 +350,44 @@ export function ParentRsvpPage({
     refreshPollFromServer
   ]);
 
+  const initializedGuestKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!poll || !effectiveGuestMode) return;
+    const key = `${poll.id}:${isPreview ? 'preview' : 'live'}`;
+    if (initializedGuestKeyRef.current === key) return;
+    initializedGuestKeyRef.current = key;
+    setSubmitError('');
+    setGuestReceipt(null);
+    const existing = isPreview ? null : readGuestRsvpReceipt(poll.id);
+    if (existing) {
+      setGuestId(existing.guestId);
+      setGuestFirstName(existing.firstName);
+      setGuestLastName(existing.lastName);
+      setGuestParentPhone(existing.parentPhone);
+      setGuestStatus(existing.status);
+      setGuestNote(existing.note);
+      setGuestNoteOpen(Boolean(existing.note));
+      setHasPriorGuestReceipt(true);
+    } else {
+      setGuestId('');
+      setGuestFirstName('');
+      setGuestLastName('');
+      setGuestParentPhone('');
+      setGuestStatus('in');
+      setGuestNote('');
+      setGuestNoteOpen(false);
+      setHasPriorGuestReceipt(false);
+    }
+  }, [poll, effectiveGuestMode, isPreview]);
+
   const selectedPlayer = poll?.players.find((p) => p.id === selectedPlayerId) || null;
   const familyPlayers = poll
     ? familyPlayerIds
         .map((id) => poll.players.find((p) => p.id === id))
         .filter((p): p is RsvpPoll['players'][number] => Boolean(p))
     : [];
-  const isFamilyMode = familyPlayers.length >= 2;
+  const isFamilyMode = !effectiveGuestMode && familyPlayers.length >= 2;
   const isPracticePoll = poll?.teamId === CLUB_PRACTICE_TEAM_ID;
 
   const updateFamilyDraft = (playerId: string, patch: Partial<FamilyPlayerDraft>) => {
@@ -450,6 +531,83 @@ export function ParentRsvpPage({
     }
   };
 
+  const guestPhoneDigits = guestParentPhone.replace(/\D/g, '');
+  const canSubmitGuest =
+    guestFirstName.trim().length > 0 &&
+    guestLastName.trim().length > 0 &&
+    guestPhoneDigits.length >= 7;
+
+  const handleSubmitGuest = async () => {
+    if (!poll || !effectiveGuestMode || isSubmitting) return;
+    const cleanFirst = guestFirstName.trim().slice(0, 50);
+    const cleanLast = guestLastName.trim().slice(0, 50);
+    const cleanPhone = formatPhoneInput(guestParentPhone.trim()).slice(0, 24);
+    const cleanNote = guestNote.trim().slice(0, 120);
+
+    if (!cleanFirst || !cleanLast) {
+      setSubmitError('Please enter your player’s first and last name.');
+      return;
+    }
+    if (cleanPhone.replace(/\D/g, '').length < 7) {
+      setSubmitError('Please enter a valid parent phone number (at least 7 digits).');
+      return;
+    }
+
+    setSubmitError('');
+    setIsSubmitting(true);
+
+    try {
+      if (isPreview) {
+        const previewSaved: GuestRsvpResponse = {
+          guestId: guestId || 'preview_guest_token_001',
+          firstName: cleanFirst,
+          lastName: cleanLast,
+          parentPhone: cleanPhone,
+          status: guestStatus,
+          note: cleanNote,
+          updatedAtMs: Date.now()
+        };
+        setGuestParentPhone(cleanPhone);
+        setGuestReceipt(previewSaved);
+        setHasPriorGuestReceipt(true);
+        return;
+      }
+
+      const saved = await submitGuestRsvpResponse(poll.id, {
+        ...(guestId ? { guestId } : {}),
+        firstName: cleanFirst,
+        lastName: cleanLast,
+        parentPhone: cleanPhone,
+        status: guestStatus,
+        note: cleanNote
+      });
+      setGuestId(saved.guestId);
+      setGuestParentPhone(saved.parentPhone);
+      setGuestReceipt(saved);
+      setHasPriorGuestReceipt(true);
+    } catch (err) {
+      setSubmitError(await classifySubmitError(err, poll.id));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStartAnotherGuest = () => {
+    if (!isPreview && poll) {
+      clearGuestRsvpReceipt(poll.id);
+    }
+    setGuestId('');
+    setGuestFirstName('');
+    setGuestLastName('');
+    // Keep parent phone prefilled when registering a sibling on the same device
+    setGuestStatus('in');
+    setGuestNote('');
+    setGuestNoteOpen(false);
+    setHasPriorGuestReceipt(false);
+    setGuestReceipt(null);
+    setSubmitError('');
+  };
+
   const headerPrimaryMeta = useMemo(() => {
     if (!poll) return [];
     if (isPracticePoll) {
@@ -578,6 +736,270 @@ export function ParentRsvpPage({
                 : 'Availability is locked for this match. Text your coach if plans changed.'}
             </p>
           </div>
+        ) : effectiveGuestMode && guestReceipt ? (
+          /* MATCHPLAY GUEST CONFIRMATION SCREEN */
+          <div className="space-y-6 my-auto">
+            <div className="text-center space-y-2">
+              <div
+                className={`w-12 h-12 mx-auto rounded-2xl border inline-flex items-center justify-center ${
+                  guestReceipt.status === 'in'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-600'
+                    : 'bg-rose-50 border-rose-200 text-rose-600'
+                }`}
+              >
+                <Check className="w-6 h-6" />
+              </div>
+              <h2 className="text-xl font-black tracking-tight text-slate-900">
+                {isPreview
+                  ? 'Preview Guest Saved'
+                  : guestReceipt.status === 'in'
+                    ? `${guestReceipt.firstName} is IN!`
+                    : `${guestReceipt.firstName} is marked OUT`}
+              </h2>
+              <p className="text-sm font-medium text-slate-600">
+                {isPreview
+                  ? 'In live mode, this adds the player to Matchplay as IN and saves them to your Club Roster.'
+                  : 'Your coach has your player’s info and will text court details.'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2.5 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-500">Player</span>
+                <span className="font-extrabold text-slate-900">
+                  {guestReceipt.firstName} {guestReceipt.lastName}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-500">Parent Phone</span>
+                <span className="font-bold text-slate-800 tabular-nums">
+                  {guestReceipt.parentPhone}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-500">Status</span>
+                <span
+                  className={`font-extrabold ${
+                    guestReceipt.status === 'in' ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {STATUS_LABELS[guestReceipt.status]}
+                </span>
+              </div>
+              {guestReceipt.note && (
+                <div className="pt-2.5 border-t border-slate-200">
+                  <span className="block text-xs font-bold text-slate-500">Note for Coach</span>
+                  <p className="mt-0.5 text-sm font-medium text-slate-700 break-words">
+                    {guestReceipt.note}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <p className="text-center text-xs font-semibold text-slate-500">
+              {isPreview
+                ? 'Tap Close Preview to return to Matchplay.'
+                : "You're all set — you can close this page."}
+            </p>
+
+            <div className="space-y-2.5">
+              {isPreview && onClosePreview && (
+                <button
+                  type="button"
+                  onClick={onClosePreview}
+                  className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl text-sm font-black tracking-tight shadow-sm transition active:scale-[0.99]"
+                  style={{ backgroundColor: THEME.dark900, color: THEME.accent400 }}
+                >
+                  Close Preview
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmitError('');
+                  setGuestReceipt(null);
+                }}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-bold text-slate-700 transition"
+              >
+                Edit Info or Change Status
+              </button>
+              <button
+                type="button"
+                onClick={handleStartAnotherGuest}
+                className="w-full min-h-[44px] px-4 py-2 rounded-2xl text-xs font-bold text-slate-500 hover:text-slate-900 transition"
+              >
+                Register Another Player
+              </button>
+            </div>
+          </div>
+        ) : effectiveGuestMode ? (
+          /* MATCHPLAY GUEST REGISTRATION FORM (ZERO ROSTER PII EXPOSED) */
+          <form
+            className="space-y-5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmitGuest();
+            }}
+          >
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-slate-500">Guest Registration</div>
+              <h2 className="text-xl font-black tracking-tight text-slate-900 text-balance">
+                {hasPriorGuestReceipt ? 'Update your Matchplay RSVP' : 'Confirm your player is IN'}
+              </h2>
+              <p className="text-xs font-medium text-slate-500 leading-relaxed">
+                Enter your player&apos;s name and parent phone so coach can add them and text court
+                details.
+              </p>
+            </div>
+
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-bold text-slate-700">Player First Name</span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={50}
+                    autoComplete="given-name"
+                    value={guestFirstName}
+                    onChange={(e) => setGuestFirstName(e.target.value)}
+                    placeholder="First name"
+                    className="w-full h-[46px] rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900"
+                  />
+                </label>
+
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-bold text-slate-700">Player Last Name</span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={50}
+                    autoComplete="family-name"
+                    value={guestLastName}
+                    onChange={(e) => setGuestLastName(e.target.value)}
+                    placeholder="Last name"
+                    className="w-full h-[46px] rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold text-slate-700">Parent Phone Number</span>
+                <input
+                  type="tel"
+                  required
+                  inputMode="tel"
+                  maxLength={24}
+                  autoComplete="tel"
+                  value={guestParentPhone}
+                  onChange={(e) => setGuestParentPhone(e.target.value)}
+                  onBlur={() => {
+                    if (guestParentPhone.trim()) {
+                      setGuestParentPhone(formatPhoneInput(guestParentPhone));
+                    }
+                  }}
+                  placeholder="(555) 123-4567"
+                  className="w-full h-[46px] rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-semibold tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900"
+                />
+              </label>
+
+              {hasPriorGuestReceipt && (
+                <div className="space-y-1.5 pt-0.5">
+                  <span className="block text-xs font-bold text-slate-700">Status</span>
+                  <div
+                    className="grid grid-cols-2 gap-2"
+                    role="radiogroup"
+                    aria-label="Guest availability status"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={guestStatus === 'in'}
+                      onClick={() => setGuestStatus('in')}
+                      className={`min-h-[46px] px-3 py-2 rounded-xl border-2 text-xs font-black transition ${
+                        guestStatus === 'in'
+                          ? 'border-emerald-500 bg-emerald-500 text-white shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
+                      }`}
+                    >
+                      Playing (IN)
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={guestStatus === 'out'}
+                      onClick={() => setGuestStatus('out')}
+                      className={`min-h-[46px] px-3 py-2 rounded-xl border-2 text-xs font-black transition ${
+                        guestStatus === 'out'
+                          ? 'border-rose-500 bg-rose-500 text-white shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
+                      }`}
+                    >
+                      Can&apos;t Make It (OUT)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {guestNoteOpen ? (
+                <label className="block space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-600">
+                    <span>Note for Coach (optional)</span>
+                    <span className="tabular-nums text-slate-400">{guestNote.length}/120</span>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={guestNote}
+                    onChange={(e) => setGuestNote(e.target.value)}
+                    placeholder="e.g., Arriving 15 min late or leaving at 4:30 PM"
+                    className="w-full h-[46px] rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-900"
+                  />
+                </label>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setGuestNoteOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-slate-900 py-1 transition"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Add a note for coach (optional)</span>
+                </button>
+              )}
+            </div>
+
+            {submitError && (
+              <p
+                role="alert"
+                className="text-xs font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5"
+              >
+                {submitError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={!canSubmitGuest || isSubmitting}
+              className={`w-full min-h-[52px] rounded-2xl text-[15px] font-black tracking-tight transition ${
+                !canSubmitGuest || isSubmitting
+                  ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  : 'shadow-md active:scale-[0.99]'
+              }`}
+              style={
+                canSubmitGuest && !isSubmitting
+                  ? { backgroundColor: THEME.dark900, color: THEME.accent400 }
+                  : undefined
+              }
+            >
+              {isSubmitting
+                ? 'Saving…'
+                : hasPriorGuestReceipt
+                  ? guestStatus === 'out'
+                    ? 'Confirm OUT'
+                    : 'Update Response'
+                  : 'Confirm Player is IN'}
+            </button>
+          </form>
         ) : familyReceipts && isFamilyMode ? (
           /* MULTI-SIBLING CONFIRMATION SCREEN */
           <div className="space-y-6 my-auto">
@@ -1256,7 +1678,9 @@ export function ParentRsvpPage({
                 className="text-xs font-black tracking-tight"
                 style={{ color: THEME.accent400 }}
               >
-                Coach Preview · 1-to-1 Parent View
+                {effectiveGuestMode
+                  ? 'Coach Preview · Reusable Guest Invite'
+                  : 'Coach Preview · 1-to-1 Parent View'}
               </div>
               {previewOptions.length > 1 ? (
                 <div className="mt-1 flex items-center gap-1.5">
@@ -1268,9 +1692,10 @@ export function ParentRsvpPage({
                     value={currentPreviewOptionValue}
                     onChange={(e) => {
                       initializedPreselectKeyRef.current = '';
+                      initializedGuestKeyRef.current = '';
                       setPreviewOptionId(e.target.value);
                     }}
-                    className="min-w-0 max-w-[200px] h-7 rounded-lg bg-white/10 border border-white/15 px-2 text-xs font-bold text-white focus:outline-none focus:border-white/40"
+                    className="min-w-0 max-w-[220px] h-7 rounded-lg bg-white/10 border border-white/15 px-2 text-xs font-bold text-white focus:outline-none focus:border-white/40"
                   >
                     {previewOptions.map((opt) => (
                       <option key={opt.id} value={opt.id} className="bg-slate-900 text-white">

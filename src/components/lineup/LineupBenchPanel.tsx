@@ -2,7 +2,7 @@ import { memo } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { AppTheme, Player, PlayerStats, UiStyles } from '../../types';
 import { formatPlayerHistorySummary } from '../../utils/teamHelpers';
-import { MessageSquare } from '../Icons';
+import { GripVertical, MessageSquare } from '../Icons';
 import type { LineupDragSource } from '../LineupTab';
 
 interface LineupBenchPanelProps {
@@ -71,7 +71,7 @@ export const LineupBenchPanel = memo(function LineupBenchPanel({
             Bench · Subs ({sortedSubs.length})
           </h3>
           <p
-            className={`hidden lg:block text-xs mt-0.5 ${
+            className={`text-xs mt-0.5 ${
               isDarkMode ? 'text-slate-400' : 'text-slate-500'
             }`}
           >
@@ -129,7 +129,7 @@ export const LineupBenchPanel = memo(function LineupBenchPanel({
                   onContextMenu={(e) => {
                     if (!isLineupLocked) e.preventDefault();
                   }}
-                  className={`px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 select-none transition-all ${
+                  className={`group px-2.5 py-2.5 rounded-xl flex items-center gap-2 select-none transition-all ${
                     isLineupLocked
                       ? ''
                       : isDarkMode
@@ -145,7 +145,23 @@ export const LineupBenchPanel = memo(function LineupBenchPanel({
                       : undefined
                   }
                 >
-                  <div className="min-w-0">
+                  {isLineupLocked ? (
+                    <span
+                      aria-hidden="true"
+                      className={`w-1 self-stretch min-h-[22px] rounded-full shrink-0 ${
+                        isDarkMode ? 'bg-slate-600' : 'bg-slate-300'
+                      }`}
+                    />
+                  ) : (
+                    <GripVertical
+                      className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                        isDarkMode
+                          ? 'text-slate-500 group-hover:text-slate-300'
+                          : 'text-slate-400 group-hover:text-slate-600'
+                      }`}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-x-1.5 min-w-0">
                       <span className="text-[15px] lg:text-sm font-extrabold leading-snug break-words">
                         {sub.name}
@@ -157,8 +173,8 @@ export const LineupBenchPanel = memo(function LineupBenchPanel({
                       )}
                     </div>
                     {sub.availabilityWindow && sub.availabilityWindow !== 'full' && (
-                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                        <span className="px-1.5 py-0.5 rounded-md text-xs font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
+                      <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-bold text-sky-600 dark:text-sky-300 shrink-0">
                           {sub.availabilityWindow} only
                         </span>
                       </div>

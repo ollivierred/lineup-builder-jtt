@@ -363,6 +363,19 @@ export const hasPracticePoolStructure = (team: Team): boolean =>
 export const hasAssignedMatchplayPlayers = (team: Team): boolean =>
   team.courts.some((c) => Boolean(c.isDefaulted) || c.slots.some((s) => Boolean(s && s.trim())));
 
+export const isMatchplayLineupComplete = (team: Team): boolean => {
+  if (team.courts.length === 0) return false;
+  if (!hasAssignedMatchplayPlayers(team)) return false;
+  const validPlayerIds = new Set(team.players.map((p) => p.id));
+  return team.courts.every((c) => {
+    if (c.isDefaulted) return true;
+    return (
+      c.slots.length > 0 &&
+      c.slots.every((slotId) => Boolean(slotId && validPlayerIds.has(slotId)))
+    );
+  });
+};
+
 function splitCountIntoPodSizes(count: number): number[] {
   if (count <= 0) return [];
   if (count <= 6) return [count];
@@ -1455,14 +1468,18 @@ export const formatPracticeMatchplayMessage = (
       : [matchup.fullText];
   };
 
+  const lineupComplete = isMatchplayLineupComplete(team);
   const poolNames = filterSet ? allPoolNames.filter((name) => matchesFilter(name)) : allPoolNames;
   const hasPools =
+    lineupComplete &&
     poolNames.length > 0 &&
     team.courts.some((c) => Boolean(c.poolName?.trim()) && matchesFilter(c.poolName));
 
   let poolsText = '';
 
-  if (groupBy === 'pool' && hasPools) {
+  if (!lineupComplete) {
+    poolsText = '';
+  } else if (groupBy === 'pool' && hasPools) {
     const poolBlocks: string[] = [];
     poolNames.forEach((poolName) => {
       const poolCourts = team.courts.filter((c) => (c.poolName || '').trim() === poolName);
@@ -1560,14 +1577,21 @@ export const formatPracticeMatchplayMessage = (
     poolsText =
       roundBlocks.length > 0
         ? roundBlocks.join('\n\n──────────\n\n')
-        : 'No groups built yet — open Lineup and build your matchplay rounds.';
+        : '';
   }
 
   const trimmedTpl = (customTemplate || '').trim();
   if (trimmedTpl) {
     const hasExplicitDateTag = trimmedTpl.includes('[Date]');
     const titleToken = !hasExplicitDateTag && datePart ? `${title} · ${datePart}` : title;
-    const processedLines = trimmedTpl.split('\n').reduce<string[]>((acc, line) => {
+    const rawLines = trimmedTpl.split('\n');
+    const linesToProcess = lineupComplete
+      ? rawLines
+      : (() => {
+          const bodyIdx = rawLines.findIndex((line) => /\[(?:Groups|Pools)\]/i.test(line));
+          return bodyIdx >= 0 ? rawLines.slice(0, bodyIdx) : rawLines;
+        })();
+    const processedLines = linesToProcess.reduce<string[]>((acc, line) => {
       if (!locationPart && /^\s*Location\s*:\s*\[Location\]\s*$/i.test(line)) {
         return acc;
       }
@@ -1607,5 +1631,5 @@ export const formatPracticeMatchplayMessage = (
     headerLines.push(`Warmup: ${warmupPart}`);
   }
 
-  return `${headerLines.join('\n')}\n\n${poolsText}`.trim();
+  return poolsText ? `${headerLines.join('\n')}\n\n${poolsText}`.trim() : headerLines.join('\n').trim();
 };

@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { useEffect, useRef } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction, TouchEvent as ReactTouchEvent } from 'react';
 import type {
   AppTheme,
   ArchivedSeason,
@@ -17,6 +17,8 @@ import type {
   UiStyles
 } from '../types';
 import { isTeamInPracticeMode } from '../utils/teamHelpers';
+import { getPracticePoolNames } from '../utils/practicePools';
+import { Check } from './Icons';
 import { ExportHistorySection } from './export/ExportHistorySection';
 import { ExportMessagesSection } from './export/ExportMessagesSection';
 import { ExportScorecardSection } from './export/ExportScorecardSection';
@@ -174,14 +176,77 @@ export function ExportTab({
           ['history', 'History']
         ];
 
+  const isMessagesReady = isDetailsLocked && isLineupLocked;
+  const isScorecardDone = !isPractice
+    ? isTeamLogged
+    : activeTeam.courts.length > 0 &&
+      activeTeam.courts.every((c) =>
+        Boolean(c.isDefaulted || (c.ourScore.trim() && c.oppScore.trim()))
+      );
+  const isSubTabDone = (id: ExportSubTab) =>
+    id === 'messages' ? isMessagesReady : id === 'scorecard' ? isScorecardDone : false;
+
   useEffect(() => {
     if (isPractice && exportSubTab === 'history') {
       setExportSubTab(isWorkspaceOwner ? 'messages' : 'scorecard');
     }
   }, [isPractice, exportSubTab, isWorkspaceOwner, setExportSubTab]);
 
+  const hasMultiGroupChildSwipe =
+    isPractice &&
+    (exportSubTab === 'messages' || exportSubTab === 'scorecard') &&
+    getPracticePoolNames(activeTeam).length > 1;
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const handleTabSwipeStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (subTabs.length <= 1 || hasMultiGroupChildSwipe || e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        '[data-swipe-ignore="true"], input, textarea, select, [contenteditable="true"], .overflow-x-auto'
+      )
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    swipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+  };
+
+  const handleTabSwipeEnd = (e: ReactTouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || subTabs.length <= 1 || hasMultiGroupChildSwipe || e.changedTouches.length === 0) {
+      return;
+    }
+    if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (dt > 750 || Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+
+    const currentIdx = subTabs.findIndex(([id]) => id === exportSubTab);
+    if (currentIdx === -1) return;
+    if (dx < 0 && currentIdx < subTabs.length - 1) {
+      setExportSubTab(subTabs[currentIdx + 1][0]);
+    } else if (dx > 0 && currentIdx > 0) {
+      setExportSubTab(subTabs[currentIdx - 1][0]);
+    }
+  };
+
   return (
-    <div className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0">
+    <div
+      onTouchStart={handleTabSwipeStart}
+      onTouchEnd={handleTabSwipeEnd}
+      onTouchCancel={() => {
+        swipeStartRef.current = null;
+      }}
+      className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0"
+    >
       {/* MOBILE & TABLET PORTRAIT SUB-TAB BAR (< lg) */}
       {subTabs.length > 1 && (
         <div
@@ -191,25 +256,36 @@ export function ExportTab({
             subTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
           } p-1 phone-landscape:p-0.5 rounded-2xl phone-landscape:rounded-xl border shadow-sm gap-1 ${cardSurface}`}
         >
-          {subTabs.map(([id, lbl]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={exportSubTab === id}
-              onClick={() => setExportSubTab(id)}
-              className="min-h-[38px] phone-landscape:min-h-[32px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition truncate font-bold"
-              style={
-                exportSubTab === id
-                  ? isDarkMode
-                    ? { backgroundColor: theme.accent400, color: theme.accentText }
-                    : { backgroundColor: theme.dark900, color: theme.accent400 }
-                  : { color: isDarkMode ? '#94A3B8' : '#475569' }
-              }
-            >
-              {lbl}
-            </button>
-          ))}
+          {subTabs.map(([id, lbl]) => {
+            const active = exportSubTab === id;
+            const done = isSubTabDone(id);
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setExportSubTab(id)}
+                className="min-h-[44px] phone-landscape:min-h-[34px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition font-bold inline-flex items-center justify-center gap-1 min-w-0"
+                style={
+                  active
+                    ? isDarkMode
+                      ? { backgroundColor: theme.accent400, color: theme.accentText }
+                      : { backgroundColor: theme.dark900, color: theme.accent400 }
+                    : { color: isDarkMode ? '#94A3B8' : '#475569' }
+                }
+              >
+                <span className="truncate">{lbl}</span>
+                {done && (
+                  <Check
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      active ? 'opacity-90' : isDarkMode ? 'text-emerald-400' : 'text-emerald-600'
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -224,6 +300,7 @@ export function ExportTab({
         <div role="tablist" aria-label="Matchday sections" className="flex items-center gap-6">
           {subTabs.map(([id, lbl]) => {
             const active = exportSubTab === id;
+            const done = isSubTabDone(id);
             return (
               <button
                 key={id}
@@ -231,7 +308,7 @@ export function ExportTab({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setExportSubTab(id)}
-                className={`relative py-4 text-sm whitespace-nowrap transition ${
+                className={`relative py-4 text-sm whitespace-nowrap transition inline-flex items-center gap-1.5 ${
                   active
                     ? isDarkMode
                       ? 'font-black text-white'
@@ -241,7 +318,14 @@ export function ExportTab({
                       : 'font-semibold text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {lbl}
+                <span>{lbl}</span>
+                {done && (
+                  <Check
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isDarkMode ? 'text-emerald-400' : 'text-emerald-600'
+                    }`}
+                  />
+                )}
                 {active && (
                   <span
                     aria-hidden="true"

@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import type { TouchEvent as ReactTouchEvent } from 'react';
 import type {
   AppTheme,
   CheckInSubTab,
@@ -11,6 +13,7 @@ import type {
   TemplateKey,
   UiStyles
 } from '../types';
+import { Check } from './Icons';
 import { CheckInDetailsSection } from './checkin/CheckInDetailsSection';
 import { CheckInMessagesSection } from './checkin/CheckInMessagesSection';
 import { CheckInPlayersSection } from './checkin/CheckInPlayersSection';
@@ -48,6 +51,7 @@ interface CheckInTabProps {
   onPrepareRsvpSend: () => void;
   onPreviewRsvp: () => void;
   getPlayerRsvpUrl: (playerIdOrIds: string | string[]) => string;
+  guestRsvpUrl?: string;
   onAddScheduledMatches: (matches: ScheduledMatch[]) => void;
   onUpdateScheduledMatch: (matchId: string, patch: Partial<ScheduledMatch>) => void;
   onRemoveScheduledMatch: (matchId: string) => void;
@@ -93,6 +97,7 @@ export function CheckInTab({
   onPrepareRsvpSend,
   onPreviewRsvp,
   getPlayerRsvpUrl,
+  guestRsvpUrl,
   onAddScheduledMatches,
   onUpdateScheduledMatch,
   onRemoveScheduledMatch,
@@ -106,43 +111,106 @@ export function CheckInTab({
 }: CheckInTabProps) {
   const { cardSurface } = ui;
 
-  const subTabs: Array<[CheckInSubTab, string]> = [
-    ['details', 'Details'],
-    ['messages', 'Messages'],
-    ['players', 'Players']
+  const isPlayersComplete = activeTeam.players.length > 0 && pendingCount === 0;
+  const subTabs: Array<{ id: CheckInSubTab; label: string; isComplete: boolean }> = [
+    { id: 'details', label: 'Details', isComplete: isDetailsLocked },
+    { id: 'messages', label: 'Messages', isComplete: false },
+    { id: 'players', label: 'Players', isComplete: isPlayersComplete }
   ];
 
   const inPlayers = activeTeam.players.filter((p) => p.status === 'in');
   const pendingPlayers = activeTeam.players.filter((p) => p.status === 'pending');
   const outPlayers = activeTeam.players.filter((p) => p.status === 'out');
 
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const handleTabSwipeStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        '[data-swipe-ignore="true"], input, textarea, select, [contenteditable="true"], .overflow-x-auto'
+      )
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    swipeStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+  };
+
+  const handleTabSwipeEnd = (e: ReactTouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || e.changedTouches.length === 0) return;
+    if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (dt > 750 || Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+
+    const currentIdx = subTabs.findIndex((tab) => tab.id === checkInSubTab);
+    if (currentIdx === -1) return;
+    if (dx < 0 && currentIdx < subTabs.length - 1) {
+      setCheckInSubTab(subTabs[currentIdx + 1].id);
+    } else if (dx > 0 && currentIdx > 0) {
+      setCheckInSubTab(subTabs[currentIdx - 1].id);
+    }
+  };
+
   return (
-    <div className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0">
+    <div
+      onTouchStart={handleTabSwipeStart}
+      onTouchEnd={handleTabSwipeEnd}
+      onTouchCancel={() => {
+        swipeStartRef.current = null;
+      }}
+      className="lg:flex-1 flex flex-col gap-3.5 md:gap-4 phone-landscape:gap-2.5 lg:gap-0 min-h-0"
+    >
       {/* MOBILE & TABLET PORTRAIT SUB-TAB BAR (< lg) */}
       <div
         role="tablist"
         aria-label="Check-in sections"
         className={`lg:hidden shrink-0 w-full grid grid-cols-3 p-1 phone-landscape:p-0.5 rounded-2xl phone-landscape:rounded-xl border shadow-sm gap-1 ${cardSurface}`}
       >
-        {subTabs.map(([id, lbl]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={checkInSubTab === id}
-            onClick={() => setCheckInSubTab(id)}
-            className="min-h-[44px] phone-landscape:min-h-[34px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition truncate font-bold"
-            style={
-              checkInSubTab === id
-                ? isDarkMode
-                  ? { backgroundColor: theme.accent400, color: theme.accentText }
-                  : { backgroundColor: theme.dark900, color: theme.accent400 }
-                : { color: isDarkMode ? '#94A3B8' : '#475569' }
-            }
-          >
-            {lbl}
-          </button>
-        ))}
+        {subTabs.map(({ id, label, isComplete }) => {
+          const active = checkInSubTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setCheckInSubTab(id)}
+              className="min-h-[44px] phone-landscape:min-h-[34px] py-2 phone-landscape:py-1 px-1.5 rounded-xl phone-landscape:rounded-lg text-sm phone-landscape:text-xs transition font-bold inline-flex items-center justify-center gap-1 min-w-0"
+              style={
+                active
+                  ? isDarkMode
+                    ? { backgroundColor: theme.accent400, color: theme.accentText }
+                    : { backgroundColor: theme.dark900, color: theme.accent400 }
+                  : { color: isDarkMode ? '#94A3B8' : '#475569' }
+              }
+            >
+              <span className="truncate">{label}</span>
+              {isComplete && (
+                <Check
+                  aria-hidden="true"
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    active
+                      ? 'opacity-90'
+                      : isDarkMode
+                        ? 'text-emerald-400'
+                        : 'text-emerald-600'
+                  }`}
+                />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* DESKTOP TOP UNDERLINE SUB-NAV BAR (lg+) */}
@@ -154,7 +222,7 @@ export function CheckInTab({
         }`}
       >
         <div role="tablist" aria-label="Check-in sections" className="flex items-center gap-6">
-          {subTabs.map(([id, lbl]) => {
+          {subTabs.map(({ id, label, isComplete }) => {
             const active = checkInSubTab === id;
             return (
               <button
@@ -163,7 +231,7 @@ export function CheckInTab({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setCheckInSubTab(id)}
-                className={`relative py-4 text-sm whitespace-nowrap transition ${
+                className={`relative py-4 text-sm whitespace-nowrap transition inline-flex items-center gap-1.5 ${
                   active
                     ? isDarkMode
                       ? 'font-black text-white'
@@ -173,7 +241,15 @@ export function CheckInTab({
                       : 'font-semibold text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {lbl}
+                <span>{label}</span>
+                {isComplete && (
+                  <Check
+                    aria-hidden="true"
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isDarkMode ? 'text-emerald-400' : 'text-emerald-600'
+                    }`}
+                  />
+                )}
                 {active && (
                   <span
                     aria-hidden="true"
@@ -247,6 +323,7 @@ export function CheckInTab({
           onPrepareRsvpSend={onPrepareRsvpSend}
           onPreviewRsvp={onPreviewRsvp}
           getPlayerRsvpUrl={getPlayerRsvpUrl}
+          guestRsvpUrl={guestRsvpUrl}
           isWorkspaceOwner={isWorkspaceOwner}
           showToast={showToast}
           isDarkMode={isDarkMode}

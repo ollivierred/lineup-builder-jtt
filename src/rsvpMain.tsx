@@ -38,13 +38,19 @@ const searchParams =
 const rsvpPollParam =
   searchParams?.get('r')?.trim() || searchParams?.get('rsvp')?.trim() || '';
 const rsvpPlayerParam = searchParams?.get('p')?.trim() || '';
+const rsvpGuestRaw = (searchParams?.get('guest') || '').trim().toLowerCase();
+const rsvpIsGuestParam = rsvpGuestRaw === '1' || rsvpGuestRaw === 'true' || rsvpGuestRaw === 'yes';
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
   ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
       <ErrorBoundary>
-        <ParentRsvpPage pollId={rsvpPollParam} preselectedPlayerId={rsvpPlayerParam} />
+        <ParentRsvpPage
+          pollId={rsvpPollParam}
+          preselectedPlayerId={rsvpPlayerParam}
+          isGuestMode={rsvpIsGuestParam}
+        />
       </ErrorBoundary>
     </React.StrictMode>
   );

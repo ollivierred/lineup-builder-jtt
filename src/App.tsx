@@ -92,7 +92,7 @@ import {
   readNotificationPrefs,
   type NotificationPrefs
 } from './utils/notifications';
-import { buildRsvpPollPlayers, buildRsvpUrl } from './utils/rsvpSync';
+import { buildGuestRsvpUrl, buildRsvpPollPlayers, buildRsvpUrl } from './utils/rsvpSync';
 import {
   CLUB_PRACTICE_TEAM_ID,
   applyCourtScoreDrafts,
@@ -697,6 +697,7 @@ function AppShell() {
   const {
     activeRsvpPoll,
     activeRsvpResponses,
+    activeGuestRsvpResponses,
     isRsvpBusy,
     isRsvpPreviewOpen,
     setIsRsvpPreviewOpen,
@@ -1349,7 +1350,14 @@ function AppShell() {
                   openSettingsModal={openSettingsModal}
                   isCloudSignedIn={Boolean(cloudUser && cloudUser.emailVerified)}
                   activeRsvpPoll={activeRsvpPoll}
-                  rsvpResponseCount={activeRsvpResponses.length}
+                  rsvpResponseCount={
+                    isPracticeMode
+                      ? new Set([
+                          ...activeRsvpResponses.map((r) => r.playerId),
+                          ...activeGuestRsvpResponses.map((g) => g.guestId)
+                        ]).size
+                      : activeRsvpResponses.length
+                  }
                   isRsvpBusy={isRsvpBusy}
                   onCreateRsvpLink={() => {
                     void handleCreateRsvpLink();
@@ -1361,6 +1369,11 @@ function AppShell() {
                   onPreviewRsvp={() => setIsRsvpPreviewOpen(true)}
                   getPlayerRsvpUrl={(playerIdOrIds: string | string[]) =>
                     activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId, playerIdOrIds) : ''
+                  }
+                  guestRsvpUrl={
+                    isPracticeMode && activeTeam.rsvpPollId
+                      ? buildGuestRsvpUrl(activeTeam.rsvpPollId)
+                      : ''
                   }
                   onOpenJttGuide={() => setIsJttGuideOpen(true)}
                   isWorkspaceOwner={canManageAdmin}
@@ -1399,6 +1412,10 @@ function AppShell() {
                   onOpenCheckIn={() => {
                     setCheckInSubTab('players');
                     setCurrentStep(1);
+                  }}
+                  onOpenMatchday={() => {
+                    setExportSubTab(canManageAdmin ? 'messages' : 'scorecard');
+                    setCurrentStep(3);
                   }}
                   isWorkspaceOwner={canManageAdmin}
                   addCourt={addCourt}

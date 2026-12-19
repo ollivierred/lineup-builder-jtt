@@ -74,6 +74,7 @@ import {
   getPlayerPracticeGroups,
   getPracticePoolByes,
   getPracticeRoundTimes,
+  isMatchplayLineupComplete,
   suggestPracticeGroupPlan
 } from '../src/utils/practicePools';
 
@@ -2096,6 +2097,77 @@ describe('practicePools (3-round matchplay)', () => {
     );
     expect(previewMsg).toContain('[Personal RSVP Link]');
     expect(previewMsg).not.toContain('?r=');
+  });
+
+  it('leaves Matchplay message blank except for the header until lineup information is complete', () => {
+    const players = ['p1', 'p2', 'p3', 'p4'].map((id, i) => ({
+      ...makePlayer(id, `Player ${i + 1}`, 'in'),
+      practicePool: 'Group A'
+    }));
+    const unbuiltTeam: Team = {
+      ...makePracticeTeam(players),
+      matchInfo: {
+        ...makePracticeTeam(players).matchInfo,
+        opponent: 'Sunday Matchplay',
+        date: 'Sun, Dec 20',
+        location: 'KCRC Merriam'
+      },
+      courts: [
+        {
+          id: 'empty-1',
+          type: 'Doubles',
+          label: 'Doubles #1',
+          timeSlot: '1st Hr',
+          slots: ['', '', '', ''],
+          oppNames: ['', ''],
+          ourScore: '',
+          oppScore: '',
+          ourTb: '',
+          oppTb: '',
+          showTb: false
+        }
+      ]
+    };
+
+    expect(isMatchplayLineupComplete(unbuiltTeam)).toBe(false);
+    const unbuiltDefault = formatPracticeMatchplayMessage(unbuiltTeam, 'pool');
+    expect(unbuiltDefault).toBe(
+      ['Sunday Matchplay · Sun, Dec 20', 'Location: KCRC Merriam', 'Time: 3:00 - 5:00 PM', 'Warmup: 3:00 PM'].join('\n')
+    );
+
+    // Custom template with footer text also stays header-only until lineup is complete
+    const customTpl = [
+      '[Title]',
+      'Location: [Location]',
+      'Time: [Time]',
+      'Warmup: [Warmup]',
+      '',
+      '[Groups]',
+      '',
+      'Bring water!'
+    ].join('\n');
+    expect(formatPracticeMatchplayMessage(unbuiltTeam, 'pool', customTpl)).toBe(
+      ['Sunday Matchplay · Sun, Dec 20', 'Location: KCRC Merriam', 'Time: 3:00 - 5:00 PM', 'Warmup: 3:00 PM'].join('\n')
+    );
+
+    // Partially filled lineup (1 open slot) still stays header-only
+    const built = buildPracticePoolCourts(unbuiltTeam);
+    const partialCourts = built.courts.map((c, idx) =>
+      idx === 0 ? { ...c, slots: [c.slots[0], c.slots[1], c.slots[2], ''] } : c
+    );
+    const partialTeam: Team = { ...unbuiltTeam, players: built.players, courts: partialCourts };
+    expect(isMatchplayLineupComplete(partialTeam)).toBe(false);
+    expect(formatPracticeMatchplayMessage(partialTeam, 'pool')).toBe(
+      ['Sunday Matchplay · Sun, Dec 20', 'Location: KCRC Merriam', 'Time: 3:00 - 5:00 PM', 'Warmup: 3:00 PM'].join('\n')
+    );
+
+    // Once all court slots are complete, full lineup renders normally
+    const completeTeam: Team = { ...unbuiltTeam, players: built.players, courts: built.courts };
+    expect(isMatchplayLineupComplete(completeTeam)).toBe(true);
+    const completeMsg = formatPracticeMatchplayMessage(completeTeam, 'pool', customTpl);
+    expect(completeMsg).toContain('GROUP A — Court 1');
+    expect(completeMsg).toContain('Round 1');
+    expect(completeMsg).toContain('Bring water!');
   });
 });
 

@@ -1,4 +1,5 @@
 import type { AppTheme, Court, Player } from '../types';
+import { ChevronRight } from './Icons';
 
 interface HomeReadinessSegmentProps {
   players: Player[];
@@ -101,50 +102,58 @@ export function HomeReadinessSegment({
   const nonZero = segments.filter((s) => s.count > 0);
 
   return (
-    <div className={`border-t pt-3.5 phone-landscape:pt-2.5 ${dividerBorder}`}>
+    <div className={`border-t pt-3 phone-landscape:pt-2 ${dividerBorder}`}>
       <button
         type="button"
         onClick={onOpenCheckIn}
-        className="block w-full text-left space-y-2.5 phone-landscape:space-y-2 group"
+        className={`block w-full text-left space-y-2.5 phone-landscape:space-y-2 group rounded-xl -mx-2 px-2 py-1.5 transition active:scale-[0.99] ${
+          isLight ? 'hover:bg-slate-100/80 active:bg-slate-100' : 'hover:bg-white/5 active:bg-white/10'
+        }`}
       >
         <span className="sr-only">Open Check-In — </span>
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          {(statusHeadline || statusNote) && (
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-              {statusHeadline && (
-                <span className={`text-sm font-black uppercase tracking-wider ${statusTone}`}>
-                  {statusHeadline}
-                </span>
-              )}
-              {statusNote && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 flex-1 min-w-0">
+            {(statusHeadline || statusNote) && (
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+                {statusHeadline && (
+                  <span className={`text-sm font-black uppercase tracking-wider ${statusTone}`}>
+                    {statusHeadline}
+                  </span>
+                )}
+                {statusNote && (
+                  <span className={`text-sm font-semibold tabular-nums ${mutedLabel}`}>
+                    {statusNote}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+              {nonZero.length > 0 ? (
+                nonZero.map((seg) => (
+                  <span
+                    key={seg.key}
+                    className="inline-flex items-center gap-1.5 text-sm font-bold tabular-nums leading-tight"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: seg.color }}
+                    />
+                    <span className={primaryLegendText}>{seg.count}</span>
+                    <span className={`font-semibold ${mutedLabel}`}>{seg.label}</span>
+                  </span>
+                ))
+              ) : (
                 <span className={`text-sm font-semibold tabular-nums ${mutedLabel}`}>
-                  {statusNote}
+                  0 Players
                 </span>
               )}
             </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-            {nonZero.length > 0 ? (
-              nonZero.map((seg) => (
-                <span
-                  key={seg.key}
-                  className="inline-flex items-center gap-1.5 text-sm font-bold tabular-nums leading-tight"
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: seg.color }}
-                  />
-                  <span className={primaryLegendText}>{seg.count}</span>
-                  <span className={`font-semibold ${mutedLabel}`}>{seg.label}</span>
-                </span>
-              ))
-            ) : (
-              <span className={`text-sm font-semibold tabular-nums ${mutedLabel}`}>
-                0 Players
-              </span>
-            )}
           </div>
+
+          <ChevronRight
+            className={`w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${mutedLabel}`}
+          />
         </div>
 
         <div

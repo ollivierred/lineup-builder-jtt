@@ -11,14 +11,32 @@ import {
   updateDoc
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
-import type { AvailabilityWindow, PlayerStatus, RsvpPoll, RsvpPollPlayer, RsvpResponse, Team } from '../types';
+import type {
+  AvailabilityWindow,
+  GuestRsvpResponse,
+  Player,
+  PlayerStatus,
+  RsvpPoll,
+  RsvpPollPlayer,
+  RsvpResponse,
+  Team
+} from '../types';
+import {
+  formatPhoneInput,
+  getPlayerPhones,
+  normalizePlayerPhones,
+  phoneDedupeKey
+} from './householdContacts';
+import { normalizeMatchText } from './matchHistory';
 import { buildRsvpActivityItem, type RsvpActivityItem } from './notifications';
 import { sanitizeFirestoreId } from './storage';
 
 const POLL_TOKEN_RE = /^[a-zA-Z0-9_\-]{16,64}$/;
 const TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 const MAX_NOTE_LEN = 120;
+const MAX_GUEST_NAME_PART_LEN = 50;
 const RECEIPT_PREFIX = 'jtt_rsvp_receipt_v1:';
+const GUEST_RECEIPT_PREFIX = 'jtt_guest_rsvp_receipt_v1:';
 
 const clampStr = (val: unknown, max: number): string => {
   if (typeof val !== 'string') return '';
@@ -128,6 +146,27 @@ export const buildRsvpUrl = (
   } catch {
     return fallbackQuery;
   }
+};
+
+export const generateGuestRsvpId = (): string => `g_${generateRsvpPollToken()}`;
+
+export const buildGuestRsvpUrl = (pollId: string, baseHref?: string): string => {
+  if (!isValidRsvpPollToken(pollId)) return '';
+  const queryStr = `r=${encodeURIComponent(pollId)}&guest=1`;
+  const fallbackQuery = `rsvp/?${queryStr}`;
+  const appRoot = buildAppRootUrl(baseHref);
+  if (!appRoot) return fallbackQuery;
+  try {
+    const url = new URL('rsvp/', appRoot);
+    return `${url.toString()}?${queryStr}`;
+  } catch {
+    return fallbackQuery;
+  }
+};
+
+export const isGuestRsvpSearchParam = (searchParams: URLSearchParams | null | undefined): boolean => {
+  const raw = (searchParams?.get('guest') || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
 };
 
 export const buildRsvpPollPlayers = (team: Team): { players: RsvpPollPlayer[]; playerIds: string[] } => {
@@ -278,6 +317,226 @@ export const parseRsvpResponseDoc = (docId: string, raw: Record<string, unknown>
     note: clampStr(raw.note, MAX_NOTE_LEN).trim(),
     updatedAtMs,
     ...(rawServerMs ? { serverUpdatedAtMs: rawServerMs } : {})
+  };
+};
+
+export const parseGuestRsvpResponseDoc = (
+  docId: string,
+  raw: Record<string, unknown>
+): GuestRsvpResponse | null => {
+  const guestId =
+    typeof raw.guestId === 'string' && isValidRsvpPollToken(raw.guestId)
+      ? raw.guestId
+      : isValidRsvpPollToken(docId)
+        ? docId
+        : '';
+  const firstName = clampStr(raw.firstName, MAX_GUEST_NAME_PART_LEN).trim();
+  const lastName = clampStr(raw.lastName, MAX_GUEST_NAME_PART_LEN).trim();
+  const parentPhone = formatPhoneInput(clampStr(raw.parentPhone, 24).trim());
+  if (!guestId || !firstName || !lastName || parentPhone.replace(/\D/g, '').length < 7) {
+    return null;
+  }
+  const status: 'in' | 'out' = raw.status === 'out' ? 'out' : 'in';
+  const serverUpdatedAtMs = extractServerTimestampMs(raw.updatedAt);
+  const rawServerMs =
+    typeof raw.serverUpdatedAtMs === 'number' &&
+    Number.isFinite(raw.serverUpdatedAtMs) &&
+    raw.serverUpdatedAtMs > 0
+      ? raw.serverUpdatedAtMs
+      : serverUpdatedAtMs;
+  const updatedAtMs =
+    typeof raw.updatedAtMs === 'number' && Number.isFinite(raw.updatedAtMs) && raw.updatedAtMs > 0
+      ? raw.updatedAtMs
+      : rawServerMs || Date.now();
+  return {
+    guestId,
+    firstName,
+    lastName,
+    parentPhone,
+    status,
+    note: clampStr(raw.note, MAX_NOTE_LEN).trim(),
+    updatedAtMs,
+    ...(rawServerMs ? { serverUpdatedAtMs: rawServerMs } : {})
+  };
+};
+
+export interface ReconcileGuestRsvpResult {
+  team: Team;
+  changed: boolean;
+  mergedPlayers: Player[];
+  events: RsvpActivityItem[];
+}
+
+export const reconcileGuestRsvpResponsesIntoTeam = (
+  team: Team,
+  guestResponses: GuestRsvpResponse[],
+  liveChangedGuestIds?: ReadonlySet<string>
+): ReconcileGuestRsvpResult => {
+  if (guestResponses.length === 0) {
+    return { team, changed: false, mergedPlayers: [], events: [] };
+  }
+
+  const nextPlayers = [...team.players];
+  const removedFromAll = new Set<string>();
+  const mergedPlayers: Player[] = [];
+  const events: RsvpActivityItem[] = [];
+  let changed = false;
+
+  for (const guest of guestResponses) {
+    const fullName = `${guest.firstName.trim()} ${guest.lastName.trim()}`.trim().slice(0, 100);
+    if (!fullName) continue;
+
+    const guestNameKey = normalizeMatchText(fullName);
+    const guestPhones = normalizePlayerPhones([guest.parentPhone]);
+    const hasServerTs =
+      typeof guest.serverUpdatedAtMs === 'number' &&
+      Number.isFinite(guest.serverUpdatedAtMs) &&
+      guest.serverUpdatedAtMs > 0;
+    const respTs = getEffectiveRsvpResponseTs(guest);
+    const isLiveChange = Boolean(liveChangedGuestIds && liveChangedGuestIds.has(guest.guestId));
+    const nextNote = guest.note ? guest.note.trim().slice(0, MAX_NOTE_LEN) : undefined;
+    const eventTimestamp = hasServerTs ? respTs : guest.updatedAtMs || Date.now();
+
+    const existingIdx = nextPlayers.findIndex(
+      (p) =>
+        p.id === guest.guestId ||
+        (guestNameKey && normalizeMatchText(p.name) === guestNameKey)
+    );
+
+    if (existingIdx >= 0) {
+      const p = nextPlayers[existingIdx];
+      const prevResponseTs =
+        typeof p.rsvpResponseTs === 'number' && Number.isFinite(p.rsvpResponseTs) && p.rsvpResponseTs >= 0
+          ? p.rsvpResponseTs
+          : p.rsvpUpdatedAtMs || 0;
+
+      const existingPhones = getPlayerPhones(p);
+      const mergedPhones = normalizePlayerPhones([...existingPhones, ...guestPhones]);
+      const existingPhoneKeys = new Set(existingPhones.map((ph) => phoneDedupeKey(ph) || ph));
+      const phoneAdded = mergedPhones.some((ph) => !existingPhoneKeys.has(phoneDedupeKey(ph) || ph));
+
+      const statusOrNoteDiffers =
+        p.status !== guest.status || (p.rsvpNote || '') !== (nextNote || '');
+      const contentDiffers = statusOrNoteDiffers || phoneAdded;
+      const shouldApply = isLiveChange
+        ? contentDiffers || respTs > prevResponseTs
+        : respTs > prevResponseTs || phoneAdded;
+
+      if (!shouldApply) continue;
+
+      changed = true;
+      const nextResponseTs = hasServerTs
+        ? respTs
+        : isLiveChange
+          ? typeof p.rsvpResponseTs === 'number' && Number.isFinite(p.rsvpResponseTs) && p.rsvpResponseTs >= 0
+            ? p.rsvpResponseTs
+            : 0
+          : Math.max(prevResponseTs, respTs);
+      const isFirstEverSubmission = prevResponseTs === 0 && !p.rsvpUpdatedAtMs;
+
+      const applyStatusUpdate = isLiveChange || respTs > prevResponseTs;
+      const nextStatus: PlayerStatus = applyStatusUpdate ? guest.status : p.status;
+      const resolvedNote = applyStatusUpdate ? nextNote : p.rsvpNote;
+
+      if (applyStatusUpdate && nextStatus !== 'in') {
+        removedFromAll.add(p.id);
+      }
+
+      if (applyStatusUpdate && (statusOrNoteDiffers || isFirstEverSubmission)) {
+        const pulledFromCourts: string[] = [];
+        for (const c of team.courts) {
+          if (c.isDefaulted) continue;
+          if (!c.slots.includes(p.id)) continue;
+          if (nextStatus !== 'in') {
+            pulledFromCourts.push(c.label);
+          }
+        }
+        events.push(
+          buildRsvpActivityItem({
+            teamId: team.id,
+            teamName: team.name,
+            playerId: p.id,
+            playerName: p.name,
+            prevStatus: p.status,
+            prevWindow: p.availabilityWindow,
+            prevNote: p.rsvpNote,
+            nextStatus,
+            nextWindow: undefined,
+            nextNote: resolvedNote,
+            pulledFromCourts,
+            timestamp: eventTimestamp
+          })
+        );
+      }
+
+      const { rsvpNote: _oldN, parentPhone: _oldP, parentPhones: _oldPs, ...basePlayer } = p;
+      void _oldN;
+      void _oldP;
+      void _oldPs;
+      const updatedPlayer: Player = {
+        ...basePlayer,
+        status: nextStatus,
+        available: nextStatus === 'in',
+        ...(mergedPhones[0] ? { parentPhone: mergedPhones[0] } : {}),
+        ...(mergedPhones.length > 1 ? { parentPhones: mergedPhones } : {}),
+        ...(resolvedNote ? { rsvpNote: resolvedNote } : {}),
+        rsvpUpdatedAtMs: Math.max(p.rsvpUpdatedAtMs || 0, eventTimestamp),
+        rsvpResponseTs: nextResponseTs
+      };
+      nextPlayers[existingIdx] = updatedPlayer;
+      mergedPlayers.push(updatedPlayer);
+    } else if (nextPlayers.length < 100) {
+      changed = true;
+      const newPlayer: Player = {
+        id: guest.guestId,
+        name: fullName,
+        gender: '',
+        status: guest.status,
+        available: guest.status === 'in',
+        ...(guestPhones[0] ? { parentPhone: guestPhones[0] } : {}),
+        ...(guestPhones.length > 1 ? { parentPhones: guestPhones } : {}),
+        ...(nextNote ? { rsvpNote: nextNote } : {}),
+        rsvpUpdatedAtMs: eventTimestamp,
+        rsvpResponseTs: hasServerTs ? respTs : eventTimestamp
+      };
+      nextPlayers.push(newPlayer);
+      mergedPlayers.push(newPlayer);
+      events.push(
+        buildRsvpActivityItem({
+          teamId: team.id,
+          teamName: team.name,
+          playerId: newPlayer.id,
+          playerName: newPlayer.name,
+          prevStatus: 'pending',
+          prevWindow: undefined,
+          prevNote: undefined,
+          nextStatus: guest.status,
+          nextWindow: undefined,
+          nextNote,
+          pulledFromCourts: [],
+          timestamp: eventTimestamp
+        })
+      );
+    }
+  }
+
+  if (!changed) {
+    return { team, changed: false, mergedPlayers: [], events: [] };
+  }
+
+  const nextCourts =
+    removedFromAll.size > 0
+      ? team.courts.map((c) => ({
+          ...c,
+          slots: c.slots.map((sid) => (sid && removedFromAll.has(sid) ? '' : sid))
+        }))
+      : team.courts;
+
+  return {
+    team: { ...team, players: nextPlayers, courts: nextCourts },
+    changed: true,
+    mergedPlayers,
+    events
   };
 };
 
@@ -646,6 +905,69 @@ export async function submitParentRsvpResponse(
   return saved;
 }
 
+export async function submitGuestRsvpResponse(
+  pollId: string,
+  input: {
+    guestId?: string;
+    firstName: string;
+    lastName: string;
+    parentPhone: string;
+    status: 'in' | 'out';
+    note: string;
+  }
+): Promise<GuestRsvpResponse> {
+  if (!isValidRsvpPollToken(pollId)) {
+    throw new Error('Invalid RSVP link.');
+  }
+  const firstName = clampStr(input.firstName.trim(), MAX_GUEST_NAME_PART_LEN);
+  const lastName = clampStr(input.lastName.trim(), MAX_GUEST_NAME_PART_LEN);
+  const formattedPhone = formatPhoneInput(input.parentPhone.trim()).slice(0, 24);
+  if (!firstName || !lastName) {
+    throw new Error('Please enter both first and last name.');
+  }
+  if (formattedPhone.replace(/\D/g, '').length < 7) {
+    throw new Error('Please enter a valid parent phone number.');
+  }
+  const prevReceipt = readGuestRsvpReceipt(pollId);
+  const guestId =
+    input.guestId && isValidRsvpPollToken(input.guestId)
+      ? input.guestId
+      : prevReceipt?.guestId && isValidRsvpPollToken(prevReceipt.guestId)
+        ? prevReceipt.guestId
+        : generateGuestRsvpId();
+  const status: 'in' | 'out' = input.status === 'out' ? 'out' : 'in';
+  const note = clampStr(input.note.trim(), MAX_NOTE_LEN);
+  const updatedAtMs = Math.max(Date.now(), (prevReceipt?.updatedAtMs || 0) + 1);
+  const path = `rsvpPolls/${pollId}/guestResponses/${guestId}`;
+
+  try {
+    await setDoc(doc(db, 'rsvpPolls', pollId, 'guestResponses', guestId), {
+      guestId,
+      firstName,
+      lastName,
+      parentPhone: formattedPhone,
+      status,
+      note,
+      updatedAtMs,
+      updatedAt: serverTimestamp()
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  const saved: GuestRsvpResponse = {
+    guestId,
+    firstName,
+    lastName,
+    parentPhone: formattedPhone,
+    status,
+    note,
+    updatedAtMs
+  };
+  writeGuestRsvpReceipt(pollId, saved);
+  return saved;
+}
+
 export interface RsvpResponsesSnapshotMeta {
   liveChangedPlayerIds: Set<string>;
   hasPendingWrites: boolean;
@@ -656,17 +978,21 @@ export function subscribeToRsvpPollAndResponses(
   callbacks: {
     onPoll: (poll: RsvpPoll | null) => void;
     onResponses: (responses: RsvpResponse[], meta: RsvpResponsesSnapshotMeta) => void;
+    includeGuests?: boolean;
+    onGuestResponses?: (responses: GuestRsvpResponse[], meta: RsvpResponsesSnapshotMeta) => void;
     onError: (error: unknown) => void;
   }
 ): () => void {
   if (!isValidRsvpPollToken(pollId)) {
     callbacks.onPoll(null);
     callbacks.onResponses([], { liveChangedPlayerIds: new Set(), hasPendingWrites: false });
+    callbacks.onGuestResponses?.([], { liveChangedPlayerIds: new Set(), hasPendingWrites: false });
     return () => {};
   }
 
   const pollPath = `rsvpPolls/${pollId}`;
   const responsesPath = `rsvpPolls/${pollId}/responses`;
+  const guestsPath = `rsvpPolls/${pollId}/guestResponses`;
 
   const unsubPoll = onSnapshot(
     doc(db, 'rsvpPolls', pollId),
@@ -720,9 +1046,52 @@ export function subscribeToRsvpPollAndResponses(
     }
   );
 
+  let hasDeliveredInitialGuests = false;
+  const unsubGuests =
+    callbacks.includeGuests && callbacks.onGuestResponses
+      ? onSnapshot(
+          query(collection(db, 'rsvpPolls', pollId, 'guestResponses'), limit(100)),
+          (snap) => {
+            const list: GuestRsvpResponse[] = [];
+            snap.forEach((docSnap) => {
+              const parsed = parseGuestRsvpResponseDoc(
+                docSnap.id,
+                docSnap.data() as Record<string, unknown>
+              );
+              if (parsed) list.push(parsed);
+            });
+            const liveChangedGuestIds = new Set<string>();
+            if (hasDeliveredInitialGuests) {
+              snap.docChanges().forEach((change) => {
+                if (change.type === 'added' || change.type === 'modified') {
+                  const raw = change.doc.data() as Record<string, unknown>;
+                  const gid =
+                    typeof raw.guestId === 'string' && raw.guestId ? raw.guestId : change.doc.id;
+                  liveChangedGuestIds.add(gid);
+                  liveChangedGuestIds.add(change.doc.id);
+                }
+              });
+            }
+            hasDeliveredInitialGuests = true;
+            callbacks.onGuestResponses?.(list, {
+              liveChangedPlayerIds: liveChangedGuestIds,
+              hasPendingWrites: snap.metadata.hasPendingWrites
+            });
+          },
+          (error) => {
+            try {
+              handleFirestoreError(error, OperationType.LIST, guestsPath);
+            } catch (wrapped) {
+              callbacks.onError(wrapped);
+            }
+          }
+        )
+      : null;
+
   return () => {
     unsubPoll();
     unsubResponses();
+    unsubGuests?.();
   };
 }
 
@@ -745,6 +1114,37 @@ export const writeParentRsvpReceipt = (pollId: string, response: RsvpResponse): 
       `${RECEIPT_PREFIX}${pollId}:${response.playerId}`,
       JSON.stringify(response)
     );
+  } catch {
+    // Ignore storage errors on restricted mobile browsers
+  }
+};
+
+export const readGuestRsvpReceipt = (pollId: string): GuestRsvpResponse | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(`${GUEST_RECEIPT_PREFIX}${pollId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const gid = typeof parsed.guestId === 'string' ? parsed.guestId : '';
+    return parseGuestRsvpResponseDoc(gid, parsed);
+  } catch {
+    return null;
+  }
+};
+
+export const writeGuestRsvpReceipt = (pollId: string, response: GuestRsvpResponse): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(`${GUEST_RECEIPT_PREFIX}${pollId}`, JSON.stringify(response));
+  } catch {
+    // Ignore storage errors on restricted mobile browsers
+  }
+};
+
+export const clearGuestRsvpReceipt = (pollId: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(`${GUEST_RECEIPT_PREFIX}${pollId}`);
   } catch {
     // Ignore storage errors on restricted mobile browsers
   }
