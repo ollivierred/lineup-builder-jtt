@@ -44,7 +44,7 @@ import {
   LEGACY_DEFAULT_MATCHPLAY_AVAILABILITY_TEMPLATES,
   LEGACY_DEFAULT_MATCHPLAY_FOLLOWUP_TEMPLATES
 } from '../src/constants';
-import { parsePreselectedPlayerIds } from '../src/components/ParentRsvpPage';
+import { parsePreselectedPlayerIds, resolveMatchingPollPlayerIds } from '../src/components/ParentRsvpPage';
 import { CLUB_PRACTICE_TEAM_ID, normalizeState } from '../src/utils/storage';
 import { sanitizeStateForCloud } from '../src/utils/cloudSync';
 import { computeWorkspaceMetaSignature } from '../src/utils/syncSignatures';
@@ -53,9 +53,13 @@ import {
   buildCoachInviteUrl,
   buildRsvpPollPlayers,
   buildRsvpUrl,
+  computeRsvpPollMetaSignatureFromPoll,
+  computeRsvpPollMetaSignatureFromTeam,
+  computeRsvpPollPlayersSignature,
   extractCoachInviteIdFromUrl,
   generateRsvpPollToken,
-  isValidRsvpPollToken
+  isValidRsvpPollToken,
+  reconcileRsvpResponsesIntoTeam
 } from '../src/utils/rsvpSync';
 import { applyScheduledMatchToInfo, parseScheduleLines } from '../src/utils/scheduleHelpers';
 import {
@@ -63,12 +67,14 @@ import {
   assignSuggestedPracticePools,
   buildPracticePoolCourts,
   computePracticeScorecardStats,
+  describePracticePoolPlan,
   formatPracticeMatchplayMessage,
   formatPracticeRoundStamp,
   formatPracticeScheduleLine,
   getPlayerPracticeGroups,
   getPracticePoolByes,
-  getPracticeRoundTimes
+  getPracticeRoundTimes,
+  suggestPracticeGroupPlan
 } from '../src/utils/practicePools';
 
 const baseMatchInfo: MatchInfo = {
@@ -1858,6 +1864,223 @@ describe('practicePools (3-round matchplay)', () => {
     expect(siblingMsg).toContain('GROUP A — Court 1');
     expect(siblingMsg).toContain('──────────');
     expect(siblingMsg).toContain('GROUP B — Court 2');
+  });
+
+  it('enforces maxCourts in both Singles and Doubles and preserves manual group counts across format/court changes', () => {
+    // 17 IN in Singles with maxCourts = 4: 4 groups, capped at 4 simultaneous Singles courts (1 per group)
+    const singlesCappedPlan = suggestPracticeGroupPlan(17, {
+      defaultFormat: 'Singles',
+      maxCourts: 4,
+      targetGroupCount: 4
+    });
+    expect(singlesCappedPlan.effectiveGroups).toBe(4);
+    expect(singlesCappedPlan.courtsNeeded).toBe(4);
+    expect(singlesCappedPlan.rawCourtsNeeded).toBe(8);
+    expect(singlesCappedPlan.cappedByCourts).toBe(true);
+    expect(singlesCappedPlan.poolCourtCaps).toEqual([1, 1, 1, 1]);
+
+    // Changing from Doubles to Singles or adjusting maxCourts honors targetGroupCount cleanly
+    const players17 = Array.from({ length: 17 }, (_, i) =>
+      makePlayer(`p${i + 1}`, `Player ${i + 1}`, 'in')
+    );
+    const baseTeam = makePracticeTeam(players17);
+    const builtSingles = buildPracticePoolCourts(baseTeam, {
+      defaultFormat: 'Singles',
+      targetGroupCount: 4,
+      maxCourts: 4,
+      ignoreExistingCourtFormats: true
+    });
+    expect(builtSingles.poolNames).toHaveLength(4);
+    expect(builtSingles.courts.every((c) => c.type === 'Singles')).toBe(true);
+    for (const slot of ['1st Hr', '2nd Hr', '3rd Hr'] as const) {
+      const roundCourts = builtSingles.courts.filter((c) => c.timeSlot === slot);
+      expect(roundCourts).toHaveLength(4);
+      const uniquePlayers = new Set(roundCourts.flatMap((c) => c.slots));
+      expect(uniquePlayers.size).toBe(8);
+    }
+
+    // 17 IN in Doubles with maxCourts = 2 and manual 4 groups: rotates groups so simultaneous courts stay <= 2
+    const rotatedPlan = suggestPracticeGroupPlan(17, {
+      defaultFormat: 'Doubles',
+      maxCourts: 2,
+      targetGroupCount: 4
+    });
+    expect(rotatedPlan.courtsNeeded).toBe(2);
+    expect(rotatedPlan.groupsExceedCourts).toBe(true);
+    expect(rotatedPlan.cappedByCourts).toBe(true);
+
+    const builtRotated = buildPracticePoolCourts(baseTeam, {
+      defaultFormat: 'Doubles',
+      targetGroupCount: 4,
+      maxCourts: 2,
+      ignoreExistingCourtFormats: true
+    });
+    for (const slot of ['1st Hr', '2nd Hr', '3rd Hr'] as const) {
+      const roundCourts = builtRotated.courts.filter((c) => c.timeSlot === slot);
+      expect(roundCourts.length).toBeLessThanOrEqual(2);
+    }
+
+    // 6-player Doubles pool capped at 1 court plays 1 Doubles court per round (not 1D + 1S)
+    const players6 = Array.from({ length: 6 }, (_, i) => ({
+      ...makePlayer(`d${i + 1}`, `Doubles ${i + 1}`, 'in'),
+      practicePool: 'Group A'
+    }));
+    const builtCappedDoubles = buildPracticePoolCourts(makePracticeTeam(players6), {
+      defaultFormat: 'Doubles',
+      maxCourts: 1
+    });
+    expect(builtCappedDoubles.courts).toHaveLength(3);
+    expect(builtCappedDoubles.courts.every((c) => c.type === 'Doubles')).toBe(true);
+    expect(describePracticePoolPlan(6, 'Doubles', 3, 1)).toBe(
+      '1 Doubles court · 3 rounds · 2 rotating byes'
+    );
+    expect(describePracticePoolPlan(4, 'Singles', 3, 1)).toBe(
+      '1 Singles court · 3 rounds · 2 rotating byes'
+    );
+
+    // Rebuilding from scratch in Singles ignores stale empty Doubles courts on the team
+    const staleEmptyDoublesTeam: Team = {
+      ...makePracticeTeam(players17),
+      courts: [
+        {
+          id: 'stale-1',
+          type: 'Doubles',
+          label: 'Court 1 · Doubles',
+          timeSlot: '1st Hr',
+          slots: ['', '', '', ''],
+          oppNames: ['', ''],
+          ourScore: '',
+          oppScore: '',
+          ourTb: '',
+          oppTb: '',
+          showTb: false,
+          poolName: 'Group A'
+        }
+      ]
+    };
+    const rebuiltSingles = buildPracticePoolCourts(staleEmptyDoublesTeam, {
+      defaultFormat: 'Singles',
+      targetGroupCount: 4,
+      maxCourts: 4,
+      ignoreExistingCourtFormats: true
+    });
+    expect(rebuiltSingles.courts.length).toBeGreaterThan(0);
+    expect(rebuiltSingles.courts.every((c) => c.type === 'Singles')).toBe(true);
+  });
+
+  it('keeps RSVP links, poll signatures, preselection, and response sync working for players added after poll creation', () => {
+    const pollId = 'poll_added_after_123456';
+    const initialTeam = makeTeam({
+      id: 'team_rsvp_late',
+      rsvpPollId: pollId,
+      players: [
+        makePlayer('p1', 'Alex Morgan', 'pending'),
+        makePlayer('p2', 'Blake Chen', 'pending')
+      ]
+    });
+
+    const initialPollPlayers = buildRsvpPollPlayers(initialTeam);
+    const pollSnapshot = {
+      id: pollId,
+      ownerUid: 'coach-uid',
+      teamId: initialTeam.id,
+      teamName: initialTeam.name,
+      date: initialTeam.matchInfo.date,
+      opponent: initialTeam.matchInfo.opponent,
+      location: initialTeam.matchInfo.location,
+      homeAway: initialTeam.matchInfo.homeAway,
+      checkInTime: initialTeam.matchInfo.checkInTime,
+      doublesTime: initialTeam.matchInfo.doublesTime,
+      singlesTime: initialTeam.matchInfo.singlesTime,
+      isOpen: true,
+      players: initialPollPlayers.players,
+      playerIds: initialPollPlayers.playerIds,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000
+    };
+
+    // Baseline signatures between the live team and Firestore poll document match identically
+    expect(computeRsvpPollMetaSignatureFromTeam(pollId, initialTeam)).toBe(
+      computeRsvpPollMetaSignatureFromPoll(pollSnapshot)
+    );
+    const basePlayersSig = computeRsvpPollPlayersSignature(pollSnapshot.players);
+
+    // Editing a match text field changes the meta signature, but NOT the players signature
+    const editedLocationTeam: Team = {
+      ...initialTeam,
+      matchInfo: { ...initialTeam.matchInfo, location: 'Riverside Courts' }
+    };
+    expect(computeRsvpPollMetaSignatureFromTeam(pollId, editedLocationTeam)).not.toBe(
+      computeRsvpPollMetaSignatureFromPoll(pollSnapshot)
+    );
+    expect(
+      computeRsvpPollPlayersSignature(buildRsvpPollPlayers(editedLocationTeam).players)
+    ).toBe(basePlayersSig);
+
+    // Adding a new player AFTER poll creation (even with an unsanitized/legacy ID) changes both signatures
+    const addedPlayer = makePlayer('legacy/player 3!', 'Casey LateAdd', 'pending');
+    const teamAfterAdd: Team = {
+      ...initialTeam,
+      players: [...initialTeam.players, addedPlayer]
+    };
+    const updatedPollPlayers = buildRsvpPollPlayers(teamAfterAdd);
+    const sanitizedAddedId = updatedPollPlayers.players.find((p) => p.name === 'Casey LateAdd')!.id;
+    expect(updatedPollPlayers.playerIds).toContain(sanitizedAddedId);
+    expect(computeRsvpPollPlayersSignature(updatedPollPlayers.players)).not.toBe(basePlayersSig);
+    expect(computeRsvpPollMetaSignatureFromTeam(pollId, teamAfterAdd)).not.toBe(
+      computeRsvpPollMetaSignatureFromPoll(pollSnapshot)
+    );
+
+    // Personalized single & sibling links sanitize player IDs so they match poll.playerIds
+    const singleUrl = buildRsvpUrl(pollId, addedPlayer.id, 'https://example.com');
+    const singleParams = new URL(singleUrl).searchParams;
+    expect(singleParams.get('r')).toBe(pollId);
+    expect(singleParams.get('p')).toBe(sanitizedAddedId);
+
+    const familyUrl = buildRsvpUrl(pollId, ['p1', addedPlayer.id], 'https://example.com');
+    const familyParams = new URL(familyUrl).searchParams;
+    expect(familyParams.get('p')).toBe(`p1,${sanitizedAddedId}`);
+
+    // ParentRsvpPage resolves both sanitized and raw/unsanitized IDs cleanly without duplicates
+    expect(
+      resolveMatchingPollPlayerIds(
+        parsePreselectedPlayerIds(`p1,${addedPlayer.id},${sanitizedAddedId}`),
+        updatedPollPlayers.players
+      )
+    ).toEqual(['p1', sanitizedAddedId]);
+
+    // Incoming responses (and subsequent changes) for the late-added player reconcile cleanly
+    const firstResp = {
+      playerId: sanitizedAddedId,
+      status: 'in' as const,
+      availabilityWindow: '1st Hr' as const,
+      note: 'Can only play first hour',
+      updatedAtMs: 1_700_000_100_000,
+      serverUpdatedAtMs: 1_700_000_100_000
+    };
+    const afterFirst = reconcileRsvpResponsesIntoTeam(teamAfterAdd, [firstResp]);
+    expect(afterFirst.changed).toBe(true);
+    const casey1 = afterFirst.team.players.find((p) => p.id === addedPlayer.id)!;
+    expect(casey1.status).toBe('in');
+    expect(casey1.availabilityWindow).toBe('1st Hr');
+    expect(casey1.rsvpNote).toBe('Can only play first hour');
+    expect(casey1.rsvpResponseTs).toBe(1_700_000_100_000);
+
+    const changedResp = {
+      ...firstResp,
+      status: 'out' as const,
+      availabilityWindow: 'full' as const,
+      note: 'Schedule changed',
+      updatedAtMs: 1_700_000_200_000,
+      serverUpdatedAtMs: 1_700_000_200_000
+    };
+    const afterChange = reconcileRsvpResponsesIntoTeam(afterFirst.team, [changedResp]);
+    expect(afterChange.changed).toBe(true);
+    const casey2 = afterChange.team.players.find((p) => p.id === addedPlayer.id)!;
+    expect(casey2.status).toBe('out');
+    expect(casey2.available).toBe(false);
+    expect(casey2.rsvpNote).toBe('Schedule changed');
+    expect(casey2.rsvpResponseTs).toBe(1_700_000_200_000);
   });
 });
 

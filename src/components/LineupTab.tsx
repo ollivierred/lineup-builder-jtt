@@ -86,10 +86,13 @@ interface LineupTabProps {
   configureCourts: (config: CourtSetupConfig, options?: { autoFillAfter?: boolean }) => void;
   applyPracticePools?: (
     updatedPlayers: Player[],
-    poolFormats: Record<string, 'Doubles' | 'Singles'>
+    poolFormats: Record<string, 'Doubles' | 'Singles'>,
+    maxCourts?: number
   ) => void;
   clearPracticeLineup?: () => void;
   matchplayPreset?: MatchplayPreset;
+  matchplayTargetGroups?: number | null;
+  onChangeMatchplayTargetGroups?: (count: number | null) => void;
   onUpdateMatchplayPreset?: (patch: Partial<MatchplayPreset>) => void;
   onUpdateRoundCount?: (count: 1 | 2 | 3) => void;
   onOpenCheckIn?: () => void;
@@ -124,6 +127,8 @@ export function LineupTab({
   applyPracticePools,
   clearPracticeLineup,
   matchplayPreset,
+  matchplayTargetGroups: controlledMatchplayTargetGroups,
+  onChangeMatchplayTargetGroups,
   onUpdateMatchplayPreset,
   onUpdateRoundCount,
   onOpenCheckIn,
@@ -142,7 +147,12 @@ export function LineupTab({
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isMatchSetupOpen, setIsMatchSetupOpen] = useState(false);
   const [isPoolsModalOpen, setIsPoolsModalOpen] = useState(false);
-  const [matchplayTargetGroups, setMatchplayTargetGroups] = useState<number | null>(null);
+  const [localMatchplayTargetGroups, setLocalMatchplayTargetGroups] = useState<number | null>(null);
+  const matchplayTargetGroups =
+    controlledMatchplayTargetGroups !== undefined
+      ? controlledMatchplayTargetGroups
+      : localMatchplayTargetGroups;
+  const setMatchplayTargetGroups = onChangeMatchplayTargetGroups ?? setLocalMatchplayTargetGroups;
   const [dragState, setDragState] = useState<ActiveDragState | null>(null);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -388,13 +398,8 @@ export function LineupTab({
     setIsAddMenuOpen(false);
     setIsMatchSetupOpen(false);
     setIsPoolsModalOpen(false);
-    setMatchplayTargetGroups(null);
     cleanupDragRef.current();
   }, [activeTeam.id, setSwapSource, setOpenCourtMenuId]);
-
-  useEffect(() => {
-    setMatchplayTargetGroups(null);
-  }, [matchplayPreset?.maxCourts, matchplayPreset?.defaultFormat]);
 
   useEffect(() => {
     if (isLineupLocked) {
@@ -1453,7 +1458,9 @@ export function LineupTab({
           initialTargetGroupCount={matchplayTargetGroups}
           onPoolStyleChange={(poolStyle) => onUpdateMatchplayPreset?.({ poolStyle })}
           onTargetGroupCountChange={setMatchplayTargetGroups}
-          onApplyPools={applyPracticePools}
+          onApplyPools={(updatedPlayers, poolFormats) =>
+            applyPracticePools(updatedPlayers, poolFormats, activeMatchplayPreset.maxCourts ?? 0)
+          }
           onClose={() => setIsPoolsModalOpen(false)}
           isDarkMode={isDarkMode}
           theme={theme}

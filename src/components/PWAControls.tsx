@@ -12,13 +12,44 @@ interface PWAInstallButtonProps {
   hideWhenInstalled?: boolean;
 }
 
+interface DesktopPlatformInfo {
+  isAndroid: boolean;
+  isDesktop: boolean;
+  isMac: boolean;
+  isWindows: boolean;
+  isMacSafari: boolean;
+}
+
+function getDesktopPlatformInfo(isIOS: boolean): DesktopPlatformInfo {
+  if (typeof navigator === 'undefined') {
+    return {
+      isAndroid: false,
+      isDesktop: false,
+      isMac: false,
+      isWindows: false,
+      isMacSafari: false
+    };
+  }
+  const ua = navigator.userAgent || '';
+  const platform = navigator.platform || '';
+  const isAndroid = /android/i.test(ua);
+  const isDesktop = !isIOS && !isAndroid;
+  const isMac = isDesktop && (/mac/i.test(platform) || /macintosh|mac os x/i.test(ua));
+  const isWindows = isDesktop && (/win/i.test(platform) || /windows/i.test(ua));
+  const isMacSafari =
+    isMac && /safari/i.test(ua) && !/chrome|crios|chromium|edg|opr|firefox|fxios/i.test(ua);
+  return { isAndroid, isDesktop, isMac, isWindows, isMacSafari };
+}
+
 export function PWAInstalledFooter({ isDarkMode }: { isDarkMode: boolean }) {
-  const { isInstalled } = usePWAInstall();
+  const { isInstalled, isIOS } = usePWAInstall();
   const isOnline = useOnlineStatus();
 
   if (!isInstalled) {
     return null;
   }
+
+  const { isDesktop } = getDesktopPlatformInfo(isIOS);
 
   return (
     <div
@@ -29,7 +60,9 @@ export function PWAInstalledFooter({ isDarkMode }: { isDarkMode: boolean }) {
       <Check className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
       <span className="truncate">
         {isOnline
-          ? 'Installed on home screen · Offline ready'
+          ? isDesktop
+            ? 'Installed as desktop app · Offline ready'
+            : 'Installed on home screen · Offline ready'
           : 'Installed · Offline until reconnected'}
       </span>
     </div>
@@ -45,10 +78,51 @@ export function PWAInstallButton({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
   const [showGuide, setShowGuide] = useState(false);
+  const platformInfo = getDesktopPlatformInfo(isIOS);
 
   if (isInstalled) {
     if (hideWhenInstalled) {
       return null;
+    }
+
+    if (platformInfo.isDesktop) {
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => setShowGuide(true)}
+            className={`w-full min-h-[54px] px-4 py-3.5 flex items-center gap-3.5 text-left transition ${
+              isDarkMode
+                ? 'hover:bg-slate-800/60 active:bg-slate-800'
+                : 'hover:bg-slate-50 active:bg-slate-100/80'
+            }`}
+          >
+            <Check className="w-5 h-5 shrink-0 text-emerald-500" />
+            <div className="flex-1 min-w-0">
+              <div className="text-[15px] font-semibold truncate">App Installed</div>
+              <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                {isOnline
+                  ? 'Tap to pin shortcut to desktop, Dock, or taskbar'
+                  : 'Installed · Offline until reconnected'}
+              </div>
+            </div>
+            <ChevronRight
+              className={`w-4 h-4 shrink-0 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}
+            />
+          </button>
+
+          {showGuide && (
+            <InstallGuideModal
+              isIOS={isIOS}
+              isInstalled={true}
+              platformInfo={platformInfo}
+              theme={theme}
+              isDarkMode={isDarkMode}
+              onClose={() => setShowGuide(false)}
+            />
+          )}
+        </>
+      );
     }
 
     return (
@@ -101,10 +175,18 @@ export function PWAInstallButton({
         />
         <div className="flex-1 min-w-0">
           <div className="text-[15px] font-semibold truncate">
-            {isIOS ? 'Install on iPhone / iPad' : 'Install App'}
+            {isIOS
+              ? 'Install on iPhone / iPad'
+              : platformInfo.isMac
+                ? 'Install on Mac'
+                : platformInfo.isWindows
+                  ? 'Install on Windows'
+                  : 'Install App'}
           </div>
           <div className={`text-xs truncate ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-            Add to home screen for offline courtside access
+            {platformInfo.isDesktop
+              ? 'Install & keep on your desktop, Dock, or taskbar'
+              : 'Add to home screen for offline courtside access'}
           </div>
         </div>
         <ChevronRight
@@ -115,6 +197,8 @@ export function PWAInstallButton({
       {showGuide && (
         <InstallGuideModal
           isIOS={isIOS}
+          isInstalled={false}
+          platformInfo={platformInfo}
           theme={theme}
           isDarkMode={isDarkMode}
           onClose={() => setShowGuide(false)}
@@ -126,15 +210,23 @@ export function PWAInstallButton({
 
 interface InstallGuideModalProps {
   isIOS: boolean;
+  isInstalled: boolean;
+  platformInfo: DesktopPlatformInfo;
   theme: AppTheme;
   isDarkMode: boolean;
   onClose: () => void;
 }
 
-function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideModalProps) {
+function InstallGuideModal({
+  isIOS,
+  isInstalled,
+  platformInfo,
+  theme,
+  isDarkMode,
+  onClose
+}: InstallGuideModalProps) {
   const dialogRef = useDialogFocus(onClose);
-  const isAndroid =
-    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+  const { isAndroid, isDesktop, isMac, isWindows, isMacSafari } = platformInfo;
   const isEmbedded =
     typeof window !== 'undefined' && window.self !== window.top;
 
@@ -142,7 +234,21 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
     ? 'Install on iPhone / iPad'
     : isAndroid
       ? 'Install on Android'
-      : 'Install App';
+      : isMac
+        ? isInstalled
+          ? 'Keep on Your Mac'
+          : 'Install & Keep on Mac'
+        : isWindows
+          ? isInstalled
+            ? 'Keep on Your Desktop'
+            : 'Install & Keep on Windows'
+          : isInstalled
+            ? 'Keep on Your Desktop'
+            : 'Install on Desktop';
+
+  const subtitle = isDesktop
+    ? 'Desktop browsers install web apps to your app launcher instead of your Desktop automatically—pin it so it stays after you close the window.'
+    : 'Run full-screen and keep lineups working offline at the courts.';
 
   return (
     <div
@@ -167,8 +273,8 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
             <h3 id="pwa-install-title" className="text-base font-extrabold tracking-tight">
               {title}
             </h3>
-            <p className={`text-xs mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              Run full-screen and keep lineups working offline at the courts.
+            <p className={`text-xs mt-0.5 leading-relaxed ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              {subtitle}
             </p>
           </div>
           <button
@@ -193,7 +299,7 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
                 : 'bg-amber-50 border-amber-200 text-amber-900'
             }`}
           >
-            Open in Chrome or Safari (outside the preview) for one-tap install.
+            Open the live app link directly in Chrome, Edge, or Safari (outside the preview) to install permanently.
           </div>
         )}
 
@@ -274,17 +380,38 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
               </span>
             </li>
           </ol>
-        ) : (
+        ) : isMac ? (
           <ol className="space-y-2.5 text-sm">
+            {!isInstalled && (
+              <li className="flex items-start gap-2.5">
+                <span
+                  className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                  style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+                >
+                  1
+                </span>
+                <span>
+                  {isMacSafari ? (
+                    <>
+                      In Safari&apos;s top menu bar, click <strong>File → Add to Dock…</strong> (macOS Sonoma or later), then click <strong>Add</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Click the <strong>Install</strong> icon on the right side of the address bar (or browser menu → <strong>Cast, save, and share → Install Court Captain</strong>).
+                    </>
+                  )}
+                </span>
+              </li>
+            )}
             <li className="flex items-start gap-2.5">
               <span
                 className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
                 style={{ backgroundColor: theme.accent400, color: theme.accentText }}
               >
-                1
+                {isInstalled ? 1 : 2}
               </span>
               <span>
-                Look for the <strong>Install</strong> icon on the right side of your browser&apos;s address bar.
+                <strong>Keep in your Dock:</strong> While Court Captain is open, right-click its Dock icon and choose <strong>Options → Keep in Dock</strong>.
               </span>
             </li>
             <li className="flex items-start gap-2.5">
@@ -292,13 +419,94 @@ function InstallGuideModal({ isIOS, theme, isDarkMode, onClose }: InstallGuideMo
                 className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
                 style={{ backgroundColor: theme.accent400, color: theme.accentText }}
               >
-                2
+                {isInstalled ? 2 : 3}
               </span>
               <span>
-                Or open your browser menu and choose <strong>Install Court Captain</strong> / <strong>Add to Home Screen</strong>.
+                <strong>Add to your Desktop:</strong> Open Finder → <strong>Applications → {isMacSafari ? 'Court Captain' : 'Chrome Apps'}</strong> (or <strong>Edge Apps</strong>) and drag <strong>Court Captain</strong> onto your Desktop.
               </span>
             </li>
           </ol>
+        ) : isWindows ? (
+          <ol className="space-y-2.5 text-sm">
+            {!isInstalled && (
+              <li className="flex items-start gap-2.5">
+                <span
+                  className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                  style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+                >
+                  1
+                </span>
+                <span>
+                  Click the <strong>Install</strong> icon on the right side of your address bar (or open the browser menu → <strong>Install Court Captain</strong>).
+                </span>
+              </li>
+            )}
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                {isInstalled ? 1 : 2}
+              </span>
+              <span>
+                <strong>Pin to Taskbar:</strong> While Court Captain is open, right-click its icon in the Taskbar and select <strong>Pin to taskbar</strong>.
+              </span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                {isInstalled ? 2 : 3}
+              </span>
+              <span>
+                <strong>Create a Desktop icon:</strong> Open{' '}
+                <span className="font-mono text-xs font-bold">chrome://apps</span> (or{' '}
+                <span className="font-mono text-xs font-bold">edge://apps</span>), right-click{' '}
+                <strong>Court Captain</strong>, and choose <strong>Create shortcuts… → Desktop</strong>.
+              </span>
+            </li>
+          </ol>
+        ) : (
+          <ol className="space-y-2.5 text-sm">
+            {!isInstalled && (
+              <li className="flex items-start gap-2.5">
+                <span
+                  className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                  style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+                >
+                  1
+                </span>
+                <span>
+                  Click the <strong>Install</strong> icon in your browser&apos;s address bar or choose <strong>Install Court Captain</strong> from the browser menu.
+                </span>
+              </li>
+            )}
+            <li className="flex items-start gap-2.5">
+              <span
+                className="w-5 h-5 rounded-full text-xs font-black flex items-center justify-center shrink-0 mt-0.5"
+                style={{ backgroundColor: theme.accent400, color: theme.accentText }}
+              >
+                {isInstalled ? 1 : 2}
+              </span>
+              <span>
+                Right-click the open app icon in your taskbar/dock to <strong>Pin</strong> it, or open{' '}
+                <span className="font-mono text-xs font-bold">chrome://apps</span> to create a Desktop shortcut.
+              </span>
+            </li>
+          </ol>
+        )}
+
+        {isDesktop && (
+          <p
+            className={`rounded-xl border px-3 py-2 text-[11px] font-medium leading-snug ${
+              isDarkMode
+                ? 'bg-slate-800/70 border-slate-700/80 text-slate-300'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}
+          >
+            Install in your normal browser profile—Guest or Incognito windows remove installed web apps when closed.
+          </p>
         )}
 
         <button

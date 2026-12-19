@@ -85,6 +85,16 @@ export function MatchplayStagingView({
       ? matchplayPreset.preferredGroupSize
       : 4;
 
+  const suggestedPlan = useMemo(
+    () =>
+      suggestPracticeGroupPlan(inCount, {
+        defaultFormat,
+        preferredGroupSize,
+        maxCourts
+      }),
+    [inCount, defaultFormat, preferredGroupSize, maxCourts]
+  );
+
   const plan = useMemo(
     () =>
       suggestPracticeGroupPlan(inCount, {
@@ -118,14 +128,15 @@ export function MatchplayStagingView({
       });
     return Array.from(byPool.keys())
       .sort(comparePoolNames)
-      .map((name) => {
+      .map((name, idx) => {
         const members = byPool.get(name) || [];
         const fmt: MatchplayDefaultFormat = members.length <= 3 ? 'Singles' : defaultFormat;
+        const allocatedCourts = maxCourts > 0 ? plan.poolCourtCaps[idx] : undefined;
         return {
           name,
           members,
           format: fmt,
-          planLine: describePracticePoolPlan(members.length, fmt, roundCount)
+          planLine: describePracticePoolPlan(members.length, fmt, roundCount, allocatedCourts)
         };
       });
   }, [
@@ -133,6 +144,7 @@ export function MatchplayStagingView({
     hasGroupsSet,
     poolStyle,
     plan.effectiveGroups,
+    plan.poolCourtCaps,
     preferredGroupSize,
     maxCourts,
     defaultFormat,
@@ -243,7 +255,7 @@ export function MatchplayStagingView({
             <h3 className="text-sm sm:text-base font-black tracking-tight">Lineup Settings</h3>
             <p className={`text-xs font-medium mt-0.5 ${subtleText}`}>
               {hasEnoughPlayers
-                ? `Suggested for ${inCount} IN: ${plan.summary}`
+                ? `Suggested for ${inCount} IN: ${suggestedPlan.summary}`
                 : 'Group count suggestion updates automatically as players check IN.'}
             </p>
           </div>
@@ -357,18 +369,27 @@ export function MatchplayStagingView({
                 Max Courts
               </span>
               {maxCourts > 0 ? (
-                <button
-                  type="button"
-                  disabled={!isWorkspaceOwner}
-                  onClick={() => onUpdateMatchplayPreset?.({ maxCourts: 0 })}
-                  className={`text-[11px] font-extrabold underline underline-offset-2 transition hover:opacity-80 disabled:opacity-45 ${subtleText}`}
-                >
-                  No limit
-                </button>
+                <div className="flex items-center gap-2">
+                  {plan.cappedByCourts && (
+                    <span
+                      className={`text-[11px] font-extrabold ${
+                        isDarkMode ? 'text-amber-300' : 'text-amber-700'
+                      }`}
+                    >
+                      {plan.groupsExceedCourts ? 'Groups rotate' : `Capped at ${maxCourts}`}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!isWorkspaceOwner}
+                    onClick={() => onUpdateMatchplayPreset?.({ maxCourts: 0 })}
+                    className={`text-[11px] font-extrabold underline underline-offset-2 transition hover:opacity-80 disabled:opacity-45 ${subtleText}`}
+                  >
+                    No limit
+                  </button>
+                </div>
               ) : (
-                <span className={`text-[11px] font-bold ${subtleText}`}>
-                  {plan.cappedByCourts ? `Capped at ${maxCourts}` : 'No court cap'}
-                </span>
+                <span className={`text-[11px] font-bold ${subtleText}`}>No court cap</span>
               )}
             </div>
 
@@ -501,7 +522,8 @@ export function MatchplayStagingView({
               <h3 className="text-sm sm:text-base font-black tracking-tight">Planned Groups</h3>
               <p className={`text-xs font-medium mt-0.5 tabular-nums ${subtleText}`}>
                 {previewGroups.length} {previewGroups.length === 1 ? 'group' : 'groups'} ·{' '}
-                {plan.courtsNeeded} {plan.courtsNeeded === 1 ? 'court' : 'courts'} · {roundCount}{' '}
+                {plan.courtsNeeded} {plan.courtsNeeded === 1 ? 'court' : 'courts'}
+                {plan.groupsExceedCourts ? ' (groups rotate)' : ''} · {roundCount}{' '}
                 {roundCount === 1 ? 'round' : 'rounds'}
               </p>
             </div>

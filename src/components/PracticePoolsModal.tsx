@@ -90,7 +90,7 @@ export function PracticePoolsModal({
   const [poolFormats, setPoolFormats] = useState<Record<string, 'Doubles' | 'Singles'>>(() => {
     const map: Record<string, 'Doubles' | 'Singles'> = {};
     activeTeam.courts.forEach((c) => {
-      if (!c.poolName?.trim()) return;
+      if (!c.poolName?.trim() || !c.slots.some(Boolean)) return;
       const name = c.poolName.trim();
       if (!(name in map)) {
         map[name] = c.type === 'Singles' ? 'Singles' : 'Doubles';
@@ -163,13 +163,11 @@ export function PracticePoolsModal({
 
   const handleAutoGroup = (mode: MatchplayPoolStyle) => {
     setSelectedStyle(mode);
-    onPoolStyleChange?.(mode);
     regroupPlayers(mode, targetGroupCount);
   };
 
   const handleSetGroupCount = (nextCount: number | null) => {
     setTargetGroupCount(nextCount);
-    onTargetGroupCountChange?.(nextCount);
     regroupPlayers(selectedStyle, nextCount);
   };
 
@@ -495,6 +493,8 @@ export function PracticePoolsModal({
                       ? 'Singles'
                       : 'Doubles';
               });
+              onPoolStyleChange?.(selectedStyle);
+              onTargetGroupCountChange?.(targetGroupCount);
               onApplyPools(draftPlayers, resolvedFormats);
               onClose();
             }}

@@ -5,6 +5,7 @@ import { ACTIVE_WORKSPACE_KEY } from '../constants';
 import type { AppState } from '../types';
 import { clearAllScoreDrafts, readStorage, writeStorage } from '../utils/storage';
 import {
+  computeAllTeamSignatures,
   computeStateSignature,
   computeTeamSignature,
   computeWorkspaceMetaSignature,
@@ -60,6 +61,55 @@ interface UseCloudSyncParams {
   onSignedOut?: () => void;
 }
 
+interface UnsyncedCheckBaseline {
+  lastWorkspaceSig: string;
+  lastPushedRawWorkspaceSig: string;
+  lastTeamSigs: Map<string, string>;
+  lastPushedRawTeamSigs: Map<string, string>;
+  cloudTeamIds: Set<string>;
+}
+
+const hasUnsyncedLocalChanges = (
+  localState: AppState,
+  ownerFlag: boolean,
+  baseline: UnsyncedCheckBaseline
+): boolean => {
+  const localWsSig = computeWorkspaceMetaSignature(localState, ownerFlag);
+  if (
+    localWsSig !== baseline.lastWorkspaceSig &&
+    localWsSig !== baseline.lastPushedRawWorkspaceSig
+  ) {
+    return true;
+  }
+  for (let idx = 0; idx < localState.teams.length; idx++) {
+    const t = localState.teams[idx];
+    const sig = computeTeamSignature(t, idx);
+    if (
+      baseline.lastTeamSigs.get(t.id) !== sig &&
+      baseline.lastPushedRawTeamSigs.get(t.id) !== sig
+    ) {
+      return true;
+    }
+  }
+  if (localState.practiceSession) {
+    const pSig = computeTeamSignature(localState.practiceSession, 99);
+    if (
+      baseline.lastTeamSigs.get(localState.practiceSession.id) !== pSig &&
+      baseline.lastPushedRawTeamSigs.get(localState.practiceSession.id) !== pSig
+    ) {
+      return true;
+    }
+  }
+  if (ownerFlag) {
+    const localIds = new Set(localState.teams.map((t) => t.id));
+    if (localState.practiceSession) localIds.add(localState.practiceSession.id);
+    for (const cloudId of baseline.cloudTeamIds) {
+      if (!localIds.has(cloudId)) return true;
+    }
+  }
+  return false;
+};
+
 export function useCloudSync({
   appState,
   appStateRef,
@@ -84,6 +134,8 @@ export function useCloudSync({
   const editorEmailsRef = useRef<string[]>([]);
   const lastWorkspaceSigRef = useRef<string>('');
   const lastTeamSigsRef = useRef<Map<string, string>>(new Map());
+  const lastPushedRawWorkspaceSigRef = useRef<string>('');
+  const lastPushedRawTeamSigsRef = useRef<Map<string, string>>(new Map());
   const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isPushingToCloudRef = useRef(false);
   const pendingPushAfterFlightRef = useRef(false);
@@ -157,6 +209,8 @@ export function useCloudSync({
       editorEmailsRef.current = [];
       lastWorkspaceSigRef.current = '';
       lastTeamSigsRef.current = new Map();
+      lastPushedRawWorkspaceSigRef.current = '';
+      lastPushedRawTeamSigsRef.current = new Map();
       if (cloudSyncTimerRef.current) {
         clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = null;
@@ -185,6 +239,8 @@ export function useCloudSync({
     editorEmailsRef.current = [];
     lastWorkspaceSigRef.current = '';
     lastTeamSigsRef.current = new Map();
+    lastPushedRawWorkspaceSigRef.current = '';
+    lastPushedRawTeamSigsRef.current = new Map();
     setIsCloudBusy(true);
 
     (async () => {
@@ -218,6 +274,8 @@ export function useCloudSync({
         if (result.mode === 'uploaded') {
           lastWorkspaceSigRef.current = result.workspaceSig;
           lastTeamSigsRef.current = result.teamSigs;
+          lastPushedRawWorkspaceSigRef.current = result.workspaceSig;
+          lastPushedRawTeamSigsRef.current = new Map(result.teamSigs);
           if (computeStateSignature(result.sanitizedState) !== computeStateSignature(appStateRef.current)) {
             setAppState(result.sanitizedState);
           }
@@ -242,7 +300,16 @@ export function useCloudSync({
 
             if (
               hasHydratedFromCloud &&
-              (cloudSyncTimerRef.current !== null || isPushingToCloudRef.current)
+              (cloudSyncTimerRef.current !== null ||
+                isPushingToCloudRef.current ||
+                pendingPushAfterFlightRef.current ||
+                hasUnsyncedLocalChanges(appStateRef.current, targetIsOwner, {
+                  lastWorkspaceSig: lastWorkspaceSigRef.current,
+                  lastPushedRawWorkspaceSig: lastPushedRawWorkspaceSigRef.current,
+                  lastTeamSigs: lastTeamSigsRef.current,
+                  lastPushedRawTeamSigs: lastPushedRawTeamSigsRef.current,
+                  cloudTeamIds: cloudTeamIdsRef.current
+                }))
             ) {
               return;
             }
@@ -260,10 +327,13 @@ export function useCloudSync({
             const nextFullSig = computeStateSignature(mergedIncoming);
             const localFullSig = computeStateSignature(currentLocal);
 
-            lastWorkspaceSigRef.current = targetIsOwner
+            const syncedWsSig = targetIsOwner
               ? computeWorkspaceMetaSignature(mergedIncoming, true)
               : workspaceSig;
+            lastWorkspaceSigRef.current = syncedWsSig;
             lastTeamSigsRef.current = teamSigs;
+            lastPushedRawWorkspaceSigRef.current = syncedWsSig;
+            lastPushedRawTeamSigsRef.current = new Map(teamSigs);
 
             if (nextFullSig !== localFullSig) {
               clearAllScoreDrafts();
@@ -322,40 +392,17 @@ export function useCloudSync({
       return;
     }
 
-    const nextWorkspaceSig = computeWorkspaceMetaSignature(appState, isWorkspaceOwner);
-    let hasChanges = nextWorkspaceSig !== lastWorkspaceSigRef.current;
-
-    if (!hasChanges) {
-      for (let idx = 0; idx < appState.teams.length; idx++) {
-        const t = appState.teams[idx];
-        if (lastTeamSigsRef.current.get(t.id) !== computeTeamSignature(t, idx)) {
-          hasChanges = true;
-          break;
-        }
-      }
+    if (
+      !hasUnsyncedLocalChanges(appState, isWorkspaceOwner, {
+        lastWorkspaceSig: lastWorkspaceSigRef.current,
+        lastPushedRawWorkspaceSig: lastPushedRawWorkspaceSigRef.current,
+        lastTeamSigs: lastTeamSigsRef.current,
+        lastPushedRawTeamSigs: lastPushedRawTeamSigsRef.current,
+        cloudTeamIds: cloudTeamIdsRef.current
+      })
+    ) {
+      return;
     }
-
-    if (!hasChanges && appState.practiceSession) {
-      if (
-        lastTeamSigsRef.current.get(appState.practiceSession.id) !==
-        computeTeamSignature(appState.practiceSession, 99)
-      ) {
-        hasChanges = true;
-      }
-    }
-
-    if (!hasChanges && isWorkspaceOwner) {
-      const localIds = new Set(appState.teams.map((t) => t.id));
-      if (appState.practiceSession) localIds.add(appState.practiceSession.id);
-      for (const cloudId of cloudTeamIdsRef.current) {
-        if (!localIds.has(cloudId)) {
-          hasChanges = true;
-          break;
-        }
-      }
-    }
-
-    if (!hasChanges) return;
 
     if (cloudSyncTimerRef.current) {
       clearTimeout(cloudSyncTimerRef.current);
@@ -377,7 +424,10 @@ export function useCloudSync({
         const { pushStateToCloud } = await loadCloudSync();
         do {
           pendingPushAfterFlightRef.current = false;
-          const pushed = await pushStateToCloud(appStateRef.current, {
+          const rawState = appStateRef.current;
+          const rawWsSig = computeWorkspaceMetaSignature(rawState, targetIsOwner);
+          const rawTeamSigs = computeAllTeamSignatures(rawState.teams, rawState.practiceSession);
+          const pushed = await pushStateToCloud(rawState, {
             workspaceOwnerId: targetOwnerId,
             actorUid,
             isOwner: targetIsOwner,
@@ -391,6 +441,8 @@ export function useCloudSync({
           cloudTeamIdsRef.current = pushed.cloudTeamIds;
           lastWorkspaceSigRef.current = pushed.workspaceSig;
           lastTeamSigsRef.current = pushed.teamSigs;
+          lastPushedRawWorkspaceSigRef.current = rawWsSig;
+          lastPushedRawTeamSigsRef.current = rawTeamSigs;
         } while (pendingPushAfterFlightRef.current);
       } catch (err) {
         reportCloudError(err);
@@ -408,7 +460,10 @@ export function useCloudSync({
   const ensureWorkspaceExistsInCloud = async (forceAll = false) => {
     if (!cloudUser || !effectiveWorkspaceOwnerId || workspaceExistsRef.current) return;
     const { pushStateToCloud } = await loadCloudSync();
-    const pushed = await pushStateToCloud(appStateRef.current, {
+    const rawState = appStateRef.current;
+    const rawWsSig = computeWorkspaceMetaSignature(rawState, isWorkspaceOwner);
+    const rawTeamSigs = computeAllTeamSignatures(rawState.teams, rawState.practiceSession);
+    const pushed = await pushStateToCloud(rawState, {
       workspaceOwnerId: effectiveWorkspaceOwnerId,
       actorUid: cloudUser.uid,
       isOwner: isWorkspaceOwner,
@@ -423,6 +478,8 @@ export function useCloudSync({
     cloudTeamIdsRef.current = pushed.cloudTeamIds;
     lastWorkspaceSigRef.current = pushed.workspaceSig;
     lastTeamSigsRef.current = pushed.teamSigs;
+    lastPushedRawWorkspaceSigRef.current = rawWsSig;
+    lastPushedRawTeamSigsRef.current = rawTeamSigs;
   };
 
   const requestImmediateCloudPush = () => {

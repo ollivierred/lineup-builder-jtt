@@ -166,6 +166,7 @@ function AppShell() {
   const [exportMessageMode, setExportMessageMode] = useState<ExportMessageMode>('lineup');
   const [checkInTextMode, setCheckInTextMode] = useState<CheckInTextMode>('initial');
   const [openCourtMenuId, setOpenCourtMenuId] = useState<string | null>(null);
+  const [matchplayTargetGroups, setMatchplayTargetGroups] = useState<number | null>(null);
   const [swapSource, setSwapSource] = useState<SlotRef | null>(null);
   const [activeSlotPicker, setActiveSlotPicker] = useState<SlotRef | null>(null);
   const [activeScorecardCourtId, setActiveScorecardCourtId] = useState<string | null>(null);
@@ -518,6 +519,7 @@ function AppShell() {
       setActiveSlotPicker(null);
       setActiveScorecardCourtId(null);
       setOpenCourtMenuId(null);
+      setMatchplayTargetGroups(null);
     },
     onSignedOut: () => {
       setSyncAuth({ canSyncCloud: false, canBootstrapOwnWorkspace: false });
@@ -1385,8 +1387,13 @@ function AppShell() {
                   setActiveSlotPicker={setActiveSlotPicker}
                   smartAutoFillLineup={smartAutoFillLineup}
                   applyPracticePools={applyPracticePools}
-                  clearPracticeLineup={clearPracticeLineup}
+                  clearPracticeLineup={() => {
+                    clearPracticeLineup();
+                    setMatchplayTargetGroups(null);
+                  }}
                   matchplayPreset={appState.matchplayPreset || DEFAULT_MATCHPLAY_PRESET}
+                  matchplayTargetGroups={matchplayTargetGroups}
+                  onChangeMatchplayTargetGroups={setMatchplayTargetGroups}
                   onUpdateMatchplayPreset={updateMatchplayPreset}
                   onUpdateRoundCount={(count) => updateMatchInfo('roundCount', count)}
                   onOpenCheckIn={() => {

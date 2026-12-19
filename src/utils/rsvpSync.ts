@@ -106,7 +106,9 @@ export const buildRsvpUrl = (
   const cleanIds: string[] = [];
   const seen = new Set<string>();
   for (const raw of rawList) {
-    const clean = String(raw || '').trim();
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    const clean = sanitizeFirestoreId(trimmed, 'p');
     if (!clean || seen.has(clean)) continue;
     seen.add(clean);
     cleanIds.push(clean);
@@ -144,6 +146,51 @@ export const buildRsvpPollPlayers = (team: Team): { players: RsvpPollPlayer[]; p
   }
 
   return { players, playerIds };
+};
+
+export const computeRsvpPollPlayersSignature = (
+  players: ReadonlyArray<{ id: string; name: string }>
+): string => JSON.stringify(players.map((p) => ({ id: p.id, name: p.name })));
+
+export const computeRsvpPollMetaSignatureFromPoll = (poll: RsvpPoll): string =>
+  JSON.stringify({
+    pollId: poll.id,
+    teamName: clampStr(poll.teamName.trim(), 120) || 'My JTT Team',
+    date: clampStr(poll.date, 64),
+    opponent: clampStr(poll.opponent, 120),
+    location: clampStr(poll.location, 160),
+    homeAway: poll.homeAway === 'Away' ? 'Away' : 'Home',
+    checkInTime: clampStr(poll.checkInTime, 40),
+    doublesTime: clampStr(poll.doublesTime, 40),
+    singlesTime: clampStr(poll.singlesTime, 40),
+    startTime: typeof poll.startTime === 'string' ? clampStr(poll.startTime, 40) : '',
+    endTime: typeof poll.endTime === 'string' ? clampStr(poll.endTime, 40) : '',
+    roundCount:
+      poll.roundCount === 1 || poll.roundCount === 2 || poll.roundCount === 3
+        ? poll.roundCount
+        : null,
+    players: poll.players.map((p) => ({ id: p.id, name: p.name }))
+  });
+
+export const computeRsvpPollMetaSignatureFromTeam = (pollId: string, team: Team): string => {
+  const m = team.matchInfo;
+  const { players } = buildRsvpPollPlayers(team);
+  return JSON.stringify({
+    pollId,
+    teamName: clampStr(team.name.trim(), 120) || 'My JTT Team',
+    date: clampStr(m.date, 64),
+    opponent: clampStr(m.opponent, 120),
+    location: clampStr(m.location, 160),
+    homeAway: m.homeAway === 'Away' ? 'Away' : 'Home',
+    checkInTime: clampStr(m.checkInTime, 40),
+    doublesTime: clampStr(m.doublesTime, 40),
+    singlesTime: clampStr(m.singlesTime, 40),
+    startTime: typeof m.startTime === 'string' ? clampStr(m.startTime, 40) : '',
+    endTime: typeof m.endTime === 'string' ? clampStr(m.endTime, 40) : '',
+    roundCount:
+      m.roundCount === 1 || m.roundCount === 2 || m.roundCount === 3 ? m.roundCount : null,
+    players
+  });
 };
 
 const parseRsvpPollDoc = (pollId: string, raw: Record<string, unknown>): RsvpPoll => {

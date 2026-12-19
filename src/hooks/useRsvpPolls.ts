@@ -12,6 +12,9 @@ import {
 import {
   buildRsvpPollPlayers,
   buildRsvpUrl,
+  computeRsvpPollMetaSignatureFromPoll,
+  computeRsvpPollMetaSignatureFromTeam,
+  computeRsvpPollPlayersSignature,
   createRsvpPoll,
   reconcileRsvpResponsesIntoTeam,
   setRsvpPollOpenState,
@@ -70,7 +73,20 @@ export function useRsvpPolls({
     new Set(rsvpActivity.map((item) => item.id))
   );
   const lastRsvpMetaSigRef = useRef<string>('');
+  const lastRsvpPlayersSigRef = useRef<string>('');
   const rsvpMetaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rsvpRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rsvpMetaSyncInFlightRef = useRef<boolean>(false);
+  const pendingMetaSyncRef = useRef<{
+    pollId: string;
+    team: Team;
+    actorUid: string;
+    nextMetaSig: string;
+    nextPlayersSig: string;
+  } | null>(null);
+  const activeTeamRef = useRef<Team>(activeTeam);
+  activeTeamRef.current = activeTeam;
+  const [rsvpSyncRetryTick, setRsvpSyncRetryTick] = useState(0);
 
   const showToastRef = useRef(showToast);
   showToastRef.current = showToast;
@@ -94,6 +110,7 @@ export function useRsvpPolls({
       setActiveRsvpPoll(null);
       setActiveRsvpResponses([]);
       lastRsvpMetaSigRef.current = '';
+      lastRsvpPlayersSigRef.current = '';
       return;
     }
 
@@ -101,21 +118,8 @@ export function useRsvpPolls({
       onPoll: (poll) => {
         setActiveRsvpPoll(poll);
         if (poll) {
-          lastRsvpMetaSigRef.current = JSON.stringify({
-            pollId: poll.id,
-            teamName: poll.teamName,
-            date: poll.date,
-            opponent: poll.opponent,
-            location: poll.location,
-            homeAway: poll.homeAway,
-            checkInTime: poll.checkInTime,
-            doublesTime: poll.doublesTime,
-            singlesTime: poll.singlesTime,
-            startTime: poll.startTime || '',
-            endTime: poll.endTime || '',
-            roundCount: poll.roundCount ?? null,
-            players: poll.players
-          });
+          lastRsvpMetaSigRef.current = computeRsvpPollMetaSignatureFromPoll(poll);
+          lastRsvpPlayersSigRef.current = computeRsvpPollPlayersSignature(poll.players);
         }
       },
       onResponses: (responses, meta) => {
@@ -293,56 +297,121 @@ export function useRsvpPolls({
     });
   }, [cloudUser, activeTeam, activeTeamIdForRsvp, activeTeamRsvpPollId, activeRsvpResponses, setAppState]);
 
-  // Keep live RSVP poll match details & roster in sync when Head Coach edits them
+  // Keep live RSVP poll match details & roster in sync when Head Coach edits them.
+  // Roster changes (adding/removing/renaming players) sync immediately so newly added
+  // players' RSVP links work right away; text detail edits debounce briefly to avoid
+  // writing on every keystroke and flush on team switch or pagehide.
   const activeRsvpMetaSig = activeTeamRsvpPollId
-    ? JSON.stringify({
-        pollId: activeTeamRsvpPollId,
-        teamName: activeTeam.name.trim() || 'My JTT Team',
-        date: activeTeam.matchInfo.date,
-        opponent: activeTeam.matchInfo.opponent,
-        location: activeTeam.matchInfo.location,
-        homeAway: activeTeam.matchInfo.homeAway === 'Away' ? 'Away' : 'Home',
-        checkInTime: activeTeam.matchInfo.checkInTime,
-        doublesTime: activeTeam.matchInfo.doublesTime,
-        singlesTime: activeTeam.matchInfo.singlesTime,
-        startTime: activeTeam.matchInfo.startTime || '',
-        endTime: activeTeam.matchInfo.endTime || '',
-        roundCount: activeTeam.matchInfo.roundCount ?? null,
-        players: buildRsvpPollPlayers(activeTeam).players
-      })
+    ? computeRsvpPollMetaSignatureFromTeam(activeTeamRsvpPollId, activeTeam)
     : '';
+  const activeRsvpPlayersSig = activeTeamRsvpPollId
+    ? computeRsvpPollPlayersSignature(buildRsvpPollPlayers(activeTeam).players)
+    : '';
+  const activeRsvpPollId = activeRsvpPoll?.id || '';
+  const cloudUserUid = cloudUser?.uid || '';
+  const isCloudVerified = Boolean(cloudUser?.emailVerified);
+
+  const flushPendingRsvpMetaSync = () => {
+    if (rsvpMetaSyncInFlightRef.current) return;
+    const pending = pendingMetaSyncRef.current;
+    if (!pending) return;
+    pendingMetaSyncRef.current = null;
+    if (rsvpMetaTimerRef.current) {
+      clearTimeout(rsvpMetaTimerRef.current);
+      rsvpMetaTimerRef.current = null;
+    }
+    if (rsvpRetryTimerRef.current) {
+      clearTimeout(rsvpRetryTimerRef.current);
+      rsvpRetryTimerRef.current = null;
+    }
+    rsvpMetaSyncInFlightRef.current = true;
+    void syncRsvpPollMetadata(pending.pollId, pending.team, pending.actorUid)
+      .then(() => {
+        if (activeTeamRef.current.rsvpPollId === pending.pollId) {
+          lastRsvpMetaSigRef.current = pending.nextMetaSig;
+          lastRsvpPlayersSigRef.current = pending.nextPlayersSig;
+        }
+      })
+      .catch(() => {
+        // Schedule automatic retry so transient network drops never leave newly added players unsynced
+        if (activeTeamRef.current.rsvpPollId === pending.pollId && !rsvpRetryTimerRef.current) {
+          rsvpRetryTimerRef.current = setTimeout(() => {
+            rsvpRetryTimerRef.current = null;
+            setRsvpSyncRetryTick((n) => n + 1);
+          }, 4000);
+        }
+      })
+      .finally(() => {
+        rsvpMetaSyncInFlightRef.current = false;
+        if (pendingMetaSyncRef.current && !rsvpMetaTimerRef.current) {
+          flushPendingRsvpMetaSyncRef.current();
+        }
+      });
+  };
+
+  const flushPendingRsvpMetaSyncRef = useRef(flushPendingRsvpMetaSync);
+  flushPendingRsvpMetaSyncRef.current = flushPendingRsvpMetaSync;
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setRsvpSyncRetryTick((n) => n + 1);
+    };
+    const handlePageHide = () => {
+      flushPendingRsvpMetaSyncRef.current();
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pagehide', handlePageHide);
+      if (rsvpRetryTimerRef.current) {
+        clearTimeout(rsvpRetryTimerRef.current);
+        rsvpRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (
-      !cloudUser ||
-      !cloudUser.emailVerified ||
+      !cloudUserUid ||
+      !isCloudVerified ||
       !activeTeamRsvpPollId ||
-      !activeRsvpPoll ||
-      activeRsvpPoll.id !== activeTeamRsvpPollId ||
+      activeRsvpPollId !== activeTeamRsvpPollId ||
       !isWorkspaceOwner
     ) {
+      // If we switched away from a team that had a pending poll sync, flush it before clearing
+      if (pendingMetaSyncRef.current && pendingMetaSyncRef.current.pollId !== activeTeamRsvpPollId) {
+        flushPendingRsvpMetaSyncRef.current();
+      }
       return;
     }
-    if (!activeRsvpMetaSig || activeRsvpMetaSig === lastRsvpMetaSigRef.current) return;
+    if (!activeRsvpMetaSig || activeRsvpMetaSig === lastRsvpMetaSigRef.current) {
+      pendingMetaSyncRef.current = null;
+      return;
+    }
+
+    const rosterChanged = activeRsvpPlayersSig !== lastRsvpPlayersSigRef.current;
+    pendingMetaSyncRef.current = {
+      pollId: activeTeamRsvpPollId,
+      team: activeTeamRef.current,
+      actorUid: cloudUserUid,
+      nextMetaSig: activeRsvpMetaSig,
+      nextPlayersSig: activeRsvpPlayersSig
+    };
 
     if (rsvpMetaTimerRef.current) {
       clearTimeout(rsvpMetaTimerRef.current);
+      rsvpMetaTimerRef.current = null;
     }
 
-    const pollId = activeTeamRsvpPollId;
-    const teamSnapshot = activeTeam;
-    const actorUid = cloudUser.uid;
-    const nextSig = activeRsvpMetaSig;
+    if (rosterChanged) {
+      flushPendingRsvpMetaSyncRef.current();
+      return;
+    }
 
     rsvpMetaTimerRef.current = setTimeout(() => {
       rsvpMetaTimerRef.current = null;
-      void syncRsvpPollMetadata(pollId, teamSnapshot, actorUid)
-        .then(() => {
-          lastRsvpMetaSigRef.current = nextSig;
-        })
-        .catch(() => {
-          // Silent retry on next edit
-        });
+      flushPendingRsvpMetaSyncRef.current();
     }, 1200);
 
     return () => {
@@ -353,11 +422,13 @@ export function useRsvpPolls({
     };
   }, [
     activeRsvpMetaSig,
-    activeRsvpPoll,
-    activeTeam,
+    activeRsvpPlayersSig,
+    activeRsvpPollId,
     activeTeamRsvpPollId,
-    cloudUser,
-    isWorkspaceOwner
+    cloudUserUid,
+    isCloudVerified,
+    isWorkspaceOwner,
+    rsvpSyncRetryTick
   ]);
 
   const handleCreateRsvpLink = async () => {
@@ -393,6 +464,8 @@ export function useRsvpPolls({
           };
         })
       }));
+      lastRsvpMetaSigRef.current = computeRsvpPollMetaSignatureFromPoll(poll);
+      lastRsvpPlayersSigRef.current = computeRsvpPollPlayersSignature(poll.players);
       setActiveRsvpPoll(poll);
       setActiveRsvpResponses([]);
       const url = buildRsvpUrl(poll.id);
@@ -426,6 +499,7 @@ export function useRsvpPolls({
 
   const handleCopyRsvpLink = () => {
     if (!activeTeam.rsvpPollId) return;
+    flushPendingRsvpMetaSync();
     const url = buildRsvpUrl(activeTeam.rsvpPollId);
     if (url) void copyPlainText(url, 'Parent RSVP link');
   };

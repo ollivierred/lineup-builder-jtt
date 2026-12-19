@@ -12,8 +12,8 @@ import {
   readParentRsvpReceipt,
   submitParentRsvpResponse
 } from '../utils/rsvpSync';
-import { CLUB_PRACTICE_TEAM_ID } from '../utils/storage';
-import { Calendar, Check, ChevronRight, Clock, Lock, MessageSquare, Search, TennisBall, X } from './Icons';
+import { CLUB_PRACTICE_TEAM_ID, sanitizeFirestoreId } from '../utils/storage';
+import { Calendar, Check, ChevronRight, Clock, Lock, MessageSquare, RotateCcw, Search, TennisBall, X } from './Icons';
 import { InlineMeta } from './InlineMeta';
 
 interface ParentRsvpPageProps {
@@ -53,6 +53,23 @@ export const parsePreselectedPlayerIds = (raw?: string): string[] => {
   return out;
 };
 
+export const resolveMatchingPollPlayerIds = (
+  requestedIds: string[],
+  players: RsvpPoll['players']
+): string[] => {
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  requestedIds.forEach((rawId) => {
+    const sanitized = sanitizeFirestoreId(rawId, 'p');
+    const match = players.find((p) => p.id === rawId || p.id === sanitized);
+    if (match && !seen.has(match.id)) {
+      seen.add(match.id);
+      valid.push(match.id);
+    }
+  });
+  return valid;
+};
+
 export function ParentRsvpPage({
   pollId,
   preselectedPlayerId = '',
@@ -80,6 +97,8 @@ export function ParentRsvpPage({
   const [submitError, setSubmitError] = useState('');
   const [receiptVersion, setReceiptVersion] = useState(0);
   const [playerSearch, setPlayerSearch] = useState('');
+  const [isRefreshingRoster, setIsRefreshingRoster] = useState(false);
+  const [preselectRefreshTick, setPreselectRefreshTick] = useState(0);
 
   useEffect(() => {
     if (previewPoll) {
@@ -173,13 +192,49 @@ export function ParentRsvpPage({
   );
 
   const initializedPreselectKeyRef = useRef<string>('');
+  const autoRefreshedPreselectRef = useRef<string>('');
+
+  const refreshPollFromServer = useCallback(async () => {
+    if (isPreview || !pollId || !isValidRsvpPollToken(pollId)) return null;
+    setIsRefreshingRoster(true);
+    try {
+      const fresh = await fetchRsvpPollPublic(pollId);
+      if (fresh) {
+        setPoll(fresh);
+        setLoadError('');
+      }
+      return fresh;
+    } catch {
+      return null;
+    } finally {
+      setIsRefreshingRoster(false);
+    }
+  }, [isPreview, pollId]);
 
   useEffect(() => {
     if (!poll || !preselectedPlayerId) return;
     const key = `${poll.id}:${preselectedPlayerId}`;
     if (initializedPreselectKeyRef.current === key) return;
     const requestedIds = parsePreselectedPlayerIds(preselectedPlayerId);
-    const validIds = requestedIds.filter((id) => poll.players.some((p) => p.id === id));
+    const validIds = resolveMatchingPollPlayerIds(requestedIds, poll.players);
+
+    // If a personalized link points to a player just added by the coach,
+    // re-fetch once from the server in case the poll roster update was still in flight.
+    if (
+      !isPreview &&
+      requestedIds.length > 0 &&
+      validIds.length < requestedIds.length &&
+      autoRefreshedPreselectRef.current !== key
+    ) {
+      autoRefreshedPreselectRef.current = key;
+      const timer = setTimeout(() => {
+        void refreshPollFromServer().finally(() => {
+          setPreselectRefreshTick((n) => n + 1);
+        });
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+
     if (validIds.length >= 2) {
       initializedPreselectKeyRef.current = key;
       initFamilyMode(validIds, poll.id);
@@ -187,7 +242,15 @@ export function ParentRsvpPage({
       initializedPreselectKeyRef.current = key;
       selectPlayer(validIds[0], poll.id);
     }
-  }, [poll, preselectedPlayerId, initFamilyMode, selectPlayer]);
+  }, [
+    poll,
+    preselectedPlayerId,
+    isPreview,
+    preselectRefreshTick,
+    initFamilyMode,
+    selectPlayer,
+    refreshPollFromServer
+  ]);
 
   const selectedPlayer = poll?.players.find((p) => p.id === selectedPlayerId) || null;
   const familyPlayers = poll
@@ -1066,6 +1129,24 @@ export function ParentRsvpPage({
                         </button>
                       );
                     })}
+                  </div>
+                )}
+
+                {!isPreview && (
+                  <div className="pt-1 flex justify-center">
+                    <button
+                      type="button"
+                      disabled={isRefreshingRoster}
+                      onClick={() => void refreshPollFromServer()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-50 transition"
+                    >
+                      <RotateCcw className={`w-3.5 h-3.5 ${isRefreshingRoster ? 'animate-spin' : ''}`} />
+                      <span>
+                        {isRefreshingRoster
+                          ? 'Checking for newly added players…'
+                          : "Don't see your player? Refresh roster"}
+                      </span>
+                    </button>
                   </div>
                 )}
               </div>

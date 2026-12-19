@@ -582,7 +582,8 @@ export function useLineupMatchActions({
         targetGroupCount: practiceOptions?.targetGroupCount,
         preferredGroupSize: practiceOptions?.preferredGroupSize,
         maxCourts: practiceOptions?.maxCourts,
-        shuffleWithinPools
+        shuffleWithinPools,
+        ignoreExistingCourtFormats: Boolean(practiceOptions?.rebuildFromScratch)
       });
       updateActiveTeam((t) => ({
         ...t,
@@ -687,7 +688,8 @@ export function useLineupMatchActions({
 
   const applyPracticePools = (
     updatedPlayers: Team['players'],
-    poolFormats: Record<string, 'Doubles' | 'Singles'>
+    poolFormats: Record<string, 'Doubles' | 'Singles'>,
+    maxCourts?: number
   ) => {
     if (activeTeam.matchInfo.lineupLocked) {
       return showToast('Lineup is locked — tap Edit to update groups');
@@ -695,6 +697,7 @@ export function useLineupMatchActions({
     const built = buildPracticePoolCourts(activeTeam, {
       playersOverride: updatedPlayers,
       poolFormats,
+      maxCourts,
       shuffleWithinPools: false
     });
     setSwapSource(null);

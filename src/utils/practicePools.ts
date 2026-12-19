@@ -409,19 +409,81 @@ export function estimateCourtsForGroupSize(count: number, format: 'Doubles' | 'S
   return doubles + singles;
 }
 
+export function allocatePoolCourtCaps(
+  naturalCourtsPerPool: number[],
+  maxCourts: number
+): number[] {
+  if (maxCourts <= 0 || naturalCourtsPerPool.length === 0) {
+    return [...naturalCourtsPerPool];
+  }
+  const totalNatural = naturalCourtsPerPool.reduce((sum, n) => sum + n, 0);
+  if (totalNatural <= maxCourts) {
+    return [...naturalCourtsPerPool];
+  }
+
+  const caps: number[] = naturalCourtsPerPool.map((nat) => (nat > 0 ? 1 : 0));
+  let allocated = caps.reduce((sum, n) => sum + n, 0);
+  if (allocated >= maxCourts) {
+    return caps;
+  }
+
+  while (allocated < maxCourts) {
+    let bestIdx = -1;
+    let bestDeficit = 0;
+    for (let i = 0; i < naturalCourtsPerPool.length; i++) {
+      const deficit = naturalCourtsPerPool[i] - caps[i];
+      if (deficit > bestDeficit) {
+        bestDeficit = deficit;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) break;
+    caps[bestIdx] += 1;
+    allocated += 1;
+  }
+
+  return caps;
+}
+
 export function describePracticePoolPlan(
   count: number,
   format: 'Doubles' | 'Singles',
-  roundCount = 3
+  roundCount = 3,
+  allocatedCourts?: number
 ): string {
   const roundLabel = `${roundCount} ${roundCount === 1 ? 'round' : 'rounds'}`;
   if (count < 2) return 'Need at least 2 players';
+  const naturalCourts = estimateCourtsForGroupSize(count, format);
+  const effectiveCourts =
+    typeof allocatedCourts === 'number' && allocatedCourts > 0
+      ? Math.min(allocatedCourts, naturalCourts)
+      : naturalCourts;
+
   if (format === 'Singles' || count <= 3) {
+    if (effectiveCourts < naturalCourts) {
+      const byes = Math.max(0, count - effectiveCourts * 2);
+      const byeLabel = byes === 1 ? '1 rotating bye' : `${byes} rotating byes`;
+      return `${effectiveCourts} Singles ${effectiveCourts === 1 ? 'court' : 'courts'} · ${roundLabel} · ${byeLabel}`;
+    }
     if (count === 4) return `2 Singles courts · ${roundLabel} · 0 sit-outs`;
     if (count === 3) return `1 Singles court · ${roundLabel} round-robin`;
     if (count === 2) return `1 Singles court · ${roundLabel}`;
     const courts = Math.floor(count / 2);
     return `${courts} Singles ${courts === 1 ? 'court' : 'courts'} · ${roundLabel}`;
+  }
+  if (effectiveCourts < naturalCourts) {
+    const doublesCourts = Math.min(effectiveCourts, Math.floor(count / 4));
+    const singlesCourts =
+      doublesCourts < effectiveCourts && count - doublesCourts * 4 >= 2 ? 1 : 0;
+    const playing = doublesCourts * 4 + singlesCourts * 2;
+    const byes = Math.max(0, count - playing);
+    const byeLabel =
+      byes === 0 ? '0 sit-outs' : byes === 1 ? '1 rotating bye' : `${byes} rotating byes`;
+    const courtLabel =
+      singlesCourts > 0
+        ? `${doublesCourts}D + ${singlesCourts}S`
+        : `${doublesCourts} Doubles ${doublesCourts === 1 ? 'court' : 'courts'}`;
+    return `${courtLabel} · ${roundLabel} · ${byeLabel}`;
   }
   if (count === 4) {
     return roundCount > 1
@@ -448,8 +510,11 @@ export interface PracticeGroupSuggestion {
   suggestedGroups: number;
   effectiveGroups: number;
   courtsNeeded: number;
+  rawCourtsNeeded: number;
   groupSizes: number[];
+  poolCourtCaps: number[];
   cappedByCourts: boolean;
+  groupsExceedCourts: boolean;
   summary: string;
 }
 
@@ -476,8 +541,11 @@ export function suggestPracticeGroupPlan(
       suggestedGroups: 0,
       effectiveGroups: 0,
       courtsNeeded: 0,
+      rawCourtsNeeded: 0,
       groupSizes: [],
+      poolCourtCaps: [],
       cappedByCourts: false,
+      groupsExceedCourts: false,
       summary: 'Need at least 2 players IN'
     };
   }
@@ -488,15 +556,11 @@ export function suggestPracticeGroupPlan(
       ? splitCountIntoPodSizes(inCount).length
       : Math.max(1, Math.min(maxPlayableGroups, Math.round(inCount / prefSize)));
 
-  let cappedByCourts = false;
+  let suggestedCappedGroups = false;
   let suggestedGroups = rawSuggested;
-  if (maxCourts > 0) {
-    const courtGroupCap =
-      format === 'Singles' && prefSize >= 4 ? Math.max(1, Math.floor(maxCourts / 2)) : maxCourts;
-    if (suggestedGroups > courtGroupCap) {
-      suggestedGroups = Math.max(1, Math.min(maxPlayableGroups, courtGroupCap));
-      cappedByCourts = true;
-    }
+  if (maxCourts > 0 && suggestedGroups > maxCourts) {
+    suggestedGroups = Math.max(1, Math.min(maxPlayableGroups, maxCourts));
+    suggestedCappedGroups = true;
   }
 
   const hasManualOverride =
@@ -506,14 +570,19 @@ export function suggestPracticeGroupPlan(
     : suggestedGroups;
 
   const groupSizes =
-    !hasManualOverride && !cappedByCourts && prefSize === 4
+    !hasManualOverride && !suggestedCappedGroups && prefSize === 4
       ? splitCountIntoPodSizes(inCount)
       : splitCountIntoExactGroups(inCount, effectiveGroups);
 
-  const courtsNeeded = groupSizes.reduce(
-    (sum, sz) => sum + estimateCourtsForGroupSize(sz, format),
-    0
-  );
+  const naturalCourtsPerPool = groupSizes.map((sz) => estimateCourtsForGroupSize(sz, format));
+  const rawCourtsNeeded = naturalCourtsPerPool.reduce((sum, n) => sum + n, 0);
+  const poolCourtCaps = allocatePoolCourtCaps(naturalCourtsPerPool, maxCourts);
+  const groupsExceedCourts = maxCourts > 0 && effectiveGroups > maxCourts;
+  const courtsNeeded =
+    maxCourts > 0 ? Math.min(rawCourtsNeeded, maxCourts) : rawCourtsNeeded;
+  const cappedByCourts =
+    maxCourts > 0 &&
+    (rawCourtsNeeded > maxCourts || (!hasManualOverride && suggestedCappedGroups));
 
   const uniqueSizes = Array.from(new Set(groupSizes));
   const sizeDesc =
@@ -531,8 +600,11 @@ export function suggestPracticeGroupPlan(
     suggestedGroups,
     effectiveGroups,
     courtsNeeded,
+    rawCourtsNeeded,
     groupSizes,
-    cappedByCourts: !hasManualOverride && cappedByCourts,
+    poolCourtCaps,
+    cappedByCourts,
+    groupsExceedCourts,
     summary
   };
 }
@@ -689,12 +761,20 @@ interface RoundMatchSpec {
 
 function generatePoolRoundSchedule(
   playerIds: string[],
-  preferredFormat: 'Doubles' | 'Singles'
+  preferredFormat: 'Doubles' | 'Singles',
+  maxPoolCourts?: number
 ): { rounds: [RoundMatchSpec[], RoundMatchSpec[], RoundMatchSpec[]]; courtsNeeded: number } {
   const n = playerIds.length;
   if (n < 2) {
     return { rounds: [[], [], []], courtsNeeded: 0 };
   }
+
+  const naturalCourts = estimateCourtsForGroupSize(n, preferredFormat);
+  const courtCap =
+    typeof maxPoolCourts === 'number' && maxPoolCourts > 0
+      ? Math.min(Math.round(maxPoolCourts), naturalCourts)
+      : naturalCourts;
+  const pairKey = (x: string, y: string) => (x < y ? `${x}::${y}` : `${y}::${x}`);
 
   // Singles-only pools (2, 3, 4, or 5+ players)
   if (preferredFormat === 'Singles' || n <= 3) {
@@ -718,6 +798,40 @@ function generatePoolRoundSchedule(
           [{ type: 'Singles', slots: [a, c], courtOffset: 0 }],
           [{ type: 'Singles', slots: [b, c], courtOffset: 0 }]
         ]
+      };
+    }
+    if (courtCap < naturalCourts) {
+      // Capped Singles rotation: schedule at most `courtCap` simultaneous matches per round
+      // with fair play-count balancing and minimal repeat opponents across all 3 rounds.
+      const playedCount = new Map<string, number>();
+      const opponentHistory = new Set<string>();
+      playerIds.forEach((id) => playedCount.set(id, 0));
+
+      const rounds: RoundMatchSpec[][] = [];
+      for (let r = 0; r < 3; r++) {
+        const rotated = playerIds.map((_, idx) => playerIds[(idx + r) % n]);
+        rotated.sort((x, y) => (playedCount.get(x) || 0) - (playedCount.get(y) || 0));
+        const active = rotated.slice(0, courtCap * 2);
+        const remaining = [...active];
+        const matches: RoundMatchSpec[] = [];
+        let offset = 0;
+
+        while (remaining.length >= 2 && offset < courtCap) {
+          const p0 = remaining.shift()!;
+          let oppIdx = remaining.findIndex((cand) => !opponentHistory.has(pairKey(p0, cand)));
+          if (oppIdx < 0) oppIdx = 0;
+          const p1 = remaining.splice(oppIdx, 1)[0];
+          opponentHistory.add(pairKey(p0, p1));
+          playedCount.set(p0, (playedCount.get(p0) || 0) + 1);
+          playedCount.set(p1, (playedCount.get(p1) || 0) + 1);
+          matches.push({ type: 'Singles', slots: [p0, p1], courtOffset: offset++ });
+        }
+        rounds.push(matches);
+      }
+
+      return {
+        courtsNeeded: courtCap,
+        rounds: rounds as [RoundMatchSpec[], RoundMatchSpec[], RoundMatchSpec[]]
       };
     }
     if (n === 4) {
@@ -791,8 +905,8 @@ function generatePoolRoundSchedule(
     };
   }
 
-  // Exact 6-player Pool: 1 Doubles + 1 Singles per round -> ALL 6 play all 3 rounds (2D + 1S, 0 sit-outs, 0 repeat partners/singles!)
-  if (n === 6) {
+  // Exact 6-player Pool (uncapped): 1 Doubles + 1 Singles per round -> ALL 6 play all 3 rounds
+  if (n === 6 && courtCap >= 2) {
     const [a, b, c, d, e, f] = playerIds;
     return {
       courtsNeeded: 2,
@@ -813,15 +927,13 @@ function generatePoolRoundSchedule(
     };
   }
 
-  // 7+ players in one pool: pack Doubles courts + optional Singles court, rotating order across 3 rounds
-  const doublesPerRound = Math.floor(n / 4);
-  const hasSinglesCourt = n % 4 >= 2;
+  // 6 (capped) or 7+ players in one pool: pack Doubles courts (up to courtCap) + optional Singles court
+  const doublesPerRound = Math.min(courtCap, Math.floor(n / 4));
+  const hasSinglesCourt = doublesPerRound < courtCap && n - doublesPerRound * 4 >= 2;
   const courtsNeeded = doublesPerRound + (hasSinglesCourt ? 1 : 0);
   const partnerHistory = new Set<string>();
   const playedCount = new Map<string, number>();
   playerIds.forEach((id) => playedCount.set(id, 0));
-
-  const pairKey = (x: string, y: string) => (x < y ? `${x}::${y}` : `${y}::${x}`);
 
   const rounds: RoundMatchSpec[][] = [];
   for (let r = 0; r < 3; r++) {
@@ -881,6 +993,7 @@ export interface BuildPracticePoolsOptions {
   preferredGroupSize?: number;
   maxCourts?: number;
   shuffleWithinPools?: boolean;
+  ignoreExistingCourtFormats?: boolean;
   round3TimeOverride?: string;
 }
 
@@ -970,6 +1083,10 @@ export const buildPracticePoolCourts = (
   // Detect existing format per pool if not explicitly passed
   const inferredFormats: Record<string, 'Doubles' | 'Singles'> = {};
   poolNames.forEach((poolName) => {
+    if (options.ignoreExistingCourtFormats) {
+      inferredFormats[poolName] = fallbackFormat;
+      return;
+    }
     const existingCourts = team.courts.filter((c) => c.poolName === poolName);
     if (existingCourts.length > 0 && existingCourts.every((c) => c.type === 'Singles')) {
       inferredFormats[poolName] = 'Singles';
@@ -980,30 +1097,49 @@ export const buildPracticePoolCourts = (
     }
   });
 
+  const maxCourtsCap =
+    typeof options.maxCourts === 'number' && options.maxCourts > 0
+      ? Math.round(options.maxCourts)
+      : 0;
+
+  const playablePools = poolNames
+    .map((poolName) => {
+      const members = poolMap.get(poolName) || [];
+      const pref = options.poolFormats?.[poolName] || inferredFormats[poolName] || fallbackFormat;
+      return { poolName, members, pref };
+    })
+    .filter((entry) => entry.members.length >= 2);
+
+  const naturalCourtCounts = playablePools.map((entry) =>
+    estimateCourtsForGroupSize(entry.members.length, entry.pref)
+  );
+  const poolCaps = allocatePoolCourtCaps(naturalCourtCounts, maxCourtsCap);
+
   const nextCourts: Court[] = [];
-  let nextCourtNumber = 1;
 
-  for (const poolName of poolNames) {
-    const members = poolMap.get(poolName) || [];
-    if (members.length < 2) continue;
-
-    const orderedIds = options.shuffleWithinPools
-      ? shuffleCopy(members.map((p) => p.id))
-      : members.map((p) => p.id);
-
-    const pref = options.poolFormats?.[poolName] || inferredFormats[poolName] || fallbackFormat;
-    const { rounds, courtsNeeded } = generatePoolRoundSchedule(orderedIds, pref);
-    if (courtsNeeded === 0) continue;
-
-    const baseCourtNum = nextCourtNumber;
-    nextCourtNumber += courtsNeeded;
+  if (maxCourtsCap > 0 && playablePools.length > maxCourtsCap) {
+    // Fewer physical courts than groups: each group uses 1 court and rotates fairly across rounds.
+    const schedules = playablePools.map((entry) => {
+      const orderedIds = options.shuffleWithinPools
+        ? shuffleCopy(entry.members.map((p) => p.id))
+        : entry.members.map((p) => p.id);
+      return {
+        poolName: entry.poolName,
+        schedule: generatePoolRoundSchedule(orderedIds, entry.pref, 1),
+        nextRoundIdx: 0
+      };
+    });
 
     for (let rIdx = 0; rIdx < times.roundCount; rIdx++) {
       const slot = PRACTICE_ROUND_SLOTS[rIdx];
-      const roundMatches = rounds[rIdx];
-      for (const spec of roundMatches) {
+      for (let cIdx = 0; cIdx < maxCourtsCap; cIdx++) {
         if (nextCourts.length >= MAX_TEAM_COURTS) break;
-        const courtNum = baseCourtNum + spec.courtOffset;
+        const poolItem = schedules[(rIdx * maxCourtsCap + cIdx) % schedules.length];
+        const roundMatches = poolItem.schedule.rounds[poolItem.nextRoundIdx % 3];
+        poolItem.nextRoundIdx += 1;
+        const spec = roundMatches[0];
+        if (!spec) continue;
+        const courtNum = cIdx + 1;
         const formatShort = spec.type === 'Singles' ? 'Singles' : 'Doubles';
         nextCourts.push({
           id: uid('crt'),
@@ -1017,11 +1153,51 @@ export const buildPracticePoolCourts = (
           ourTb: '',
           oppTb: '',
           showTb: false,
-          poolName,
+          poolName: poolItem.poolName,
           roundTime: roundTimes[slot]
         });
       }
     }
+  } else {
+    let nextCourtNumber = 1;
+
+    playablePools.forEach((entry, idx) => {
+      const orderedIds = options.shuffleWithinPools
+        ? shuffleCopy(entry.members.map((p) => p.id))
+        : entry.members.map((p) => p.id);
+
+      const poolCap = maxCourtsCap > 0 ? poolCaps[idx] : undefined;
+      const { rounds, courtsNeeded } = generatePoolRoundSchedule(orderedIds, entry.pref, poolCap);
+      if (courtsNeeded === 0) return;
+
+      const baseCourtNum = nextCourtNumber;
+      nextCourtNumber += courtsNeeded;
+
+      for (let rIdx = 0; rIdx < times.roundCount; rIdx++) {
+        const slot = PRACTICE_ROUND_SLOTS[rIdx];
+        const roundMatches = rounds[rIdx];
+        for (const spec of roundMatches) {
+          if (nextCourts.length >= MAX_TEAM_COURTS) break;
+          const courtNum = baseCourtNum + spec.courtOffset;
+          const formatShort = spec.type === 'Singles' ? 'Singles' : 'Doubles';
+          nextCourts.push({
+            id: uid('crt'),
+            type: spec.type,
+            label: `Court ${courtNum} · ${formatShort}`,
+            timeSlot: slot,
+            slots: spec.slots,
+            oppNames: Array.from({ length: spec.type === 'Singles' ? 1 : 2 }, () => ''),
+            ourScore: '',
+            oppScore: '',
+            ourTb: '',
+            oppTb: '',
+            showTb: false,
+            poolName: entry.poolName,
+            roundTime: roundTimes[slot]
+          });
+        }
+      }
+    });
   }
 
   return { players: workingPlayers, courts: nextCourts, poolNames };

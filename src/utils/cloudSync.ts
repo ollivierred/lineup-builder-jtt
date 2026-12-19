@@ -799,9 +799,12 @@ export function subscribeToCloudWorkspace(
   let latestWorkspace: CloudWorkspaceDoc | null = null;
   let latestTeams: CloudTeamDoc[] | null = null;
   let latestTeamIds = new Set<string>();
+  let workspaceHasPendingWrites = false;
+  let teamsHasPendingWrites = false;
 
-  const emitIfReady = (fromLocalPendingWrite: boolean) => {
+  const emitIfReady = () => {
     if (!latestWorkspace || !latestTeams) return;
+    const fromLocalPendingWrite = workspaceHasPendingWrites || teamsHasPendingWrites;
     const regularTeams = latestTeams
       .filter((t) => t.id !== CLUB_PRACTICE_TEAM_ID)
       .sort((a, b) => a.order - b.order);
@@ -867,7 +870,8 @@ export function subscribeToCloudWorkspace(
           lineup: data.templates?.lineup || DEFAULT_LINEUP_TEMPLATE
         }
       };
-      emitIfReady(snapshot.metadata.hasPendingWrites);
+      workspaceHasPendingWrites = snapshot.metadata.hasPendingWrites;
+      emitIfReady();
     },
     (error) => {
       if (!isOwner) {
@@ -929,7 +933,8 @@ export function subscribeToCloudWorkspace(
       });
       latestTeams = nextTeams;
       latestTeamIds = ids;
-      emitIfReady(snapshot.metadata.hasPendingWrites);
+      teamsHasPendingWrites = snapshot.metadata.hasPendingWrites;
+      emitIfReady();
     },
     (error) => {
       if (!isOwner) {
