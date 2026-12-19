@@ -113,6 +113,7 @@ import {
   getAvailabilityCounts,
   getMergedArchivedSeasons,
   getUnassignedAvailablePlayers,
+  groupPlayersByHousehold,
   isTeamInOffseason,
   isTeamInPracticeMode,
   upsertPlayersIntoClubRoster,
@@ -703,7 +704,7 @@ function AppShell() {
     setRsvpActivity,
     handleCreateRsvpLink,
     handleToggleRsvpOpen,
-    handleCopyRsvpLink
+    flushPendingRsvpMetaSync
   } = useRsvpPolls({
     cloudUser,
     effectiveWorkspaceOwnerId,
@@ -717,7 +718,6 @@ function AppShell() {
     requestImmediateCloudPush,
     reportCloudError,
     showToast,
-    copyPlainText,
     openSettingsModal,
     setCheckInSubTab,
     setCurrentStep
@@ -1060,11 +1060,11 @@ function AppShell() {
       ? appState.templates.followup
       : appState.templates.availability;
   const isActiveRsvpOpen = Boolean(activeTeam.rsvpPollId) && activeRsvpPoll?.isOpen !== false;
-  const activeRsvpUrl = isActiveRsvpOpen && activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId) : '';
+  const previewRsvpPlaceholder = isActiveRsvpOpen && activeTeam.rsvpPollId ? '[Personal RSVP Link]' : '';
   const activeCheckInMessage = attachRsvpLinkToMessage(
-    applyTemplateTags(activeCheckInTemplate, activeTeam, activeRsvpUrl),
+    applyTemplateTags(activeCheckInTemplate, activeTeam, previewRsvpPlaceholder),
     activeCheckInTemplate,
-    activeRsvpUrl
+    previewRsvpPlaceholder
   );
   const lineupTextMessage = applyTemplateTags(appState.templates.lineup, activeTeam);
   const coachTextMessage = buildCoachTextMessage(activeTeam);
@@ -1357,9 +1357,9 @@ function AppShell() {
                   onToggleRsvpOpen={() => {
                     void handleToggleRsvpOpen();
                   }}
-                  onCopyRsvpLink={handleCopyRsvpLink}
+                  onPrepareRsvpSend={flushPendingRsvpMetaSync}
                   onPreviewRsvp={() => setIsRsvpPreviewOpen(true)}
-                  getPlayerRsvpUrl={(playerIdOrIds?: string | string[]) =>
+                  getPlayerRsvpUrl={(playerIdOrIds: string | string[]) =>
                     activeTeam.rsvpPollId ? buildRsvpUrl(activeTeam.rsvpPollId, playerIdOrIds) : ''
                   }
                   onOpenJttGuide={() => setIsJttGuideOpen(true)}
@@ -1769,6 +1769,14 @@ function AppShell() {
         {isRsvpPreviewOpen && activeTeam.rsvpPollId && (
           <ParentRsvpPage
             pollId={activeTeam.rsvpPollId}
+            previewHouseholds={groupPlayersByHousehold(activeTeam.players).map((group) => ({
+              id: group.id,
+              label:
+                group.players.length > 1
+                  ? `${group.displayName} (${group.players.length} siblings)`
+                  : group.displayName,
+              playerIds: group.players.map((p) => p.id)
+            }))}
             previewPoll={{
               id: activeTeam.rsvpPollId,
               ownerId: effectiveWorkspaceOwnerId || activeRsvpPoll?.ownerId || '',

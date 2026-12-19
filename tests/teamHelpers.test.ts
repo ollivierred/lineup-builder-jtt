@@ -2081,6 +2081,21 @@ describe('practicePools (3-round matchplay)', () => {
     expect(casey2.available).toBe(false);
     expect(casey2.rsvpNote).toBe('Schedule changed');
     expect(casey2.rsvpResponseTs).toBe(1_700_000_200_000);
+
+    // Bare or unknown player preselect resolves to empty so private 1-to-1 guard never exposes roster
+    expect(resolveMatchingPollPlayerIds(parsePreselectedPlayerIds(''), updatedPollPlayers.players)).toEqual([]);
+    expect(
+      resolveMatchingPollPlayerIds(parsePreselectedPlayerIds('nonexistent_player'), updatedPollPlayers.players)
+    ).toEqual([]);
+
+    // Template preview placeholder attaches cleanly without leaking a bare shared link
+    const previewMsg = attachRsvpLinkToMessage(
+      applyTemplateTags('Hi [First Name], please RSVP here:', initialTeam, '[Personal RSVP Link]'),
+      'Hi [First Name], please RSVP here:',
+      '[Personal RSVP Link]'
+    );
+    expect(previewMsg).toContain('[Personal RSVP Link]');
+    expect(previewMsg).not.toContain('?r=');
   });
 });
 

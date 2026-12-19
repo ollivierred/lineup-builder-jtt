@@ -17,7 +17,7 @@ import {
   isTeamInPracticeMode
 } from '../../utils/teamHelpers';
 import { DesktopSmsBridgeControl } from '../DesktopSmsBridgeControl';
-import { Copy, Eye, LinkIcon, Lock, MoreHorizontal, Phone, RefreshCw, Unlock } from '../Icons';
+import { Eye, LinkIcon, Lock, MoreHorizontal, Phone, RefreshCw, Unlock } from '../Icons';
 import { HighlightedMessagePreview, MessageLockNotice, PlayerTextRows } from '../MessageTools';
 
 interface CheckInMessagesSectionProps {
@@ -39,9 +39,9 @@ interface CheckInMessagesSectionProps {
   isRsvpBusy: boolean;
   onCreateRsvpLink: () => void;
   onToggleRsvpOpen: () => void;
-  onCopyRsvpLink: () => void;
+  onPrepareRsvpSend: () => void;
   onPreviewRsvp: () => void;
-  getPlayerRsvpUrl: (playerIdOrIds?: string | string[]) => string;
+  getPlayerRsvpUrl: (playerIdOrIds: string | string[]) => string;
   isWorkspaceOwner: boolean;
   showToast?: (msg: string) => void;
   isDarkMode: boolean;
@@ -68,7 +68,7 @@ export function CheckInMessagesSection({
   isRsvpBusy,
   onCreateRsvpLink,
   onToggleRsvpOpen,
-  onCopyRsvpLink,
+  onPrepareRsvpSend,
   onPreviewRsvp,
   getPlayerRsvpUrl,
   isWorkspaceOwner,
@@ -109,6 +109,7 @@ export function CheckInMessagesSection({
   }, [isRsvpMenuOpen]);
 
   const markHouseholdTexted = (entryKey: string) => {
+    onPrepareRsvpSend();
     const ids = entryKey.split(',').filter(Boolean);
     setTextedKeys((prev) => {
       let changed = false;
@@ -291,26 +292,26 @@ export function CheckInMessagesSection({
           />
         )}
 
-        {/* ONE-TAP PARENT RSVP LINK BAR */}
+        {/* ONE-TO-ONE PERSONAL RSVP LINKS BAR */}
         <div className={`rounded-xl border p-3.5 space-y-3 shrink-0 ${mutedSurface}`}>
           <div className="flex items-start justify-between gap-2.5">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
                 <LinkIcon className="w-3.5 h-3.5 shrink-0 opacity-75" />
                 <span className="text-sm font-extrabold tracking-tight truncate">
-                  Parent RSVP Link
+                  Personal RSVP Links
                 </span>
               </div>
               <p className={`text-xs font-medium mt-0.5 leading-snug tabular-nums ${subtleText}`}>
                 {!isCloudSignedIn
-                  ? 'Sign in with Google to share a no-login RSVP link.'
+                  ? 'Sign in with Google to attach private 1-to-1 RSVP links.'
                   : hasActiveRsvp
                     ? isRsvpOpen
-                      ? `${rsvpResponseCount}/${activeTeam.players.length} responded · Auto-attached to texts`
-                      : `${rsvpResponseCount}/${activeTeam.players.length} responded · Link paused`
+                      ? `${rsvpResponseCount}/${activeTeam.players.length} responded · Private link auto-attached per parent`
+                      : `${rsvpResponseCount}/${activeTeam.players.length} responded · Links paused`
                     : isPractice
-                      ? 'Parents tap IN or OUT — no login needed.'
-                      : 'Parents tap IN, OUT, or hours — no login needed.'}
+                      ? 'Each parent gets a private IN/OUT link — no login needed.'
+                      : 'Each parent gets a private IN/OUT/hours link — no login needed.'}
               </p>
             </div>
 
@@ -348,7 +349,7 @@ export function CheckInMessagesSection({
                     : undefined
                 }
               >
-                {isRsvpBusy ? 'Creating…' : 'Create Link'}
+                {isRsvpBusy ? 'Enabling…' : 'Enable Links'}
               </button>
             ) : (
               <div className="flex items-center gap-1.5 shrink-0">
@@ -437,7 +438,7 @@ export function CheckInMessagesSection({
                         }`}
                       >
                         {isRsvpOpen ? <Lock className="w-3.5 h-3.5 shrink-0" /> : <Unlock className="w-3.5 h-3.5 shrink-0" />}
-                        <span>{isRsvpOpen ? 'Disable Link' : 'Enable Link'}</span>
+                        <span>{isRsvpOpen ? 'Disable Links' : 'Enable Links'}</span>
                       </button>
                       <button
                         type="button"
@@ -453,9 +454,9 @@ export function CheckInMessagesSection({
                       >
                         <RefreshCw className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                         <div className="min-w-0">
-                          <div className="text-xs font-bold leading-tight">Generate New Link</div>
+                          <div className="text-xs font-bold leading-tight">Reset RSVP Links</div>
                           <div className={`text-[11px] font-medium mt-0.5 ${subtleText}`}>
-                            Replaces current link
+                            Starts fresh for a new week
                           </div>
                         </div>
                       </button>
@@ -467,33 +468,18 @@ export function CheckInMessagesSection({
           </div>
 
           {isCloudSignedIn && hasActiveRsvp && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={onCopyRsvpLink}
-                className="h-10 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
-                style={
-                  isDarkMode
-                    ? { backgroundColor: theme.accent400, color: theme.accentText }
-                    : { backgroundColor: theme.dark900, color: theme.accent400 }
-                }
-              >
-                <Copy className="w-3.5 h-3.5 shrink-0" />
-                <span>Copy Link</span>
-              </button>
-              <button
-                type="button"
-                onClick={onPreviewRsvp}
-                className={`h-10 rounded-xl border text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${
-                  isDarkMode
-                    ? 'bg-slate-900/80 border-slate-700 text-slate-100 hover:bg-slate-800'
-                    : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5 shrink-0" />
-                <span>Preview</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onPreviewRsvp}
+              className={`w-full h-10 rounded-xl border text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${
+                isDarkMode
+                  ? 'bg-slate-900/80 border-slate-700 text-slate-100 hover:bg-slate-800'
+                  : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span>Preview Parent View</span>
+            </button>
           )}
         </div>
 
@@ -504,32 +490,11 @@ export function CheckInMessagesSection({
           mutedSurface={mutedSurface}
           borderLineClass={borderLineClass}
           footer={
-            isDetailsLocked ? (
-              <button
-                type="button"
-                onClick={() => copyPlainText(activeCheckInMessage, 'Check-in text')}
-                aria-label="Copy message"
-                {...btnProps('primary', 'sm')}
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy Message</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled
-                aria-label="Copy message (lock Match Details first)"
-                title="Lock Match Details to enable copying"
-                className={`min-h-[34px] px-3 py-1.5 rounded-full text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 cursor-not-allowed ${
-                  isDarkMode
-                    ? 'bg-slate-800/50 border-slate-800 text-slate-500 opacity-70'
-                    : 'bg-slate-100 border-slate-200 text-slate-400 opacity-80'
-                }`}
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy Message</span>
-              </button>
-            )
+            <p className={`w-full text-[11px] font-semibold leading-snug ${subtleText}`}>
+              {isRsvpOpen
+                ? 'Name and private 1-to-1 RSVP link fill automatically for each contact.'
+                : 'Message fills automatically for each contact — tap Text or Copy in Contacts.'}
+            </p>
           }
         />
         </div>
@@ -545,10 +510,14 @@ export function CheckInMessagesSection({
             <h3 className="text-base md:text-lg font-black tracking-tight">Contacts</h3>
             <p className={`text-xs mt-0.5 leading-snug ${subtleText}`}>
               {!isDetailsLocked
-                ? 'Lock Match Details to enable texting'
-                : templateUsesPlayerName
-                  ? 'Name fills automatically · Tap Text to message'
-                  : 'Tap Text to message contacts'}
+                ? isPractice
+                  ? 'Lock Matchplay Details to enable texting'
+                  : 'Lock Match Details to enable texting'
+                : isRsvpOpen
+                  ? 'Personal link & name fill automatically · Tap Text or Copy'
+                  : templateUsesPlayerName
+                    ? 'Name fills automatically · Tap Text or Copy'
+                    : 'Tap Text or Copy to message each parent 1-to-1'}
             </p>
           </div>
           {targetPlayersWithPhones.length > 0 && (
@@ -603,9 +572,12 @@ export function CheckInMessagesSection({
                 <PlayerTextRows
                   key={`${activeTeam.id}-${checkInTextMode}`}
                   entries={contactEntries}
-                  showPersonalizedCopy={templateUsesPlayerName}
+                  showPersonalizedCopy={true}
                   onMarkSent={markHouseholdTexted}
-                  onCopyPersonalized={(label, msg) => copyPlainText(msg, `${label} message`)}
+                  onCopyPersonalized={(label, msg) => {
+                    onPrepareRsvpSend();
+                    copyPlainText(msg, `${label} message`);
+                  }}
                   disabled={!isDetailsLocked}
                   disabledReason="Lock Match Details to enable texting"
                   tabletTwoCol={true}

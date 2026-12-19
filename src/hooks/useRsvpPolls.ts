@@ -11,7 +11,6 @@ import {
 } from '../utils/notifications';
 import {
   buildRsvpPollPlayers,
-  buildRsvpUrl,
   computeRsvpPollMetaSignatureFromPoll,
   computeRsvpPollMetaSignatureFromTeam,
   computeRsvpPollPlayersSignature,
@@ -37,7 +36,6 @@ interface UseRsvpPollsParams {
   requestImmediateCloudPush: () => void;
   reportCloudError: (error: unknown) => void;
   showToast: (msg: string, action?: ToastAction) => void;
-  copyPlainText: (text: string, label?: string) => Promise<void>;
   openSettingsModal: (tab?: SettingsTab) => void;
   setCheckInSubTab: Dispatch<SetStateAction<CheckInSubTab>>;
   setCurrentStep: Dispatch<SetStateAction<StepId>>;
@@ -56,7 +54,6 @@ export function useRsvpPolls({
   requestImmediateCloudPush,
   reportCloudError,
   showToast,
-  copyPlainText,
   openSettingsModal,
   setCheckInSubTab,
   setCurrentStep
@@ -468,14 +465,9 @@ export function useRsvpPolls({
       lastRsvpPlayersSigRef.current = computeRsvpPollPlayersSignature(poll.players);
       setActiveRsvpPoll(poll);
       setActiveRsvpResponses([]);
-      const url = buildRsvpUrl(poll.id);
-      if (url) {
-        void copyPlainText(url, 'Parent RSVP link');
-      } else {
-        showToast('Parent RSVP link created');
-      }
+      showToast('Personal RSVP links enabled — attached to each parent text');
     } catch {
-      showToast('Could not create RSVP link — check connection and retry');
+      showToast('Could not enable RSVP links — check connection and retry');
     } finally {
       setIsRsvpBusy(false);
     }
@@ -489,19 +481,12 @@ export function useRsvpPolls({
     try {
       await setRsvpPollOpenState(activeTeam.rsvpPollId, nextOpen, cloudUser.uid);
       setActiveRsvpPoll((prev) => (prev ? { ...prev, isOpen: nextOpen } : prev));
-      showToast(nextOpen ? 'Parent RSVP link enabled' : 'Parent RSVP link disabled');
+      showToast(nextOpen ? 'Personal RSVP links enabled' : 'Personal RSVP links paused');
     } catch {
       showToast('Could not update RSVP status');
     } finally {
       setIsRsvpBusy(false);
     }
-  };
-
-  const handleCopyRsvpLink = () => {
-    if (!activeTeam.rsvpPollId) return;
-    flushPendingRsvpMetaSync();
-    const url = buildRsvpUrl(activeTeam.rsvpPollId);
-    if (url) void copyPlainText(url, 'Parent RSVP link');
   };
 
   return {
@@ -514,6 +499,6 @@ export function useRsvpPolls({
     setRsvpActivity,
     handleCreateRsvpLink,
     handleToggleRsvpOpen,
-    handleCopyRsvpLink
+    flushPendingRsvpMetaSync
   };
 }

@@ -45,9 +45,9 @@ interface CheckInTabProps {
   isRsvpBusy: boolean;
   onCreateRsvpLink: () => void;
   onToggleRsvpOpen: () => void;
-  onCopyRsvpLink: () => void;
+  onPrepareRsvpSend: () => void;
   onPreviewRsvp: () => void;
-  getPlayerRsvpUrl: (playerIdOrIds?: string | string[]) => string;
+  getPlayerRsvpUrl: (playerIdOrIds: string | string[]) => string;
   onAddScheduledMatches: (matches: ScheduledMatch[]) => void;
   onUpdateScheduledMatch: (matchId: string, patch: Partial<ScheduledMatch>) => void;
   onRemoveScheduledMatch: (matchId: string) => void;
@@ -90,7 +90,7 @@ export function CheckInTab({
   isRsvpBusy,
   onCreateRsvpLink,
   onToggleRsvpOpen,
-  onCopyRsvpLink,
+  onPrepareRsvpSend,
   onPreviewRsvp,
   getPlayerRsvpUrl,
   onAddScheduledMatches,
@@ -244,7 +244,7 @@ export function CheckInTab({
           isRsvpBusy={isRsvpBusy}
           onCreateRsvpLink={onCreateRsvpLink}
           onToggleRsvpOpen={onToggleRsvpOpen}
-          onCopyRsvpLink={onCopyRsvpLink}
+          onPrepareRsvpSend={onPrepareRsvpSend}
           onPreviewRsvp={onPreviewRsvp}
           getPlayerRsvpUrl={getPlayerRsvpUrl}
           isWorkspaceOwner={isWorkspaceOwner}

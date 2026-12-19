@@ -6,9 +6,10 @@ import { useDesktopSmsBridge } from './DesktopSmsBridgeControl';
 import { Check, ChevronDown, ChevronRight, Copy, Lock, MessageSquare, Phone, Users } from './Icons';
 
 const PLAYER_TAG_SPLIT_RE =
-  /(\[<\s*First\s*Name\s*\/?>\]|<\s*First\s*Name\s*\/?>|\[First\s*Name\]|\[First\]|\{FirstName\}|\{First\}|\[<\s*Last\s*Name\s*\/?>\]|<\s*Last\s*Name\s*\/?>|\[Last\s*Name\]|\[Last\]|\{LastName\}|\{Last\}|\[<\s*Full\s*Name\s*\/?>\]|<\s*Full\s*Name\s*\/?>|\[Full\s*Name\]|\[Player\s*Name\]|\[Player\]|\[Name\]|<\s*Player\s*\/?>|<\s*Name\s*\/?>|\{FullName\}|\{PlayerName\}|\{Player\}|\{Name\})/gi;
+  /(\[Personal\s*RSVP\s*Link\]|\[<\s*First\s*Name\s*\/?>\]|<\s*First\s*Name\s*\/?>|\[First\s*Name\]|\[First\]|\{FirstName\}|\{First\}|\[<\s*Last\s*Name\s*\/?>\]|<\s*Last\s*Name\s*\/?>|\[Last\s*Name\]|\[Last\]|\{LastName\}|\{Last\}|\[<\s*Full\s*Name\s*\/?>\]|<\s*Full\s*Name\s*\/?>|\[Full\s*Name\]|\[Player\s*Name\]|\[Player\]|\[Name\]|<\s*Player\s*\/?>|<\s*Name\s*\/?>|\{FullName\}|\{PlayerName\}|\{Player\}|\{Name\})/gi;
 
 function getTokenLabel(rawTag: string): string | null {
+  if (/rsvp\s*link/i.test(rawTag)) return 'Personal RSVP Link';
   if (/first/i.test(rawTag)) return 'First Name';
   if (/last/i.test(rawTag)) return 'Last Name';
   if (/full|player|name/i.test(rawTag)) return 'Full Name';
@@ -103,7 +104,11 @@ export function HighlightedMessagePreview({
           return (
             <span
               key={idx}
-              title="Auto-fills each player's name when texting"
+              title={
+                label === 'Personal RSVP Link'
+                  ? "Auto-fills each parent's private 1-to-1 RSVP link"
+                  : "Auto-fills each player's name when texting"
+              }
               className="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded-md text-xs font-extrabold leading-tight align-baseline"
               style={{
                 backgroundColor: isDarkMode ? 'rgba(163, 230, 53, 0.16)' : 'rgba(163, 230, 53, 0.34)',
